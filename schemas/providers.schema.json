@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/providers.schema.json",
   "title": "panqe cloud providers",
-  "description": "Build-time cloud provider credentials (providers.json, gitignored).",
+  "description": "Runtime cloud provider credentials (~/.config/panqe/providers.json).",
   "type": "object",
   "additionalProperties": false,
   "properties": {

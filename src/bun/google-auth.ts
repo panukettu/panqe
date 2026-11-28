@@ -1,12 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { AccessTokens, GoogleClient, SecretStore } from "../shared/types";
 
-/** From providers.json at build time; undefined in a build without it (and in tests). */
-export const GOOGLE_CLIENT: GoogleClient | undefined =
-  process.env.PANQE_GOOGLE_CLIENT_ID && process.env.PANQE_GOOGLE_CLIENT_SECRET
-    ? { id: process.env.PANQE_GOOGLE_CLIENT_ID, secret: process.env.PANQE_GOOGLE_CLIENT_SECRET }
-    : undefined;
-
 /** Full Drive access: workingDirectory may name folders the app didn't create. */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";

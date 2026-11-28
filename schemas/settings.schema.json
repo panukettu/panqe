@@ -122,6 +122,7 @@
     },
     "allWorkspaces": {
       "type": "boolean",
+      "default": true,
       "description": "Show panqe on whichever macOS Space is active when toggled."
     },
     "editor": {
@@ -133,26 +134,25 @@
           "type": "string",
           "minLength": 1,
           "pattern": "^[^;{}]+$",
-          "default": "Erisevka, ui-monospace, monospace",
+          "default": "Erisevka SemiBold, ui-monospace, monospace",
           "description": "CSS font-family list."
         },
         "fontSize": {
           "type": "number",
           "minimum": 1,
-          "default": 12.6,
+          "default": 12,
           "description": "Font size in pixels."
         },
         "fontWeight": {
           "type": "integer",
           "minimum": 1,
           "maximum": 1000,
-          "default": 450,
-          "description": "CSS font weight (1–1000; Erisevka provides 300–700)."
+          "description": "Optional CSS font weight (1–1000; Erisevka provides 300–700)."
         },
         "lineHeight": {
           "type": "number",
           "minimum": 8,
-          "default": 23,
+          "default": 22,
           "description": "Line height in pixels."
         },
         "letterSpacing": {

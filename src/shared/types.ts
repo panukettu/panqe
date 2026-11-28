@@ -9,8 +9,8 @@ export type EditorOptions = {
   fontFamily: string;
   /** Pixels. */
   fontSize: number;
-  /** CSS weight, 1–1000 (Erisevka has 300 to 700). */
-  fontWeight: number;
+  /** Optional CSS weight, 1–1000 (Erisevka has 300 to 700). */
+  fontWeight?: number;
   /** Pixels per line. */
   lineHeight: number;
   /** Pixels between characters; 0 is the font's own spacing. */
@@ -252,29 +252,32 @@ export type AppRPC = {
 
 declare module "bun" {
   interface Env {
-    /** Inlined at build time from providers.json (electrobun.config.ts); empty without it. */
-    PANQE_GOOGLE_CLIENT_ID?: string;
-    PANQE_GOOGLE_CLIENT_SECRET?: string;
-    PANQE_R2_ACCOUNT_ID?: string;
-    PANQE_R2_BUCKET?: string;
-    PANQE_R2_ACCESS_KEY_ID?: string;
-    PANQE_R2_SECRET_ACCESS_KEY?: string;
-    PANQE_R2_ENDPOINT?: string;
     /** "1" only in the app check's view build (electrobun.config.ts): exposes window.panqeEditor. */
     PANQE_CHECK_HOOK?: string;
   }
 }
 
-/** An OAuth client of type "Desktop app". Its secret ships in the app and isn't confidential. */
+/** An OAuth client of type "Desktop app" loaded at runtime from providers.json. */
 export type GoogleClient = { id: string; secret: string };
 
-/** Cloudflare R2 S3 API credentials, inlined at build time from providers.json. */
+/** Cloudflare R2 S3 API credentials loaded at runtime from providers.json. */
 export type R2Config = {
   accountId: string;
   bucket: string;
   accessKeyId: string;
   secretAccessKey: string;
   endpoint?: string;
+};
+
+/** Runtime cloud credentials from ~/.config/panqe/providers.json. */
+export type ProvidersConfig = {
+  gdrive?: GoogleClient;
+  r2?: R2Config;
+};
+
+export type ProvidersState = {
+  providers: ProvidersConfig;
+  error?: string;
 };
 
 /** Where the refresh token is kept (the macOS Keychain; a fake in tests). */

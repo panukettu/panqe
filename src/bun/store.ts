@@ -123,7 +123,10 @@ const validateEditor = (editor: EditorOptions) => {
   if (!editor.fontFamily.trim() || /[{};]/.test(editor.fontFamily)) {
     throw new Error('editor.fontFamily must be a CSS font list, e.g. "Erisevka, monospace".');
   }
-  if (!Number.isInteger(fontWeight) || fontWeight < 1 || fontWeight > 1000) {
+  if (
+    fontWeight !== undefined &&
+    (!Number.isInteger(fontWeight) || fontWeight < 1 || fontWeight > 1000)
+  ) {
     throw new Error("editor.fontWeight must be a whole number from 1 to 1000.");
   }
   if (!Number.isInteger(tabSize) || tabSize < 1 || tabSize > 16) {

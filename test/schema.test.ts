@@ -12,7 +12,14 @@ describe("configuration JSON schemas", () => {
       expect(key in props).toBe(true);
     }
     const editorProps = props.editor.properties;
-    expect(Object.keys(editorProps).sort()).toEqual(Object.keys(DEFAULT_SETTINGS.editor).sort());
+    for (const key of Object.keys(DEFAULT_SETTINGS.editor)) {
+      expect(key in editorProps).toBe(true);
+    }
+    expect(
+      Object.keys(editorProps)
+        .filter((k) => k !== "fontWeight")
+        .sort(),
+    ).toEqual(Object.keys(DEFAULT_SETTINGS.editor).sort());
     expect(Object.keys(editorProps.padding.properties).sort()).toEqual(
       Object.keys(DEFAULT_SETTINGS.editor.padding).sort(),
     );

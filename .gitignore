@@ -1,0 +1,19 @@
+.hutch/
+.cottontail-tmp/
+.agent-temp/
+node_modules/
+build/
+dist/
+artifacts/
+*.tsbuildinfo
+.DS_Store
+scratch.ts
+scratch.md
+# Cloud provider credentials & env secrets; inlined at build time (electrobun.config.ts)
+providers.json
+google-oauth.json
+.env
+.env.*
+
+# Local verification reports must survive Electrobun release packaging.
+reports/

@@ -1,0 +1,230 @@
+import { mkdir, unlink, rmdir, readFile, writeFile } from "node:fs/promises";
+import { writeFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { strict as assert } from "node:assert";
+import Electrobun, { BrowserView, BrowserWindow, Utils } from "electrobun/main";
+import { dialogs } from "../src/bun/dialogs";
+import { cls, sel, send } from "../src/bun/objc";
+import type { CloseChoice } from "../src/shared/types";
+
+const output = process.env["PANQE_CHECK_OUTPUT"];
+if (!output) throw new Error("Use scripts/verify-app.ts");
+const scratch = join(output, "scratch.ts");
+const settingsPath = join(Utils.paths.userData, "settings.json");
+// Keep the check's settings in its own data folder, never ~/.config/panqe or a PANQE_HOME.
+process.env["PANQE_HOME"] = Utils.paths.userData;
+const initial = "const original = 1;\n";
+const edited =
+  "process.on('SIGTERM', () => {}); console.log('run active ' + process.pid); setInterval(() => {}, 1000);\n";
+let runPid: number | undefined;
+await mkdir(Utils.paths.userData, { recursive: true });
+await Bun.write(scratch, initial);
+await Bun.write(
+  settingsPath,
+  JSON.stringify({
+    local: { workingDirectory: output, defaultFilename: "scratch.ts" },
+    autoSave: false,
+  }),
+);
+let choice: CloseChoice = "cancel";
+const prompts: string[][] = [];
+dialogs.confirmClose = async (paths) => {
+  prompts.push(paths);
+  return choice;
+};
+
+const callbacks = new Map<string, ReturnType<typeof Promise.withResolvers<unknown>>>();
+const secret = crypto.randomUUID();
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: async (request) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "content-type",
+    };
+    if (request.method === "OPTIONS") return new Response(null, { headers });
+    const path = new URL(request.url).pathname.split("/");
+    if (path[1] !== secret) return new Response(null, { status: 404 });
+    const callback = callbacks.get(path[2] ?? "");
+    const result = await request.json();
+    if (result.error) callback?.reject(new Error(result.error));
+    else callback?.resolve(result.value);
+    return new Response("ok", { headers });
+  },
+});
+const app = await import("../src/bun/index");
+const view = BrowserView.getAll()[0];
+if (!view) throw new Error("No app view");
+const evaluate = async (body: string) => {
+  const id = crypto.randomUUID();
+  const callback = Promise.withResolvers<unknown>();
+  callbacks.set(id, callback);
+  const timer = setTimeout(
+    () => callback.reject(new Error(`View check timed out: ${body}`)),
+    15_000,
+  );
+  view.executeJavascript(`(async () => {
+    let result;
+    try { result = { value: await (async () => {
+      const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const wait = async predicate => { for (let i = 0; i < 200; i++) { if (predicate()) return; await delay(25); } throw new Error('View condition timed out'); };
+      await wait(() => window.panqeEditor);
+      const view = () => window.panqeEditor.view;
+      const editor = {
+        getValue: () => view().state.doc.toString(),
+        setValue: (text) => view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: text }, userEvent: 'input' }),
+        insertAtStart: (text) => view().dispatch({ changes: { from: 0, insert: text }, userEvent: 'input' }),
+        focus: () => view().focus(),
+        path: () => window.panqeEditor.path(),
+        readOnly: () => view().state.readOnly,
+        select: (at) => view().dispatch({ selection: { anchor: at } }),
+        key: (init) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })),
+      };
+      ${body}
+    })() }; } catch (error) { result = { error: String(error) }; }
+    await fetch(${JSON.stringify(`http://127.0.0.1:${server.port}/${secret}/${id}`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(result) });
+  })()`);
+  try {
+    return await callback.promise;
+  } finally {
+    clearTimeout(timer);
+    callbacks.delete(id);
+  }
+};
+const waitUntil = async (predicate: () => boolean) => {
+  for (let i = 0; i < 200; i++) {
+    if (predicate()) return;
+    await Bun.sleep(25);
+  }
+  throw new Error("Native condition timed out");
+};
+const checks: string[] = [];
+let successfulExit = false;
+Electrobun.events.on(
+  "before-quit",
+  (event: ReturnType<typeof Electrobun.events.events.app.beforeQuit>) => {
+    if (successfulExit && event.response?.allow) {
+      assert.equal(readFileSync(scratch, "utf8"), choice === "save" ? edited : initial);
+      const pid = runPid;
+      if (pid !== undefined) assert.throws(() => process.kill(pid, 0), /ESRCH/);
+      writeFileSync(
+        join(output, "result.json"),
+        JSON.stringify(
+          {
+            checks,
+            saved: choice === "save",
+            discarded: choice === "discard",
+            prompts: prompts.length,
+          },
+          null,
+          2,
+        ),
+      );
+    }
+  },
+);
+try {
+  await Bun.sleep(1000);
+  assert.equal(await evaluate("return editor.getValue();"), initial);
+  await evaluate(
+    `editor.setValue('saved by shortcut'); editor.focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key:'s', code:'KeyS', keyCode:83, metaKey:true, bubbles:true, cancelable:true })); return true;`,
+  );
+  await waitUntil(() => readFileSync(scratch, "utf8") === "saved by shortcut");
+  await evaluate(
+    `editor.setValue(${JSON.stringify(initial)}); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key:'s', code:'KeyS', keyCode:83, metaKey:true, bubbles:true, cancelable:true })); return true;`,
+  );
+  await waitUntil(() => readFileSync(scratch, "utf8") === initial);
+  checks.push("Cmd+S saves through the actual editor keybinding and RPC");
+  assert.equal(
+    await evaluate(
+      "editor.setValue('()'); editor.focus(); editor.select(1); editor.key({ key: 'Backspace', code: 'Backspace', keyCode: 8 }); return editor.getValue();",
+    ),
+    "",
+  );
+  checks.push("Backspace between brackets deletes both (closeBrackets keymap above the default)");
+  const pid = await evaluate(
+    `editor.setValue(${JSON.stringify(edited)}); editor.focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', code:'Enter', keyCode:13, metaKey:true, bubbles:true, cancelable:true })); await wait(() => /run active [0-9]+/.test(document.querySelector('.output pre')?.textContent ?? '')); return Number(document.querySelector('.output pre').textContent.match(/run active ([0-9]+)/)[1]);`,
+  );
+  assert.equal(typeof pid, "number");
+  if (typeof pid === "number") runPid = pid;
+  checks.push("Cmd+Enter runs unsaved text through the actual UI and runner");
+  // toggleShortcut: registered at launch (the default), and toggling hides then shows the window.
+  await waitUntil(() => app.toggleShortcutStatus() !== "pending");
+  assert.equal(app.toggleShortcutStatus(), "registered");
+  const appWindow = BrowserWindow.getById(view.windowId);
+  if (!appWindow) throw new Error("No app window");
+  const nsApp = send.id(cls("NSApplication"), sel("sharedApplication"));
+  const shown = () => !send.bool(nsApp, sel("isHidden")) && appWindow.isVisible();
+  if (shown() && send.bool(nsApp, sel("isActive"))) {
+    app.toggleWindow();
+    await waitUntil(() => !shown());
+  }
+  app.toggleWindow();
+  await waitUntil(shown);
+  app.toggleWindow();
+  await waitUntil(() => !shown());
+  app.toggleWindow();
+  await waitUntil(shown);
+  checks.push("toggleShortcut is registered; toggling hides panqe and shows it again");
+  await evaluate(
+    `editor.setValue(${JSON.stringify(edited)}); document.querySelector('.cog').click(); await wait(() => editor.path().endsWith('/settings.json')); editor.insertAtStart(' '); return true;`,
+  );
+  checks.push("dirty local document survives switching to dirty settings");
+  // Exercise the registered window-close path before testing the quit path.
+  const event = Electrobun.events.events.window.willClose({ id: view.windowId });
+  Electrobun.events.emitEvent(event);
+  assert.equal(event.response?.allow, false);
+  await waitUntil(() => prompts.length === 1);
+  await Bun.sleep(200);
+  assert.equal(prompts[0]?.length, 2);
+  assert.equal(await evaluate("return editor.readOnly();"), false);
+  assert.equal(await readFile(scratch, "utf8"), initial);
+  checks.push("Cancel vetoes native window-close and restores editing");
+
+  await unlink(scratch);
+  await mkdir(scratch);
+  choice = "save";
+  assert.equal(Utils.quit(), false);
+  await waitUntil(() => prompts.length === 2);
+  assert.equal(
+    await evaluate(
+      "await wait(() => document.querySelector('.notice')?.textContent.includes('kept open')); return editor.readOnly();",
+    ),
+    false,
+  );
+  checks.push("failed save keeps window open and dirty document recoverable");
+  await rmdir(scratch);
+  await writeFile(scratch, initial);
+  assert.equal(
+    await evaluate(
+      `document.querySelector('.cog').click(); await wait(() => editor.path().endsWith('/scratch.ts')); return editor.getValue();`,
+    ),
+    edited,
+  );
+  checks.push("unsaved text survives failed shutdown and document switches");
+  // Keep the dirty file hidden for the successful save-and-quit path.
+  await evaluate(
+    "document.querySelector('.cog').click(); await wait(() => editor.path().endsWith('/settings.json')); return true;",
+  );
+  choice = process.env["PANQE_CHECK_DISCARD"] === "1" ? "discard" : "save";
+  checks.push(
+    choice === "save"
+      ? "Save writes hidden dirty document and terminates its running script before quit"
+      : "Discard leaves disk unchanged and terminates the running script before quit",
+  );
+  successfulExit = true;
+  Utils.quit();
+} catch (error) {
+  await Bun.write(
+    join(output, "result.json"),
+    JSON.stringify(
+      { checks, error: String(error), stack: error instanceof Error ? error.stack : undefined },
+      null,
+      2,
+    ),
+  );
+  server.stop(true);
+  // This process only owns synthetic fixtures and has no user data to save.
+  process.kill(process.pid, "SIGKILL");
+}

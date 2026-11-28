@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/providers.schema.json",
+  "title": "panqe cloud providers",
+  "description": "Build-time cloud provider credentials (providers.json, gitignored).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for editor validation and autocomplete."
+    },
+    "gdrive": {
+      "description": "Google Drive Desktop OAuth client credentials.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["client_id", "client_secret"],
+          "properties": {
+            "client_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "client_secret": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["installed"],
+          "properties": {
+            "installed": {
+              "type": "object",
+              "required": ["client_id", "client_secret"],
+              "properties": {
+                "client_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "client_secret": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "r2": {
+      "type": "object",
+      "description": "Cloudflare R2 S3-compatible API credentials.",
+      "additionalProperties": false,
+      "required": ["account_id", "bucket", "access_key_id", "secret_access_key"],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Cloudflare Account ID."
+        },
+        "bucket": {
+          "type": "string",
+          "minLength": 1,
+          "description": "R2 bucket name."
+        },
+        "access_key_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "R2 S3 API Access Key ID."
+        },
+        "secret_access_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "R2 S3 API Secret Access Key."
+        },
+        "endpoint": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional custom S3 endpoint override (defaults to https://<account_id>.r2.cloudflarestorage.com)."
+        }
+      }
+    }
+  }
+}

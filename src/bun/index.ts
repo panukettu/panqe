@@ -1,0 +1,535 @@
+import { dirname, join } from "node:path";
+import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Utils } from "electrobun/main";
+import {
+  cloudChangedNotice,
+  cloudLabel,
+  cloudPath,
+  cloudProviderFromPath,
+  fileName,
+} from "../shared/cloud";
+import type {
+  AppRPC,
+  CloudProvider,
+  CloudState,
+  Doc,
+  MenuAction,
+  Opened,
+  Settings,
+  SettingsState,
+  Workspace,
+} from "../shared/types";
+import { dialogs } from "./dialogs";
+import { createCloseGuard } from "./close-guard";
+import { createCloudFiles } from "./cloud";
+import { setFullFrameRate } from "./frame-rate";
+import { createGoogleAuth, GOOGLE_CLIENT, SignedOutError } from "./google-auth";
+import { createDrive } from "./google-drive";
+import { createHotkey } from "./hotkey";
+import { cls, onMainThread, sel, send, withPool } from "./objc";
+import { createR2, R2_CONFIG } from "./r2";
+import { createRunner } from "./runner";
+import {
+  applySettingsText,
+  listLocalFiles,
+  openDoc,
+  openSettingsFile,
+  plainFilename,
+  readSettings,
+  scratchPath,
+  settingsPath,
+} from "./store";
+import { loadWindowFrame, saveWindowFrame } from "./window-state";
+
+const home = Utils.paths.home;
+const settingsFile = settingsPath(process.env, home, Utils.paths.userData);
+const windowStateFile = join(Utils.paths.userData, "window-state.json");
+/** What settings.json's "editor" section takes: the README's list. */
+const EDITOR_OPTIONS_URL = "https://github.com/panukettu/panqe#editor-options";
+/** How often the open cloud file is checked for changes made elsewhere. */
+const CLOUD_POLL_MS = 60_000;
+/** Window focus checks too, but not more often than this. */
+const CLOUD_CHECK_MIN_MS = 10_000;
+let state: SettingsState | undefined;
+let current: Pick<Doc, "path" | "kind"> | undefined;
+const openedDocuments = new Map<string, Pick<Doc, "path" | "kind">>();
+/** Path of each workspace's file last opened in this session. */
+const last: Partial<Record<Workspace, string>> = {};
+/** Configured default file path last seen per workspace, to detect settings edits. */
+const lastDefault: Partial<Record<Workspace, string>> = {};
+let alwaysOnTop = false;
+let allWorkspaces = false;
+
+const loadState = async () => (state ??= await readSettings(settingsFile, home));
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The fullFrameRate value last applied to the window's WKWebView. */
+let frameRate: boolean | undefined;
+
+/** Apply settings.fullFrameRate to the window's WKWebView when it changes. */
+const applyFrameRate = (full: boolean) => {
+  const webview = win.webview.ptr;
+  if (full === frameRate || !webview) return;
+  frameRate = full;
+  try {
+    if (setFullFrameRate(webview, full) === "unsupported") {
+      console.error("fullFrameRate: this WebKit can't change its frame rate cap; left as is");
+    }
+  } catch (error) {
+    console.error(`fullFrameRate: ${message(error)}`);
+  }
+};
+
+/** settings.toggleShortcut: show panqe from any app, or hide it when it is in front. */
+export const toggleWindow = () =>
+  withPool(() => {
+    const app = send.id(cls("NSApplication"), sel("sharedApplication"));
+    if (!app) return;
+    const front =
+      send.bool(app, sel("isActive")) &&
+      !send.bool(app, sel("isHidden")) &&
+      win.isVisible() &&
+      !win.isMinimized();
+    // hide: also gives the keyboard back to the app that was in front before.
+    if (front) return void onMainThread(app, "hide:", [{ id: null }]);
+    onMainThread(app, "unhide:", [{ id: null }]);
+    if (win.isMinimized()) win.unminimize();
+    win.show();
+    win.activate();
+    onMainThread(app, "activateIgnoringOtherApps:", [{ bool: true }]);
+  });
+
+const hotkey = createHotkey(toggleWindow);
+let toggleStatus: "pending" | "registered" | "off" | "failed" = "pending";
+/** Whether toggleShortcut is registered (for the app check). */
+export const toggleShortcutStatus = () => toggleStatus;
+
+/** Register settings.toggleShortcut when it changes; a failure is shown, not thrown. */
+const applyToggleShortcut = (shortcut: string) => {
+  try {
+    hotkey.set(shortcut);
+    toggleStatus = shortcut ? "registered" : "off";
+  } catch (error) {
+    toggleStatus = "failed";
+    console.error(`toggleShortcut: ${message(error)}`);
+    void Utils.showMessageBox({
+      type: "warning",
+      title: "The toggle shortcut isn't set",
+      message: `panqe couldn't register ${shortcut} (toggleShortcut in settings.json).`,
+      detail: message(error),
+    });
+  }
+};
+
+/** The open file's name, marked with ● while it has unsaved edits. */
+const setTitle = (dirty = false) => {
+  if (!current) return;
+  const where =
+    current.kind === "cloud" ? ` — ${cloudLabel(cloudProviderFromPath(current.path))}` : "";
+  win.setTitle(`${dirty ? "● " : ""}${fileName(current.path)}${where}`);
+};
+
+// Cloud providers: credentials are inlined at build time from providers.json.
+const auth = GOOGLE_CLIENT && createGoogleAuth(GOOGLE_CLIENT);
+const cloudStores: Partial<Record<CloudProvider, ReturnType<typeof createCloudFiles>>> = {
+  ...(auth && {
+    gdrive: createCloudFiles(createDrive(auth.tokens), (c) => rpc.send.cloudChanged(c)),
+  }),
+  ...(R2_CONFIG && {
+    r2: createCloudFiles(createR2(R2_CONFIG), (c) => rpc.send.cloudChanged(c)),
+  }),
+};
+const cloudFilesFor = (provider?: CloudProvider) => (provider ? cloudStores[provider] : undefined);
+const runner = createRunner({
+  output: (chunk) => rpc.send.runOutput(chunk),
+  exit: (exit) => rpc.send.runExit(exit),
+});
+// A run outlives nothing: quitting stops it.
+process.on("exit", () => runner.stop());
+
+/** The browser sign-in in progress; a second click on the cloud starts over. */
+let signingIn: AbortController | undefined;
+
+const cloudState = async (error?: string): Promise<CloudState> => {
+  const { settings } = await loadState();
+  if (!settings.cloud) return { status: "off" };
+  const { provider } = settings.cloud;
+  const status =
+    provider === "r2"
+      ? cloudStores.r2
+        ? "connected"
+        : "disconnected"
+      : signingIn
+        ? "connecting"
+        : (await auth?.connected().catch(() => false))
+          ? "connected"
+          : "disconnected";
+  return error ? { status, provider, error } : { status, provider };
+};
+
+const sendCloud = async (error?: string) => rpc.send.cloud(await cloudState(error));
+
+/** A cloud call; a lost sign-in also turns the cloud button back to disconnected. */
+const withCloud = async <T>(task: () => Promise<T>): Promise<T> => {
+  try {
+    return await task();
+  } catch (error) {
+    if (!(error instanceof SignedOutError)) throw error;
+    const lost = `Google Drive sign-in expired or was revoked (${error.message}): click the cloud to sign in again.`;
+    await sendCloud(lost);
+    throw new Error(lost);
+  }
+};
+
+const connectCloud = async () => {
+  const { settings } = await loadState();
+  const provider = settings.cloud?.provider;
+  if (!provider) return;
+  if (provider === "r2") {
+    await sendCloud(
+      cloudStores.r2
+        ? undefined
+        : "this build has no R2 credentials: add r2 to providers.json and rebuild",
+    );
+    return;
+  }
+  signingIn?.abort();
+  const attempt = new AbortController();
+  signingIn = attempt;
+  await sendCloud();
+  let error: string | undefined;
+  try {
+    if (!auth) {
+      throw new Error(
+        "this build has no Google OAuth client: add gdrive to providers.json and rebuild",
+      );
+    }
+    await auth.signIn((url) => Utils.openExternal(url), attempt.signal);
+    win.activate();
+  } catch (failure) {
+    error = `Google Drive sign-in failed: ${message(failure)}`;
+  }
+  // A newer click took over: it reports the outcome.
+  if (signingIn !== attempt) return;
+  signingIn = undefined;
+  await sendCloud(error);
+};
+
+let lastCheck = 0;
+const checkCloud = async () => {
+  const doc = current;
+  const store = doc?.kind === "cloud" ? cloudFilesFor(cloudProviderFromPath(doc.path)) : undefined;
+  if (!doc || !store || Date.now() - lastCheck < CLOUD_CHECK_MIN_MS) return;
+  lastCheck = Date.now();
+  try {
+    await withCloud(() => store.check(doc.path));
+  } catch (error) {
+    // Offline and the like: try again next time.
+    console.error(`cloud check: ${message(error)}`);
+  }
+};
+
+/** Apply settings.alwaysOnTop and settings.allWorkspaces when they change. */
+const applyWindowOptions = (settings: Settings) => {
+  const nextTop = !!settings.alwaysOnTop;
+  if (nextTop !== alwaysOnTop) {
+    alwaysOnTop = nextTop;
+    win.setAlwaysOnTop(alwaysOnTop);
+  }
+  const nextSpaces = !!settings.allWorkspaces;
+  if (nextSpaces !== allWorkspaces) {
+    allWorkspaces = nextSpaces;
+    win.setVisibleOnAllWorkspaces(allWorkspaces);
+  }
+};
+
+const openCloud = async (now: SettingsState, keep: boolean, filename?: string): Promise<Opened> => {
+  const location = now.settings.cloud;
+  if (!location) throw new Error("Cloud storage isn't set up: add cloud to settings.json.");
+  const store = cloudFilesFor(location.provider);
+  if (!store) {
+    throw new Error(
+      `this build has no ${cloudLabel(location.provider)} credentials: add ${location.provider} to providers.json and rebuild`,
+    );
+  }
+  const configured = cloudPath(location);
+  const configuredChanged = lastDefault.cloud !== undefined && lastDefault.cloud !== configured;
+  const targetLocation = filename
+    ? { ...location, defaultFilename: plainFilename(filename, "filename") }
+    : location;
+  const targetPath = cloudPath(targetLocation);
+  const sameDir = last.cloud !== undefined && dirname(last.cloud) === dirname(configured);
+  let keepPath: string | undefined;
+  let noticePath: string | undefined;
+  if (filename) {
+    keepPath = keep ? targetPath : undefined;
+  } else if (!configuredChanged && last.cloud && sameDir) {
+    keepPath = last.cloud;
+  } else if (keep && last.cloud) {
+    keepPath = last.cloud;
+    noticePath = configured;
+  }
+  const activeProvider =
+    (keepPath ? cloudProviderFromPath(keepPath) : undefined) ?? location.provider;
+  const activeStore = cloudFilesFor(activeProvider) ?? store;
+  const openLocation =
+    keepPath && !filename
+      ? { ...location, provider: activeProvider, defaultFilename: fileName(keepPath) }
+      : targetLocation;
+  const { doc, changed, md5 } = await withCloud(() => activeStore.open(openLocation, keepPath));
+  lastDefault.cloud = configured;
+  const notice =
+    noticePath && doc.path !== noticePath
+      ? `${fileName(doc.path)} has unsaved edits: save it (⌘S), then switch again to open ${fileName(noticePath)}.`
+      : changed
+        ? cloudChangedNotice(doc.path)
+        : undefined;
+  const cloudChange = changed ? { path: doc.path, md5, content: doc.content } : undefined;
+  return { ...now, doc, cloud: await cloudState(), notice, ...(cloudChange && { cloudChange }) };
+};
+
+const rpc = BrowserView.defineRPC<AppRPC>({
+  maxRequestTime: 10_000,
+  handlers: {
+    requests: {
+      confirmClose: ({ paths }) => dialogs.confirmClose(paths),
+      listFiles: async ({ kind }) => {
+        const now = await loadState();
+        if (kind === "cloud") {
+          const location = now.settings.cloud;
+          const store = cloudFilesFor(location?.provider);
+          if (!location || !store) return { files: [] };
+          return { files: await withCloud(() => store.list(location.workingDirectory)) };
+        }
+        return { files: await listLocalFiles(now.settings.local.workingDirectory, home) };
+      },
+      open: async ({ kind, keep, filename }) => {
+        const now = await loadState();
+        // The first open comes from the loaded page, so the WKWebView exists by now.
+        applyFrameRate(now.settings.fullFrameRate);
+        applyWindowOptions(now.settings);
+        let opened: Opened;
+        if (kind === "settings") {
+          opened = {
+            ...now,
+            doc: await openSettingsFile(settingsFile, now.settings),
+            cloud: await cloudState(),
+          };
+        } else if (kind === "cloud") {
+          opened = await openCloud(now, !!keep, filename);
+        } else {
+          const configured = scratchPath(now.settings, home);
+          const configuredChanged =
+            lastDefault.local !== undefined && lastDefault.local !== configured;
+          const sameDir = last.local !== undefined && dirname(last.local) === dirname(configured);
+          let path: string;
+          let notice: string | undefined;
+          if (filename) {
+            path = scratchPath(now.settings, home, filename);
+          } else if (!configuredChanged && last.local && sameDir) {
+            path = last.local;
+          } else if (keep && last.local && last.local !== configured) {
+            // Opening a newly named file would hide the old one's unsaved edits.
+            path = last.local;
+            notice = `${fileName(path)} has unsaved edits: save it (⌘S), then switch again to open ${fileName(configured)}.`;
+          } else {
+            path = configured;
+          }
+          lastDefault.local = configured;
+          opened = { ...now, doc: await openDoc(path), cloud: await cloudState(), notice };
+        }
+        current = { path: opened.doc.path, kind: opened.doc.kind };
+        openedDocuments.set(current.path, current);
+        if (current.kind !== "settings") last[current.kind] = current.path;
+        setTitle();
+        return opened;
+      },
+      save: async ({ path, content, manual }) => {
+        // Hidden dirty documents must also be saved during shutdown.
+        const doc = openedDocuments.get(path);
+        if (!doc) throw new Error(`Not an open document: ${path}`);
+        if (doc.kind === "cloud") {
+          const provider = cloudProviderFromPath(path);
+          const store = cloudFilesFor(provider);
+          if (!store) throw new Error(`${cloudLabel(provider)} isn't available`);
+          return { saved: await withCloud(() => store.save(path, content, !!manual)) };
+        }
+        await Bun.write(path, content);
+        if (doc.kind === "settings") {
+          // A broken edit keeps the last good settings in effect.
+          state = applySettingsText(content, (await loadState()).settings, home);
+          applyFrameRate(state.settings.fullFrameRate);
+          applyToggleShortcut(state.settings.toggleShortcut);
+          applyWindowOptions(state.settings);
+          rpc.send.settings(state);
+          // Adding or removing `cloud` shows or hides the cloud button.
+          await sendCloud();
+        }
+        return { saved: true };
+      },
+      run: async ({ id, path, content, ext }) => {
+        const doc = current;
+        if (path !== doc?.path) throw new Error(`Not the open document: ${path}`);
+        await runner.run(id, path, content, doc.kind === "local", ext);
+      },
+    },
+    messages: {
+      retainDocuments: ({ paths }) => {
+        const keep = new Set(paths);
+        if (current) keep.add(current.path);
+        for (const path of openedDocuments.keys())
+          if (!keep.has(path)) openedDocuments.delete(path);
+        for (const store of Object.values(cloudStores)) store?.retain(keep);
+      },
+      log: ({ level, message }) =>
+        (level === "error" ? console.error : console.log)(`[view] ${message}`),
+      dirty: ({ dirty }) => setTitle(dirty),
+      openOptionsReference: () => {
+        if (!Utils.openExternal(EDITOR_OPTIONS_URL)) {
+          console.error(`could not open ${EDITOR_OPTIONS_URL}`);
+        }
+      },
+      connectCloud: () => void connectCloud(),
+      checkCloud: () => void checkCloud(),
+      cloudLoaded: ({ path, md5 }) => cloudFilesFor(cloudProviderFromPath(path))?.loaded(path, md5),
+      stopRun: () => runner.stop(),
+    },
+  },
+});
+
+setInterval(() => void checkCloud(), CLOUD_POLL_MS);
+
+const MENU_ACTIONS = new Set<MenuAction>([
+  "open-palette",
+  "toggle-cloud",
+  "copy-all",
+  "format-json",
+  "wrap-fence",
+  "next-placeholder",
+]);
+
+ApplicationMenu.setApplicationMenu([
+  {
+    label: "panqe",
+    submenu: [
+      { role: "about", label: "About panqe" },
+      { type: "separator" },
+      { label: "Settings…", action: "open-settings", accelerator: "," },
+      { label: "Disconnect Google Drive", action: "disconnect-cloud" },
+      { type: "separator" },
+      { role: "hide", label: "Hide panqe" },
+      { role: "hideOthers", label: "Hide Others" },
+      { role: "showAll", label: "Show All" },
+      { type: "separator" },
+      { role: "quit", label: "Quit panqe" },
+    ],
+  },
+  {
+    label: "File",
+    submenu: [
+      { label: "Switch File…", action: "open-palette", accelerator: "p" },
+      { label: "Switch Local / Cloud", action: "toggle-cloud", accelerator: "Shift+d" },
+    ],
+  },
+  {
+    label: "Edit",
+    submenu: [
+      { role: "undo", label: "Undo" },
+      { role: "redo", label: "Redo" },
+      { type: "separator" },
+      { role: "cut", label: "Cut" },
+      { role: "copy", label: "Copy" },
+      { role: "paste", label: "Paste" },
+      { role: "selectAll", label: "Select All" },
+      { type: "separator" },
+      { label: "Copy All", action: "copy-all", accelerator: "Shift+c" },
+      { label: "Wrap in Code Block", action: "wrap-fence", accelerator: "Shift+e" },
+      { label: "Format JSON", action: "format-json", accelerator: "Alt+f" },
+      { label: "Next Template Placeholder", action: "next-placeholder", accelerator: "Shift+]" },
+    ],
+  },
+  {
+    label: "Window",
+    submenu: [
+      { label: "Toggle Float on Top", action: "toggle-float" },
+      { type: "separator" },
+      { role: "minimize", label: "Minimize" },
+      { role: "zoom", label: "Zoom" },
+      { role: "close", label: "Close" },
+    ],
+  },
+]);
+
+ApplicationMenu.on("application-menu-clicked", (event) => {
+  const { action } = (event as { data: { action: string } }).data;
+  if (action === "open-settings") rpc.send.toggleSettings({});
+  else if (action === "toggle-float") {
+    alwaysOnTop = !alwaysOnTop;
+    win.setAlwaysOnTop(alwaysOnTop);
+  } else if (action === "disconnect-cloud") {
+    signingIn?.abort();
+    signingIn = undefined;
+    void (auth?.disconnect() ?? Promise.resolve())
+      .catch((error: unknown) => console.error(`disconnect: ${message(error)}`))
+      .then(() => sendCloud());
+  } else if (MENU_ACTIONS.has(action as MenuAction)) {
+    rpc.send.menuAction({ action: action as MenuAction });
+  }
+});
+
+const win = new BrowserWindow({
+  title: "panqe",
+  url: "views://mainview/index.html",
+  frame: loadWindowFrame(windowStateFile),
+  rpc,
+});
+
+let frameSaveTimer: ReturnType<typeof setTimeout> | undefined;
+const persistWindowFrame = () => {
+  clearTimeout(frameSaveTimer);
+  frameSaveTimer = undefined;
+  try {
+    saveWindowFrame(windowStateFile, win.getFrame());
+  } catch {
+    // Window may already be closing.
+  }
+};
+const scheduleFrameSave = () => {
+  clearTimeout(frameSaveTimer);
+  frameSaveTimer = setTimeout(persistWindowFrame, 250);
+};
+win.on("resize", scheduleFrameSave);
+win.on("move", scheduleFrameSave);
+
+const closeGuard = createCloseGuard({
+  prepare: async () => {
+    const allow = await rpc.request.prepareClose({}, { maxRequestTime: Infinity });
+    if (allow) await runner.shutdown();
+    return allow;
+  },
+  close: () => {
+    persistWindowFrame();
+    runner.stop();
+    Utils.quit();
+  },
+  onError: (error) => {
+    console.error(`Could not close safely: ${message(error)}`);
+    void Utils.showMessageBox({
+      type: "error",
+      title: "Could not close safely",
+      message: "Your window has been kept open.",
+      detail: message(error),
+    });
+  },
+});
+type QuitEvent = ReturnType<typeof Electrobun.events.events.app.beforeQuit>;
+type CloseEvent = ReturnType<typeof Electrobun.events.events.window.willClose>;
+Electrobun.events.on("before-quit", (event: QuitEvent) => {
+  event.response = { allow: closeGuard.request() };
+});
+Electrobun.events.on("will-close", (event: CloseEvent) => {
+  if (event.data.id === win.id) event.response = { allow: closeGuard.request() };
+});
+
+// Register toggleShortcut at launch, not only once the page has asked for settings.
+void loadState().then(({ settings }) => applyToggleShortcut(settings.toggleShortcut));

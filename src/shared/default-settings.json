@@ -1,0 +1,37 @@
+{
+  "local": {
+    "workingDirectory": "~/.panqe",
+    "defaultFilename": "scratch.md"
+  },
+  "autoSave": false,
+  "autoSaveDelay": 2000,
+  "theme": "overload-geist",
+  "runShortcut": "opt+r",
+  "toggleShortcut": "Shift+Ctrl+Opt+Cmd+<",
+  "fullFrameRate": true,
+  "editor": {
+    "fontFamily": "Erisevka, ui-monospace, monospace",
+    "fontSize": 12.6,
+    "fontWeight": 450,
+    "lineHeight": 23,
+    "letterSpacing": 0,
+    "fontLigatures": true,
+    "lineNumbers": true,
+    "wordWrap": true,
+    "tabSize": 2,
+    "insertSpaces": true,
+    "padding": {
+      "top": 6,
+      "bottom": 30
+    },
+    "highlightActiveLine": true,
+    "cursorStyle": "underline",
+    "cursorWidth": 2,
+    "cursorBlinkRate": 1200,
+    "smoothCaret": true,
+    "scrollPastEnd": false,
+    "closeBrackets": true,
+    "autocomplete": true,
+    "scrollbarSize": 8
+  }
+}

@@ -1,0 +1,595 @@
+import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  invertedEffects,
+  isolateHistory,
+  toggleComment,
+} from "@codemirror/commands";
+import {
+  bracketMatching,
+  indentOnInput,
+  indentUnit,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import {
+  Compartment,
+  EditorState,
+  Prec,
+  StateEffect,
+  StateField,
+  type Extension,
+} from "@codemirror/state";
+import {
+  crosshairCursor,
+  Decoration,
+  type DecorationSet,
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  MatchDecorator,
+  rectangularSelection,
+  scrollPastEnd,
+  ViewPlugin,
+  type ViewUpdate,
+} from "@codemirror/view";
+import { languageForPath } from "../shared/languages";
+import { findAdjacentPlaceholder, PLACEHOLDER_RE } from "../shared/templates";
+import type { EditorOptions, ThemeId } from "../shared/types";
+import { jsonLanguage, shellLanguage, support } from "./languages";
+import type { TextSource } from "./saver";
+import { THEMES } from "./themes";
+import { codemirrorTheme } from "./themes/codemirror";
+
+/** CSS variables for the app chrome, taken from the theme so the UI follows it. */
+const uiColors: Record<string, string> = {
+  "--bg": "editor.background",
+  "--fg": "editor.foreground",
+  "--muted": "descriptionForeground",
+  "--panel": "editorWidget.background",
+  "--border": "editorWidget.border",
+  "--accent": "button.background",
+  "--focus": "focusBorder",
+  "--error": "errorForeground",
+};
+
+/** A colour the theme doesn't set falls back to the :root value in index.css. */
+const applyUiColors = (colors: Record<string, string>) => {
+  const { style } = document.documentElement;
+  for (const [cssVar, key] of Object.entries(uiColors)) {
+    const value = colors[key];
+    if (value) style.setProperty(cssVar, value);
+    else style.removeProperty(cssVar);
+  }
+};
+
+/** Each theme's extensions, built on first use. */
+const themeCache = new Map<ThemeId, Extension>();
+const themeExtension = (id: ThemeId): Extension => {
+  let found = themeCache.get(id);
+  if (!found) {
+    const { chrome, styles } = codemirrorTheme(THEMES[id], {
+      json: jsonLanguage,
+      shell: shellLanguage,
+    });
+    found = [chrome, ...styles.map((style) => syntaxHighlighting(style))];
+    themeCache.set(id, found);
+  }
+  return found;
+};
+
+const px = (value: number) => `${value}px`;
+
+/**
+ * The .cm-cursor rules for settings.editor.cursorStyle. CodeMirror draws its
+ * cursor as a left border on an element with the glyph's height and no width;
+ * underline and block give it one character's width instead (exact for the
+ * monospace font, not for tabs or wide characters).
+ */
+const cursorShape = (o: EditorOptions): Record<string, string> => {
+  const width = `calc(1ch + ${px(o.letterSpacing)})`;
+  if (o.cursorStyle === "underline") {
+    return {
+      borderLeftWidth: "0",
+      width,
+      borderBottom: `${px(o.cursorWidth)} solid var(--panqe-cursor)`,
+    };
+  }
+  if (o.cursorStyle === "block") {
+    return {
+      borderLeftWidth: "0",
+      width,
+      // Translucent, so the character under it stays readable.
+      backgroundColor: "color-mix(in srgb, var(--panqe-cursor) 55%, transparent)",
+    };
+  }
+  return {};
+};
+
+/** settings.editor as extensions. */
+const buildOptionExtensions = (o: EditorOptions): Extension => [
+  o.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : [],
+  o.wordWrap ? EditorView.lineWrapping : [],
+  o.highlightActiveLine ? highlightActiveLine() : [],
+  o.scrollPastEnd ? scrollPastEnd() : [],
+  // Above the default keymap, whose Backspace would otherwise leave the closing bracket.
+  o.closeBrackets ? [closeBrackets(), Prec.high(keymap.of(closeBracketsKeymap))] : [],
+  o.autocomplete ? autocompletion() : [],
+  EditorState.tabSize.of(o.tabSize),
+  indentUnit.of(o.insertSpaces ? " ".repeat(o.tabSize) : "\t"),
+  drawSelection({ cursorBlinkRate: o.cursorBlinkRate }),
+  EditorView.theme({
+    "&": { height: "100%" },
+    "&.cm-focused": { outline: "none" },
+    ".cm-scroller": {
+      fontFamily: o.fontFamily,
+      fontSize: px(o.fontSize),
+      fontWeight: String(o.fontWeight),
+      lineHeight: px(o.lineHeight),
+      letterSpacing: px(o.letterSpacing),
+      fontVariantLigatures: o.fontLigatures ? "normal" : "none",
+      fontFeatureSettings: o.fontLigatures ? "normal" : '"calt" 0, "liga" 0',
+    },
+    ".cm-content": { padding: `${px(o.padding.top)} 0 ${px(o.padding.bottom)}` },
+    ".cm-line": { padding: "0 6px" },
+    ".cm-gutters": { paddingTop: "0" },
+    ".cm-lineNumbers .cm-gutterElement": { minWidth: "2ch", padding: "0 2px 0 8px" },
+    ".cm-cursor, .cm-dropCursor": { borderLeftWidth: px(o.cursorWidth) },
+    // One rule: a second ".cm-cursor" key in this object would replace the first.
+    ".cm-cursor": {
+      ...cursorShape(o),
+      // The cursor element is moved, not redrawn, so a transition makes it glide.
+      ...(o.smoothCaret && { transition: "left 80ms ease-out, top 80ms ease-out" }),
+    },
+    ".cm-scroller::-webkit-scrollbar": o.scrollbarSize
+      ? { width: px(o.scrollbarSize), height: px(o.scrollbarSize), background: "transparent" }
+      : { display: "none" },
+    ".cm-scroller::-webkit-scrollbar-thumb": { borderRadius: px(o.scrollbarSize / 2) },
+    ".cm-scroller::-webkit-scrollbar-corner": { background: "transparent" },
+  }),
+];
+
+/**
+ * The extensions for the last options seen. EditorView.theme makes a new
+ * style module, whose CSS is never removed, and new plugins each call: equal
+ * options (settings.json saved without editor changes) reuse the previous ones.
+ */
+let lastOptions: { key: string; extension: Extension } | undefined;
+const optionExtensions = (o: EditorOptions): Extension => {
+  const key = JSON.stringify(o);
+  if (lastOptions?.key !== key) lastOptions = { key, extension: buildOptionExtensions(o) };
+  return lastOptions.extension;
+};
+
+const readOnly = EditorState.readOnly.of(true);
+const editable = EditorState.readOnly.of(false);
+const lockExtension = (locked: boolean) => (locked ? readOnly : editable);
+
+/** Subtle pill highlight for `{{placeholder}}` tokens in Markdown and plaintext templates. */
+const placeholderDecorator = new MatchDecorator({
+  regexp: PLACEHOLDER_RE,
+  decoration: Decoration.mark({ class: "cm-placeholder-token" }),
+});
+const placeholderHighlight = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = placeholderDecorator.createDeco(view);
+    }
+    update(update: ViewUpdate) {
+      this.decorations = placeholderDecorator.updateDeco(update, this.decorations);
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
+
+/** Jump to and select the next (or previous) `{{placeholder}}` token in `view`. */
+export const jumpToPlaceholder = (view: EditorView, forward = true): boolean => {
+  const { from, to } = view.state.selection.main;
+  const target = findAdjacentPlaceholder(view.state.doc.toString(), from, to, forward);
+  if (!target) return false;
+  view.dispatch({
+    selection: { anchor: target.from, head: target.to },
+    scrollIntoView: true,
+    userEvent: "select",
+  });
+  return true;
+};
+
+/** Wrap the main selection in a fenced Markdown code block (or insert an empty one). */
+export const wrapInCodeBlock = (view: EditorView): boolean => {
+  const { state } = view;
+  const { from, to, empty } = state.selection.main;
+  const doc = state.doc;
+  const before = from > 0 && doc.sliceString(from - 1, from) !== "\n" ? "\n" : "";
+  const after = to < doc.length && doc.sliceString(to, to + 1) !== "\n" ? "\n" : "";
+  if (empty) {
+    const insert = `${before}\`\`\`\n\n\`\`\`${after}`;
+    const cursor = from + before.length + 3;
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: cursor },
+      scrollIntoView: true,
+      userEvent: "input",
+    });
+    return true;
+  }
+  const selected = doc.sliceString(from, to);
+  const body = selected.endsWith("\n") ? selected : `${selected}\n`;
+  const insert = `${before}\`\`\`\n${body}\`\`\`${after}`;
+  const cursor = from + before.length + 3;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: cursor },
+    scrollIntoView: true,
+    userEvent: "input",
+  });
+  return true;
+};
+
+/** Pretty-print selected JSON (or the entire document when no text is selected). */
+export const formatJsonInView = (
+  view: EditorView,
+  indent: string | number,
+): { ok: true } | { ok: false; error: string } => {
+  const { state } = view;
+  const { from, to, empty } = state.selection.main;
+  const raw = empty ? state.doc.toString() : state.doc.sliceString(from, to);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    return {
+      ok: false,
+      error: `Format JSON: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  const formatted = `${JSON.stringify(parsed, null, indent)}${empty ? "\n" : ""}`;
+  const rangeFrom = empty ? 0 : from;
+  const rangeTo = empty ? state.doc.length : to;
+  if (raw === formatted) return { ok: true };
+  view.dispatch({
+    changes: { from: rangeFrom, to: rangeTo, insert: formatted },
+    annotations: isolateHistory.of("full"),
+    userEvent: "input.format",
+  });
+  return { ok: true };
+};
+
+/**
+ * A version number per document text, as Monaco's alternative version id:
+ * every edit gets a new one, and undo or redo gets back the number the text
+ * had at that point in the history, so "unsaved" clears when undoing to the
+ * save. The number before each edit travels with it in the undo history.
+ */
+const restoreVersion = StateEffect.define<number>();
+let lastVersion = 0;
+export const versions = StateField.define<number>({
+  create: () => ++lastVersion,
+  update: (id, tr) => {
+    if (!tr.docChanged) return id;
+    // An undo of edits joined into one event carries each edit's number, newest
+    // first: the last is the number from before the first edit.
+    let restored: number | undefined;
+    for (const effect of tr.effects) if (effect.is(restoreVersion)) restored = effect.value;
+    return restored ?? ++lastVersion;
+  },
+});
+/** With history(): what undo and redo restore the version to. */
+export const versionHistory = invertedEffects.of((tr) =>
+  tr.docChanged ? [restoreVersion.of(tr.startState.field(versions))] : [],
+);
+
+/** The common start and end of two texts: the one change that turns `from` into `to`. */
+const diff = (from: string, to: string) => {
+  const max = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < max && from.charCodeAt(start) === to.charCodeAt(start)) start++;
+  let end = 0;
+  while (
+    end < max - start &&
+    from.charCodeAt(from.length - 1 - end) === to.charCodeAt(to.length - 1 - end)
+  ) {
+    end++;
+  }
+  return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
+};
+
+export type ScratchEditor = {
+  /** Show another file; one it showed before keeps its unsaved text and undo history. */
+  open: (path: string, content: string) => void;
+  /** New text for the shown file from elsewhere: one undoable edit, cursor and scroll kept. */
+  replace: (content: string) => void;
+  /** The shown file's text, unsaved edits included. */
+  text: () => string;
+  /** Caret offset of the main selection head. */
+  cursorOffset: () => number;
+  /** Selected text of the main range, or "" when collapsed. */
+  selectionText: () => string;
+  /** Jump to and select the next/previous `{{placeholder}}` token. */
+  jumpPlaceholder: (forward?: boolean) => boolean;
+  /** Wrap selection (or insert at cursor) in a fenced code block. */
+  wrapCodeBlock: () => void;
+  /** Pretty-print selected JSON or the whole document. */
+  formatJson: () => { ok: true } | { ok: false; error: string };
+  focus: () => void;
+  source: () => TextSource;
+  /** Forget the other files' unsaved text and history, except these paths. */
+  retain: (paths: Iterable<string>) => void;
+  setLocked: (locked: boolean) => void;
+  dispose: () => void;
+  /** Apply new settings.json editor options. */
+  setOptions: (options: EditorOptions) => Promise<void>;
+  /** Switch the editor and app colours to another theme. */
+  setTheme: (theme: ThemeId) => void;
+};
+
+export type EditorEvents = {
+  change: (path: string, source: TextSource) => void;
+  save: () => void;
+  selection?: (selected: string) => void;
+  formatError?: (message: string) => void;
+};
+
+/** The faces the editor draws with, at the set weight and bold; failures are ignored. */
+const loadFonts = ({ fontFamily, fontSize, fontWeight }: EditorOptions) =>
+  Promise.allSettled(
+    ["", "italic "].flatMap((style) =>
+      [fontWeight, 700].map((weight) =>
+        document.fonts.load(`${style}${weight} ${fontSize}px ${fontFamily}`),
+      ),
+    ),
+  );
+
+declare global {
+  interface Window {
+    /** For the app check (benchmark/check-native.ts): the view and the shown path. */
+    panqeEditor?: { view: EditorView; path: () => string };
+  }
+}
+
+export const createEditor = async (
+  el: HTMLElement,
+  doc: { path: string; content: string },
+  initialOptions: EditorOptions,
+  initialTheme: ThemeId,
+  on: EditorEvents,
+): Promise<ScratchEditor> => {
+  let theme = initialTheme;
+  let options = initialOptions;
+  let locked = false;
+  let path = doc.path;
+  applyUiColors(THEMES[theme].colors ?? {});
+  await loadFonts(options);
+
+  const themeSlot = new Compartment();
+  const optionSlot = new Compartment();
+  const lockSlot = new Compartment();
+  const languageSlot = new Compartment();
+
+  const runFormatJson = () => {
+    const result = formatJsonInView(view, options.insertSpaces ? options.tabSize : "\t");
+    if (!result.ok) on.formatError?.(result.error);
+    return result;
+  };
+
+  const keys = Prec.highest(
+    keymap.of([
+      {
+        key: "Mod-s",
+        scope: "editor search-panel",
+        run: () => {
+          on.save();
+          return true;
+        },
+      },
+      // Toggle line comment: Cmd+K Cmd+C or Cmd+K C, instead of Cmd+/.
+      { key: "Mod-k Mod-c", run: toggleComment },
+      { key: "Mod-k c", run: toggleComment },
+      // Prompt / template ergonomics: jump {{placeholders}}, wrap in fence, format JSON.
+      { key: "Mod-Shift-]", run: (v) => jumpToPlaceholder(v, true) },
+      { key: "Mod-Shift-[", run: (v) => jumpToPlaceholder(v, false) },
+      { key: "Alt-Tab", run: (v) => jumpToPlaceholder(v, true) },
+      { key: "Alt-Shift-Tab", run: (v) => jumpToPlaceholder(v, false) },
+      { key: "Mod-Shift-e", run: wrapInCodeBlock },
+      {
+        key: "Mod-Alt-f",
+        run: () => {
+          runFormatJson();
+          return true;
+        },
+      },
+    ]),
+  );
+
+  const emitSelection = (state: EditorState) => {
+    if (!on.selection) return;
+    const { from, to, empty } = state.selection.main;
+    on.selection(empty ? "" : state.doc.sliceString(from, to));
+  };
+
+  const base: Extension = [
+    keys,
+    history(),
+    versions,
+    versionHistory,
+    highlightSpecialChars(),
+    dropCursor(),
+    EditorState.allowMultipleSelections.of(true),
+    indentOnInput(),
+    bracketMatching(),
+    rectangularSelection(),
+    crosshairCursor(),
+    highlightSelectionMatches(),
+    search({ top: true }),
+    keymap.of([
+      ...defaultKeymap.filter((binding) => binding.key !== "Mod-/"),
+      ...searchKeymap,
+      ...historyKeymap,
+      indentWithTab,
+    ]),
+    EditorView.updateListener.of((update) => {
+      if (update.docChanged) on.change(path, source());
+      if (update.selectionSet || update.docChanged) emitSelection(update.state);
+    }),
+  ];
+
+  /** The extensions for a file's state, from the current settings. */
+  const extensionsFor = (filePath: string): Extension => {
+    const lang = languageForPath(filePath);
+    return [
+      base,
+      languageSlot.of(support(lang)),
+      lang === "markdown" || lang === "plaintext" ? placeholderHighlight : [],
+      themeSlot.of(themeExtension(theme)),
+      optionSlot.of(optionExtensions(options)),
+      lockSlot.of(lockExtension(locked)),
+    ];
+  };
+
+  /** Files shown before, with their text and history; the shown one's state is the view's. */
+  const states = new Map<string, EditorState>();
+  const sources = new Map<string, TextSource>();
+  const stateOf = (filePath: string) => {
+    const state = filePath === path ? view.state : states.get(filePath);
+    if (!state) throw new Error(`${filePath} isn't open in the editor`);
+    return state;
+  };
+  const sourceFor = (filePath: string): TextSource => {
+    let found = sources.get(filePath);
+    if (!found) {
+      found = {
+        text: () => stateOf(filePath).doc.toString(),
+        version: () => stateOf(filePath).field(versions),
+      };
+      sources.set(filePath, found);
+    }
+    return found;
+  };
+  const source = () => sourceFor(path);
+
+  const view = new EditorView({
+    parent: el,
+    state: EditorState.create({ doc: doc.content, extensions: extensionsFor(doc.path) }),
+  });
+  // Only the app check's build has it (electrobun.config.ts defines this).
+  if (process.env.PANQE_CHECK_HOOK === "1") window.panqeEditor = { view, path: () => path };
+  void document.fonts.ready.then(() => view.requestMeasure());
+
+  /** A stored state brought up to the current settings, before it is shown. */
+  const withSettings = (state: EditorState) => {
+    const effects = (
+      [
+        [themeSlot, themeExtension(theme)],
+        [optionSlot, optionExtensions(options)],
+        [lockSlot, lockExtension(locked)],
+      ] as const
+    )
+      .filter(([slot, extension]) => slot.get(state) !== extension)
+      .map(([slot, extension]) => slot.reconfigure(extension));
+    return effects.length ? state.update({ effects }).state : state;
+  };
+  /** Where each stored file was scrolled to. */
+  const scrolls = new Map<string, StateEffect<unknown>>();
+
+  const open = (nextPath: string, content: string) => {
+    if (nextPath === path && view.state.doc.toString() === content) return;
+    states.set(path, view.state);
+    scrolls.set(path, view.scrollSnapshot());
+    let state = states.get(nextPath);
+    let scroll = scrolls.get(nextPath);
+    if (state && state.doc.toString() !== content) {
+      // Different text to show (the file changed on disk): start that file over.
+      state = undefined;
+      scroll = undefined;
+      sources.delete(nextPath);
+    }
+    states.delete(nextPath);
+    scrolls.delete(nextPath);
+    path = nextPath;
+    view.setState(
+      state
+        ? withSettings(state)
+        : EditorState.create({ doc: content, extensions: extensionsFor(nextPath) }),
+    );
+    // setState keeps the scroller where the previous file had it.
+    view.dispatch({ effects: scroll ?? EditorView.scrollIntoView(0, { y: "start" }) });
+    emitSelection(view.state);
+  };
+
+  const replace = (content: string) => {
+    const current = view.state.doc.toString();
+    if (current === content) return;
+    const changes = view.state.changes(diff(current, content));
+    // A transaction's own effects aren't mapped through its changes.
+    const scroll = view.scrollSnapshot().map(changes);
+    view.dispatch({
+      changes,
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.replace",
+      effects: scroll ? [scroll] : [],
+    });
+  };
+
+  view.focus();
+
+  return {
+    open,
+    replace,
+    text: () => view.state.doc.toString(),
+    cursorOffset: () => view.state.selection.main.head,
+    selectionText: () => {
+      const { from, to, empty } = view.state.selection.main;
+      return empty ? "" : view.state.doc.sliceString(from, to);
+    },
+    jumpPlaceholder: (forward = true) => jumpToPlaceholder(view, forward),
+    wrapCodeBlock: () => void wrapInCodeBlock(view),
+    formatJson: runFormatJson,
+    focus: () => view.focus(),
+    source,
+    retain: (paths) => {
+      const keep = new Set(paths);
+      for (const name of states.keys()) {
+        if (!keep.has(name)) {
+          states.delete(name);
+          scrolls.delete(name);
+          sources.delete(name);
+        }
+      }
+    },
+    setLocked: (value) => {
+      if (value === locked) return;
+      locked = value;
+      view.dispatch({ effects: lockSlot.reconfigure(lockExtension(locked)) });
+    },
+    setOptions: async (next) => {
+      options = next;
+      await loadFonts(next);
+      if (options !== next || !view.dom.isConnected) return;
+      const extension = optionExtensions(next);
+      if (optionSlot.get(view.state) === extension) return;
+      view.dispatch({ effects: optionSlot.reconfigure(extension) });
+    },
+    setTheme: (next) => {
+      if (next === theme) return;
+      theme = next;
+      applyUiColors(THEMES[next].colors ?? {});
+      view.dispatch({ effects: themeSlot.reconfigure(themeExtension(next)) });
+    },
+    dispose: () => {
+      view.destroy();
+      states.clear();
+      scrolls.clear();
+      sources.clear();
+      if (window.panqeEditor?.view === view) delete window.panqeEditor;
+    },
+  };
+};

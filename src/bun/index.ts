@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Utils } from "electrobun/main";
 import {
@@ -22,11 +23,12 @@ import { dialogs } from "./dialogs";
 import { createCloseGuard } from "./close-guard";
 import { createCloudFiles } from "./cloud";
 import { setFullFrameRate } from "./frame-rate";
-import { createGoogleAuth, GOOGLE_CLIENT, SignedOutError } from "./google-auth";
+import { createGoogleAuth, SignedOutError } from "./google-auth";
 import { createDrive } from "./google-drive";
 import { createHotkey } from "./hotkey";
 import { cls, onMainThread, sel, send, withPool } from "./objc";
-import { createR2, R2_CONFIG } from "./r2";
+import { providersPath, readProviders } from "./providers";
+import { createR2 } from "./r2";
 import { createRunner } from "./runner";
 import {
   applySettingsText,
@@ -42,6 +44,7 @@ import { loadWindowFrame, saveWindowFrame } from "./window-state";
 
 const home = Utils.paths.home;
 const settingsFile = settingsPath(process.env, home, Utils.paths.userData);
+const providersFile = providersPath(process.env, home, Utils.paths.userData);
 const windowStateFile = join(Utils.paths.userData, "window-state.json");
 /** What settings.json's "editor" section takes: the README's list. */
 const EDITOR_OPTIONS_URL = "https://github.com/panukettu/panqe#editor-options";
@@ -129,17 +132,56 @@ const setTitle = (dirty = false) => {
   win.setTitle(`${dirty ? "● " : ""}${fileName(current.path)}${where}`);
 };
 
-// Cloud providers: credentials are inlined at build time from providers.json.
-const auth = GOOGLE_CLIENT && createGoogleAuth(GOOGLE_CLIENT);
-const cloudStores: Partial<Record<CloudProvider, ReturnType<typeof createCloudFiles>>> = {
-  ...(auth && {
-    gdrive: createCloudFiles(createDrive(auth.tokens), (c) => rpc.send.cloudChanged(c)),
-  }),
-  ...(R2_CONFIG && {
-    r2: createCloudFiles(createR2(R2_CONFIG), (c) => rpc.send.cloudChanged(c)),
-  }),
-};
+// Cloud providers: credentials are loaded at runtime from ~/.config/panqe/providers.json.
+let providersMtime: number | null | undefined;
+let providersError: string | undefined;
+let gdriveKey: string | undefined;
+let r2Key: string | undefined;
+let auth: ReturnType<typeof createGoogleAuth> | undefined;
+const cloudStores: Partial<Record<CloudProvider, ReturnType<typeof createCloudFiles>>> = {};
 const cloudFilesFor = (provider?: CloudProvider) => (provider ? cloudStores[provider] : undefined);
+
+const syncProviders = async () => {
+  let mtime: number | null = null;
+  try {
+    mtime = (await stat(providersFile)).mtimeMs;
+  } catch {
+    mtime = null;
+  }
+  if (mtime === providersMtime) return;
+  providersMtime = mtime;
+  const loaded = await readProviders(providersFile);
+  providersError = loaded.error;
+  const nextGdriveKey = loaded.providers.gdrive
+    ? JSON.stringify(loaded.providers.gdrive)
+    : undefined;
+  if (nextGdriveKey !== gdriveKey) {
+    gdriveKey = nextGdriveKey;
+    auth = loaded.providers.gdrive ? createGoogleAuth(loaded.providers.gdrive) : undefined;
+    if (auth) {
+      cloudStores.gdrive = createCloudFiles(createDrive(auth.tokens), (c) =>
+        rpc.send.cloudChanged(c),
+      );
+    } else {
+      delete cloudStores.gdrive;
+    }
+  }
+  const nextR2Key = loaded.providers.r2 ? JSON.stringify(loaded.providers.r2) : undefined;
+  if (nextR2Key !== r2Key) {
+    r2Key = nextR2Key;
+    if (loaded.providers.r2) {
+      cloudStores.r2 = createCloudFiles(createR2(loaded.providers.r2), (c) =>
+        rpc.send.cloudChanged(c),
+      );
+    } else {
+      delete cloudStores.r2;
+    }
+  }
+};
+
+const missingProviderMessage = (provider: CloudProvider) =>
+  providersError ??
+  `No ${cloudLabel(provider)} credentials found: add "${provider}" to ${providersFile}.`;
 const runner = createRunner({
   output: (chunk) => rpc.send.runOutput(chunk),
   exit: (exit) => rpc.send.runExit(exit),
@@ -153,6 +195,7 @@ let signingIn: AbortController | undefined;
 const cloudState = async (error?: string): Promise<CloudState> => {
   const { settings } = await loadState();
   if (!settings.cloud) return { status: "off" };
+  await syncProviders();
   const { provider } = settings.cloud;
   const status =
     provider === "r2"
@@ -164,7 +207,8 @@ const cloudState = async (error?: string): Promise<CloudState> => {
         : (await auth?.connected().catch(() => false))
           ? "connected"
           : "disconnected";
-  return error ? { status, provider, error } : { status, provider };
+  const detail = error ?? providersError;
+  return detail ? { status, provider, error: detail } : { status, provider };
 };
 
 const sendCloud = async (error?: string) => rpc.send.cloud(await cloudState(error));
@@ -185,12 +229,9 @@ const connectCloud = async () => {
   const { settings } = await loadState();
   const provider = settings.cloud?.provider;
   if (!provider) return;
+  await syncProviders();
   if (provider === "r2") {
-    await sendCloud(
-      cloudStores.r2
-        ? undefined
-        : "this build has no R2 credentials: add r2 to providers.json and rebuild",
-    );
+    await sendCloud(cloudStores.r2 ? undefined : missingProviderMessage("r2"));
     return;
   }
   signingIn?.abort();
@@ -199,11 +240,7 @@ const connectCloud = async () => {
   await sendCloud();
   let error: string | undefined;
   try {
-    if (!auth) {
-      throw new Error(
-        "this build has no Google OAuth client: add gdrive to providers.json and rebuild",
-      );
-    }
+    if (!auth) throw new Error(missingProviderMessage("gdrive"));
     await auth.signIn((url) => Utils.openExternal(url), attempt.signal);
     win.activate();
   } catch (failure) {
@@ -218,8 +255,10 @@ const connectCloud = async () => {
 let lastCheck = 0;
 const checkCloud = async () => {
   const doc = current;
-  const store = doc?.kind === "cloud" ? cloudFilesFor(cloudProviderFromPath(doc.path)) : undefined;
-  if (!doc || !store || Date.now() - lastCheck < CLOUD_CHECK_MIN_MS) return;
+  if (doc?.kind !== "cloud" || Date.now() - lastCheck < CLOUD_CHECK_MIN_MS) return;
+  await syncProviders();
+  const store = cloudFilesFor(cloudProviderFromPath(doc.path));
+  if (!store) return;
   lastCheck = Date.now();
   try {
     await withCloud(() => store.check(doc.path));
@@ -246,12 +285,9 @@ const applyWindowOptions = (settings: Settings) => {
 const openCloud = async (now: SettingsState, keep: boolean, filename?: string): Promise<Opened> => {
   const location = now.settings.cloud;
   if (!location) throw new Error("Cloud storage isn't set up: add cloud to settings.json.");
+  await syncProviders();
   const store = cloudFilesFor(location.provider);
-  if (!store) {
-    throw new Error(
-      `this build has no ${cloudLabel(location.provider)} credentials: add ${location.provider} to providers.json and rebuild`,
-    );
-  }
+  if (!store) throw new Error(missingProviderMessage(location.provider));
   const configured = cloudPath(location);
   const configuredChanged = lastDefault.cloud !== undefined && lastDefault.cloud !== configured;
   const targetLocation = filename
@@ -297,8 +333,10 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         const now = await loadState();
         if (kind === "cloud") {
           const location = now.settings.cloud;
-          const store = cloudFilesFor(location?.provider);
-          if (!location || !store) return { files: [] };
+          if (!location) return { files: [] };
+          await syncProviders();
+          const store = cloudFilesFor(location.provider);
+          if (!store) return { files: [] };
           return { files: await withCloud(() => store.list(location.workingDirectory)) };
         }
         return { files: await listLocalFiles(now.settings.local.workingDirectory, home) };
@@ -444,7 +482,7 @@ ApplicationMenu.setApplicationMenu([
       { type: "separator" },
       { label: "Copy All", action: "copy-all", accelerator: "Shift+c" },
       { label: "Wrap in Code Block", action: "wrap-fence", accelerator: "Shift+e" },
-      { label: "Format JSON", action: "format-json", accelerator: "Alt+f" },
+      { label: "Format JSON", action: "format-json", accelerator: "Shift+f" },
       { label: "Next Template Placeholder", action: "next-placeholder", accelerator: "Shift+]" },
     ],
   },

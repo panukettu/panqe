@@ -2,21 +2,6 @@ import { createHash, createHmac } from "node:crypto";
 import { cloudFolders, cloudPath, fileName } from "../shared/cloud";
 import type { CloudFile, CloudLocation, Drive, R2Config } from "../shared/types";
 
-/** From providers.json at build time; undefined in a build without it (and in tests). */
-export const R2_CONFIG: R2Config | undefined =
-  process.env.PANQE_R2_ACCOUNT_ID &&
-  process.env.PANQE_R2_BUCKET &&
-  process.env.PANQE_R2_ACCESS_KEY_ID &&
-  process.env.PANQE_R2_SECRET_ACCESS_KEY
-    ? {
-        accountId: process.env.PANQE_R2_ACCOUNT_ID,
-        bucket: process.env.PANQE_R2_BUCKET,
-        accessKeyId: process.env.PANQE_R2_ACCESS_KEY_ID,
-        secretAccessKey: process.env.PANQE_R2_SECRET_ACCESS_KEY,
-        ...(process.env.PANQE_R2_ENDPOINT && { endpoint: process.env.PANQE_R2_ENDPOINT }),
-      }
-    : undefined;
-
 const REGION = "auto";
 const SERVICE = "s3";
 const NEW_FILE_TYPE = "text/plain";

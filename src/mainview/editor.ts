@@ -132,7 +132,7 @@ const buildOptionExtensions = (o: EditorOptions): Extension => [
     ".cm-scroller": {
       fontFamily: o.fontFamily,
       fontSize: px(o.fontSize),
-      fontWeight: String(o.fontWeight),
+      ...(o.fontWeight !== undefined && { fontWeight: String(o.fontWeight) }),
       lineHeight: px(o.lineHeight),
       letterSpacing: px(o.letterSpacing),
       fontVariantLigatures: o.fontLigatures ? "normal" : "none",
@@ -343,7 +343,7 @@ export type EditorEvents = {
 const loadFonts = ({ fontFamily, fontSize, fontWeight }: EditorOptions) =>
   Promise.allSettled(
     ["", "italic "].flatMap((style) =>
-      [fontWeight, 700].map((weight) =>
+      [fontWeight ?? 400, 700].map((weight) =>
         document.fonts.load(`${style}${weight} ${fontSize}px ${fontFamily}`),
       ),
     ),
@@ -401,7 +401,7 @@ export const createEditor = async (
       { key: "Alt-Shift-Tab", run: (v) => jumpToPlaceholder(v, false) },
       { key: "Mod-Shift-e", run: wrapInCodeBlock },
       {
-        key: "Mod-Alt-f",
+        key: "Mod-Shift-f",
         run: () => {
           runFormatJson();
           return true;

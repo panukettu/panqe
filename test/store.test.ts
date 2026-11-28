@@ -62,7 +62,7 @@ describe("validateSettings", () => {
     );
   });
   test("checks cloud only when set: provider, folder path and file name", () => {
-    expect(validateSettings(base, "/h")).not.toHaveProperty("cloud");
+    expect(validateSettings({ ...base, cloud: undefined }, "/h")).not.toHaveProperty("cloud");
     expect(() => validateSettings(withCloud({ provider: "dropbox" }), "/h")).toThrow(
       "cloud.provider must be one of: gdrive, r2",
     );
@@ -138,8 +138,12 @@ describe("parseSettings", () => {
     expect(DEFAULT_SETTINGS.theme).toBe("overload-geist");
     expect(parseSettings('{"theme": "overload-ember"}', "/h").theme).toBe("overload-ember");
   });
-  test("cloud is off by default and on when set", () => {
-    expect(DEFAULT_SETTINGS).not.toHaveProperty("cloud");
+  test("cloud defaults to r2 and can be overridden", () => {
+    expect(DEFAULT_SETTINGS.cloud).toEqual({
+      provider: "r2",
+      workingDirectory: ".panqe",
+      defaultFilename: "scratch.md",
+    });
     const cloud: CloudLocation = {
       provider: "gdrive",
       workingDirectory: "panqe",
@@ -205,9 +209,9 @@ describe("parseSettings", () => {
     expect(() => parseSettings('{"cloud": {"provider": 1}}', "/h")).toThrow(
       "cloud.provider must be a string",
     );
-    expect(() => parseSettings('{"cloud": {"provider": "gdrive"}}', "/h")).toThrow(
-      "cloud.workingDirectory is required",
-    );
+    expect(() =>
+      parseSettings('{"cloud": {"provider": "gdrive", "workingDirectory": " "}}', "/h"),
+    ).toThrow("cloud.workingDirectory is required");
     expect(() => parseSettings('{"autoSave": "off"}', "/h")).toThrow("autoSave must be a boolean");
     expect(() => parseSettings('{"autoSaveDelay": "1s"}', "/h")).toThrow("must be a number");
     expect(() => parseSettings('{"theme": 1}', "/h")).toThrow("theme must be a string");

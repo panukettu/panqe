@@ -2,7 +2,15 @@
 
 Electrobun 2 desktop app: Bun main process plus the system WebView (WKWebView on macOS, no bundled Chromium).
 
-## Requirements
+## Install (macOS Apple Silicon)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/panukettu/panqe/main/install.sh | bash
+```
+
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.0.1` or `PANQE_INSTALL_DIR=~/Applications`.)_
+
+## Requirements (building from source)
 
 - macOS 14+
 - [Hutch](https://framework.blackboard.sh/electrobun/guides/quick-start/) on `PATH` (`~/.hutch/bin`). Hutch pins Electrobun and the Bun toolchain per project (see `hutch.config.ts`).
@@ -30,6 +38,7 @@ src/
 │   ├── cloud.ts         # cloud scratch files: open/save/poll, checksum conflict checks before upload
 │   ├── google-auth.ts   # Google sign-in (browser + loopback, PKCE), refresh token in the Keychain
 │   ├── google-drive.ts  # Drive v3 REST: folder path → file, md5, download, upload
+│   ├── providers.ts     # runtime cloud credentials loader (~/.config/panqe/providers.json)
 │   ├── r2.ts            # Cloudflare R2 S3-compatible REST (SigV4): open, list, md5, download, upload
 │   ├── runner.ts        # runShortcut: runs the open .ts/.mts/.js/.mjs/.tsx/.jsx with the app's Bun
 │   ├── frame-rate.ts    # lifts WebKit's near-60fps cap on the WKWebView (fullFrameRate setting)
@@ -49,6 +58,7 @@ src/
 assets/fonts/            # Erisevka subset used by the editor (OFL)
 assets/icon.svg          # app icon source; assets/icon.iconset is rendered from it
 schemas/                 # JSON Schemas for settings.json and providers.json
+install.sh               # macOS Apple Silicon installer (downloads latest GitHub Release DMG)
 electrobun.config.ts     # app config; copies the page, CSS and fonts into the view
 hutch.config.ts          # scripts + pinned Electrobun version
 test/                    # bun tests (`hutch test test/`)
@@ -95,17 +105,18 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 
 - **Quick file switcher (`Cmd+P`):** switch between files in the active workspace's `workingDirectory` (local or cloud) or type a new filename to create one on the spot.
 - **Template placeholders (`{{name}}`):** subtly highlighted in Markdown and plaintext; press `Cmd+Shift+]` / `Cmd+Shift+[` (or `Alt+Tab` / `Alt+Shift+Tab`) to jump to and select the next/previous placeholder.
-- **Prompt helpers:** `Cmd+Shift+C` copies the whole document without changing your selection (with word/char stats); `Cmd+Shift+E` wraps the selection in a fenced code block; `Cmd+Alt+F` formats selected JSON (or the whole document); selecting text in Markdown and typing `` ` `` wraps it in inline code.
+- **Prompt helpers:** `Cmd+Shift+C` copies the whole document without changing your selection (with word/char stats); `Cmd+Shift+E` wraps the selection in a fenced code block; `Cmd+Shift+F` formats selected JSON (or the whole document); selecting text in Markdown and typing `` ` `` wraps it in inline code.
 - **Window behavior:** window position and size persist across launches. Optional top-level settings `alwaysOnTop` (also in `Window → Toggle Float on Top`) and `allWorkspaces` let panqe float above other windows and follow you across macOS Spaces.
 
 ## Cloud storage (`gdrive` / `r2`)
 
 With `cloud` in settings.json (`provider`: `"gdrive"` or `"r2"`, `workingDirectory` as a folder/prefix path, `defaultFilename`), a cloud button shows at the top right (`Cmd+Shift+D` switches between local and cloud from the keyboard). For `gdrive`, click it to sign in through the browser; `r2` connects directly using its build-time credentials. Once connected, it switches between local and cloud files, creating missing folders/objects. If a cloud file changed elsewhere while you have unsaved edits, the notice offers both `⌘S` (overwrite) and **Reload** (pull the remote copy as an undoable edit).
 
-The build inlines provider credentials from `providers.json` in the project root (gitignored):
+Provider credentials are loaded at runtime from `~/.config/panqe/providers.json` (or `$PANQE_HOME/providers.json` / `$XDG_CONFIG_HOME/panqe/providers.json`) — never bundled into the app binary:
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/providers.schema.json",
   "gdrive": { "client_id": "...", "client_secret": "..." },
   "r2": {
     "account_id": "...",
@@ -116,7 +127,7 @@ The build inlines provider credentials from `providers.json` in the project root
 }
 ```
 
-Either key is optional (`gdrive` also accepts Google's raw `{"installed": {"client_id", "client_secret"}}` shape). Without credentials for a provider the app still builds, and selecting that provider reports it at runtime.
+Either key is optional (`gdrive` also accepts Google's raw `{"installed": {"client_id", "client_secret"}}` shape). Changes to `providers.json` are picked up automatically without rebuilding or restarting.
 
 Electrobun API docs: <https://framework.blackboard.sh/electrobun/apis/> (not Electron).
 

@@ -32,12 +32,37 @@ export const EXTENSION_LANGUAGES: Record<string, LanguageId> = {
 /** What the run shortcut runs, with Bun. */
 export const RUNNABLE_EXTENSIONS = ["ts", "mts", "js", "mjs", "tsx", "jsx"];
 
-export const isRunnable = (path: string) =>
-  RUNNABLE_EXTENSIONS.includes(path.slice(path.lastIndexOf(".") + 1).toLowerCase());
+/** File extensions formatted natively by `bun fmt`. */
+export const FORMATTABLE_EXTENSIONS = [
+  "ts",
+  "mts",
+  "cts",
+  "tsx",
+  "js",
+  "mjs",
+  "cjs",
+  "jsx",
+  "md",
+  "markdown",
+  "json",
+  "jsonc",
+  "css",
+  "html",
+  "yaml",
+  "yml",
+];
 
-export const languageForPath = (path: string): LanguageId => {
+const extOf = (path: string) => {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
-  if (dot < 1) return "plaintext";
-  return EXTENSION_LANGUAGES[name.slice(dot + 1).toLowerCase()] ?? "plaintext";
+  return dot < 1 ? "" : name.slice(dot + 1).toLowerCase();
+};
+
+export const isRunnable = (path: string) => RUNNABLE_EXTENSIONS.includes(extOf(path));
+
+export const isFormattable = (path: string) => FORMATTABLE_EXTENSIONS.includes(extOf(path));
+
+export const languageForPath = (path: string): LanguageId => {
+  const ext = extOf(path);
+  return (ext && EXTENSION_LANGUAGES[ext]) || "plaintext";
 };

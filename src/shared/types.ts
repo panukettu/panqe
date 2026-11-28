@@ -122,10 +122,16 @@ export type RunExit = {
 export type RunView = {
   id: number;
   name: string;
+  /** Whether this panel entry is a script run or a `bun check` result. */
+  kind: "run" | "check";
+  /** Document path that produced this panel entry. */
+  path: string;
   /** Whether any output arrived; the text itself is in the panel's RunLog, not React state. */
   hasOutput: boolean;
   exit?: RunExit;
   failed?: string;
+  /** Custom status line (used by `bun check` diagnostics). */
+  statusLabel?: string;
 };
 
 /** The settings in effect, plus why settings.json wasn't used when it couldn't be. */
@@ -171,14 +177,27 @@ export type CloudChange = { path: string; md5: string; content: string };
 
 export type CloseChoice = "save" | "discard" | "cancel";
 
+export type CheckResult = {
+  ok: boolean;
+  diagnostics: string;
+  errors: number;
+  ms: number;
+  label: string;
+};
+
 /** App-menu actions handled in the webview. */
 export type MenuAction =
   | "open-palette"
+  | "open-themes"
   | "toggle-cloud"
   | "copy-all"
-  | "format-json"
+  | "format"
+  | "check-code"
   | "wrap-fence"
-  | "next-placeholder";
+  | "next-placeholder"
+  | "zoom-in"
+  | "zoom-out"
+  | "zoom-reset";
 
 export type AppRPC = {
   bun: RPCSchema<{
@@ -202,6 +221,21 @@ export type AppRPC = {
       save: {
         params: { path: string; content: string; manual?: boolean };
         response: { saved: boolean };
+      };
+      /** Format `content` using Bun's built-in formatter (`bun fmt`). */
+      format: {
+        params: { path: string; content: string; tabSize: number; insertSpaces: boolean };
+        response: { ok: true; formatted: string } | { ok: false; error: string };
+      };
+      /** Type-check a JS/TS file or embedded JS/TS blocks in Markdown via `bun check`. */
+      check: {
+        params: { path: string; content: string; cursorOffset: number };
+        response: CheckResult;
+      };
+      /** Persist `theme` to settings.json and broadcast updated settings. */
+      setTheme: {
+        params: { theme: ThemeId };
+        response: SettingsState & { settingsContent?: string };
       };
       /**
        * Run `content` (the editor's text for `path`, the open document, or a

@@ -5,10 +5,10 @@ Electrobun 2 desktop app: Bun main process plus the system WebView (WKWebView on
 ## Install (macOS Apple Silicon)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/panukettu/panqe/main/install.sh | bash
+curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.0.1` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.1.0` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 
@@ -40,6 +40,8 @@ src/
 │   ├── google-drive.ts  # Drive v3 REST: folder path → file, md5, download, upload
 │   ├── providers.ts     # runtime cloud credentials loader (~/.config/panqe/providers.json)
 │   ├── r2.ts            # Cloudflare R2 S3-compatible REST (SigV4): open, list, md5, download, upload
+│   ├── checker.ts       # `bun check` type-checking for JS/TS files and Markdown code fences
+│   ├── format.ts        # `bun fmt` document formatting for TS/JS/Markdown/JSON/CSS/HTML/YAML
 │   ├── runner.ts        # runShortcut: runs the open .ts/.mts/.js/.mjs/.tsx/.jsx with the app's Bun
 │   ├── frame-rate.ts    # lifts WebKit's near-60fps cap on the WKWebView (fullFrameRate setting)
 │   ├── objc.ts          # minimal Objective-C runtime over bun:ffi (typed objc_msgSend, main-thread calls)
@@ -48,12 +50,15 @@ src/
 │   ├── index.html       # page shell
 │   ├── index.css        # Erisevka @font-face, cog button, settings error line
 │   ├── index.tsx        # React shell, bundled to index.js
+│   ├── clipboard.ts     # clipboard helper for Copy All and output panel copy
 │   ├── editor.ts        # CodeMirror editor: one state (text + undo) per file, settings.editor, keys
 │   ├── languages.ts     # CodeMirror language support per languageForPath id, fenced Markdown code
+│   ├── palette.tsx      # quick file switcher & creator (Cmd+P)
+│   ├── theme-palette.tsx # live-preview theme switcher (Cmd+Shift+T)
 │   ├── rpc.ts           # Electroview RPC
 │   ├── saver.ts         # saving: autosave (autoSave/autoSaveDelay), Cmd+S, unsaved-edits state
-│   ├── output.tsx       # run output panel: streamed stdout/stderr, stop, exit code
-│   └── themes/          # the 14 overload VS Code themes (JSON, MIT); codemirror.ts turns them into CodeMirror themes
+│   ├── output.tsx       # run/check output panel: streamed stdout/stderr, stop, exit code
+│   └── themes/          # the 24 overload VS Code themes (JSON, MIT); codemirror.ts turns them into CodeMirror themes
 └── shared/              # RPC types, default-settings.json, theme ids, extension -> language map, cloud paths, shortcuts
 assets/fonts/            # Erisevka subset used by the editor (OFL)
 assets/icon.svg          # app icon source; assets/icon.iconset is rendered from it
@@ -99,18 +104,21 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 
 - **Text that runs:** the editor's, unsaved edits included. A local file without unsaved edits runs as is, from its folder. With unsaved edits (or a Markdown fenced block), a hidden copy runs next to it (`.name.panqe-run-N-<unique-id>.<ext>`, deleted afterwards), so relative imports and `node_modules` resolve the same. Cloud files run from a temp folder.
 - **Environment:** the app's own, which is not your shell's PATH. Output past 2 MB isn't shown.
-- **`runOnSave`:** `true` runs the file after each save, autosaves included. `"outputOpen"` does so only while the output panel is open. Missing or `false` turns it off.
+- **`runOnSave`:** `true` runs the file (or active/sole runnable Markdown code block) after each save, autosaves included. `"outputOpen"` does so only while the output panel is open. Missing or `false` turns it off.
 
 ## Scratchbook & prompt templating
 
 - **Quick file switcher (`Cmd+P`):** switch between files in the active workspace's `workingDirectory` (local or cloud) or type a new filename to create one on the spot.
+- **Theme switcher (`Cmd+Shift+T`):** search and live-preview all 24 Overload themes; `Enter` persists to `settings.json`, `Esc` reverts.
+- **Format & type-check (`Cmd+Shift+F` / `Cmd+Shift+K`):** `Cmd+Shift+F` formats `.md` (including embedded code blocks), `.ts`/`.js`/`.tsx`/`.jsx`, `.json`/`.jsonc`, `.css`, `.html`, `.yaml` via `bun fmt` (and pretty-prints JSON selections); `Cmd+Shift+K` runs `bun check` on JS/TS files and embedded Markdown code blocks with line numbers mapped back to the `.md` file.
+- **Font size zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`):** temporarily scale editor font size and line height proportionally, or reset to `settings.json`.
 - **Template placeholders (`{{name}}`):** subtly highlighted in Markdown and plaintext; press `Cmd+Shift+]` / `Cmd+Shift+[` (or `Alt+Tab` / `Alt+Shift+Tab`) to jump to and select the next/previous placeholder.
-- **Prompt helpers:** `Cmd+Shift+C` copies the whole document without changing your selection (with word/char stats); `Cmd+Shift+E` wraps the selection in a fenced code block; `Cmd+Shift+F` formats selected JSON (or the whole document); selecting text in Markdown and typing `` ` `` wraps it in inline code.
+- **Prompt helpers:** `Cmd+Shift+C` copies the whole document without changing your selection (with word/char stats); `Cmd+Shift+E` wraps the selection in a fenced code block; selecting text in Markdown and typing `` ` `` wraps it in inline code.
 - **Window behavior:** window position and size persist across launches. Optional top-level settings `alwaysOnTop` (also in `Window → Toggle Float on Top`) and `allWorkspaces` let panqe float above other windows and follow you across macOS Spaces.
 
 ## Cloud storage (`gdrive` / `r2`)
 
-With `cloud` in settings.json (`provider`: `"gdrive"` or `"r2"`, `workingDirectory` as a folder/prefix path, `defaultFilename`), a cloud button shows at the top right (`Cmd+Shift+D` switches between local and cloud from the keyboard). For `gdrive`, click it to sign in through the browser; `r2` connects directly using its build-time credentials. Once connected, it switches between local and cloud files, creating missing folders/objects. If a cloud file changed elsewhere while you have unsaved edits, the notice offers both `⌘S` (overwrite) and **Reload** (pull the remote copy as an undoable edit).
+With `cloud` in settings.json (`provider`: `"gdrive"` or `"r2"`, `workingDirectory` as a folder/prefix path, `defaultFilename`), a cloud button shows at the top right (`Cmd+Shift+D` switches between local and cloud from the keyboard). For `gdrive`, click it to sign in through the browser; `r2` connects directly using its credentials in `providers.json`. Once connected, it switches between local and cloud files, creating missing folders/objects. If a cloud file changed elsewhere while you have unsaved edits, the notice offers both `⌘S` (overwrite) and **Reload** (pull the remote copy as an undoable edit).
 
 Provider credentials are loaded at runtime from `~/.config/panqe/providers.json` (or `$PANQE_HOME/providers.json` / `$XDG_CONFIG_HOME/panqe/providers.json`) — never bundled into the app binary:
 
@@ -135,28 +143,28 @@ Electrobun API docs: <https://framework.blackboard.sh/electrobun/apis/> (not Ele
 
 settings.json's `editor` section; any other key is an error. Defaults are in `src/shared/default-settings.json`.
 
-| Key                   | Default                               |                                                       |
-| --------------------- | ------------------------------------- | ----------------------------------------------------- |
-| `fontFamily`          | `"Erisevka, ui-monospace, monospace"` | CSS font-family list                                  |
-| `fontSize`            | `12.6`                                | pixels                                                |
-| `fontWeight`          | `450`                                 | 1–1000 (Erisevka has 300–700)                         |
-| `lineHeight`          | `23`                                  | pixels per line                                       |
-| `letterSpacing`       | `0`                                   | pixels between characters                             |
-| `fontLigatures`       | `true`                                | the font's programming ligatures                      |
-| `lineNumbers`         | `true`                                |                                                       |
-| `wordWrap`            | `true`                                | wrap long lines at the window edge                    |
-| `tabSize`             | `2`                                   | columns per tab and indent level, 1–16                |
-| `insertSpaces`        | `true`                                | indent with spaces, or tabs when `false`              |
-| `padding`             | `{ "top": 6, "bottom": 30 }`          | pixels above the first line and below the last        |
-| `highlightActiveLine` | `true`                                | shade the cursor's line                               |
-| `cursorStyle`         | `"underline"`                         | `"line"`, `"underline"` or `"block"`                  |
-| `cursorWidth`         | `2`                                   | pixels: the line's width or the underline's thickness |
-| `cursorBlinkRate`     | `1200`                                | milliseconds per blink; `0` doesn't blink             |
-| `smoothCaret`         | `true`                                | glide the cursor (80 ms) instead of jumping           |
-| `scrollPastEnd`       | `false`                               | let the last line scroll to the top                   |
-| `closeBrackets`       | `true`                                | type the closing bracket or quote too                 |
-| `autocomplete`        | `true`                                | suggest keywords and names from the file              |
-| `scrollbarSize`       | `8`                                   | pixels; `0` hides scrollbars                          |
+| Key                   | Default                                        |                                                       |
+| --------------------- | ---------------------------------------------- | ----------------------------------------------------- |
+| `fontFamily`          | `"Erisevka SemiBold, ui-monospace, monospace"` | CSS font-family list                                  |
+| `fontSize`            | `13`                                           | pixels                                                |
+| `fontWeight`          | _(unset)_                                      | optional 1–1000 (Erisevka has 300–700)                |
+| `lineHeight`          | `23`                                           | pixels per line                                       |
+| `letterSpacing`       | `0.24`                                         | pixels between characters                             |
+| `fontLigatures`       | `true`                                         | the font's programming ligatures                      |
+| `lineNumbers`         | `true`                                         |                                                       |
+| `wordWrap`            | `true`                                         | wrap long lines at the window edge                    |
+| `tabSize`             | `2`                                            | columns per tab and indent level, 1–16                |
+| `insertSpaces`        | `true`                                         | indent with spaces, or tabs when `false`              |
+| `padding`             | `{ "top": 6, "bottom": 30 }`                   | pixels above the first line and below the last        |
+| `highlightActiveLine` | `true`                                         | shade the cursor's line                               |
+| `cursorStyle`         | `"underline"`                                  | `"line"`, `"underline"` or `"block"`                  |
+| `cursorWidth`         | `2`                                            | pixels: the line's width or the underline's thickness |
+| `cursorBlinkRate`     | `1200`                                         | milliseconds per blink; `0` doesn't blink             |
+| `smoothCaret`         | `true`                                         | glide the cursor (80 ms) instead of jumping           |
+| `scrollPastEnd`       | `false`                                        | let the last line scroll to the top                   |
+| `closeBrackets`       | `true`                                         | type the closing bracket or quote too                 |
+| `autocomplete`        | `true`                                         | suggest keywords and names from the file              |
+| `scrollbarSize`       | `8`                                            | pixels; `0` hides scrollbars                          |
 
 Keys: Cmd+S saves, Cmd+K Cmd+C (or Cmd+K C) toggles a line comment, Cmd+F opens find and replace, Cmd+G / Cmd+Shift+G go to the next and previous match, Cmd+D selects the next occurrence, Cmd+Alt+G goes to a line, Cmd+Z / Cmd+Shift+Z undo and redo, Tab indents.
 

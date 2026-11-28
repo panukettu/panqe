@@ -14,6 +14,7 @@ import {
   scratchPath,
   SETTINGS_SCHEMA_URL,
   settingsPath,
+  updateThemeSetting,
   validateSettings,
 } from "../src/bun/store";
 import { languageForPath } from "../src/shared/languages";
@@ -134,8 +135,8 @@ describe("parseSettings", () => {
       autoSaveDelay: 0,
     });
   });
-  test("theme defaults to overload-geist and takes any overload id", () => {
-    expect(DEFAULT_SETTINGS.theme).toBe("overload-geist");
+  test("theme defaults to overload-violet and takes any overload id", () => {
+    expect(DEFAULT_SETTINGS.theme).toBe("overload-violet");
     expect(parseSettings('{"theme": "overload-ember"}', "/h").theme).toBe("overload-ember");
   });
   test("cloud defaults to r2 and can be overridden", () => {
@@ -172,9 +173,10 @@ describe("parseSettings", () => {
         .local.defaultFilename,
     ).toBe("new.ts");
   });
-  test('runOnSave is off unless set to true or "outputOpen"', () => {
-    expect(DEFAULT_SETTINGS).not.toHaveProperty("runOnSave");
-    expect(parseSettings("{}", "/h")).not.toHaveProperty("runOnSave");
+  test('runOnSave defaults to "outputOpen" and accepts true, false or "outputOpen"', () => {
+    expect(DEFAULT_SETTINGS.runOnSave).toBe("outputOpen");
+    expect(parseSettings("{}", "/h").runOnSave).toBe("outputOpen");
+    expect(parseSettings('{"runOnSave": false}', "/h").runOnSave).toBe(false);
     expect(parseSettings('{"runOnSave": true}', "/h").runOnSave).toBe(true);
     expect(parseSettings('{"runOnSave": "outputOpen"}', "/h").runOnSave).toBe("outputOpen");
     expect(() => parseSettings('{"runOnSave": "always"}', "/h")).toThrow(
@@ -260,7 +262,7 @@ describe("settings file", () => {
       local,
       autoSave: false,
       autoSaveDelay: 2000,
-      theme: "overload-geist",
+      theme: "overload-violet",
       runShortcut: "opt+r",
       toggleShortcut: "Shift+Ctrl+Opt+Cmd+<",
       fullFrameRate: true,
@@ -270,6 +272,19 @@ describe("settings file", () => {
     expect((await openSettingsFile(file, DEFAULT_SETTINGS)).content).toBe(
       '{"editor": {"fontSize": 9}}',
     );
+  });
+  test("updateThemeSetting persists a new theme while preserving other settings", async () => {
+    const file = join(home, "settings.json");
+    await Bun.write(file, JSON.stringify({ autoSave: true, editor: { fontSize: 15 } }));
+    const res = await updateThemeSetting(file, DEFAULT_SETTINGS, "overload-verdigris", home);
+    expect(res.settings.theme).toBe("overload-verdigris");
+    expect(res.settings.autoSave).toBe(true);
+    expect(res.settings.editor.fontSize).toBe(15);
+    expect(JSON.parse(await Bun.file(file).text())).toEqual({
+      autoSave: true,
+      editor: { fontSize: 15 },
+      theme: "overload-verdigris",
+    });
   });
 });
 

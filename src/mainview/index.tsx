@@ -7,8 +7,8 @@ import {
   cloudProviderFromPath,
   fileName,
 } from "../shared/cloud";
-import { findRunnableFenceAt } from "../shared/fences";
-import { isRunnable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
+import { resolveRunnableTarget } from "../shared/fences";
+import { isFormattable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
 import { matchesShortcut, parseShortcut } from "../shared/shortcut";
 import { formatStats } from "../shared/templates";
 import type {
@@ -17,9 +17,11 @@ import type {
   CloudProvider,
   CloudStatus,
   DocKind,
+  EditorOptions,
   MenuAction,
   Opened,
   Settings,
+  ThemeId,
   Workspace,
 } from "../shared/types";
 import { copyText } from "./clipboard";
@@ -37,6 +39,7 @@ import {
   rpc,
 } from "./rpc";
 import { createSaver } from "./saver";
+import { ThemePalette } from "./theme-palette";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
 const CLOUD_MIN_AUTOSAVE_MS = 2000;
@@ -153,13 +156,21 @@ function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const paletteOpenRef = useRef(false);
   paletteOpenRef.current = paletteOpen;
+  const [themeOpen, setThemeOpen] = useState(false);
+  const themeOpenRef = useRef(false);
+  themeOpenRef.current = themeOpen;
+  const zoomDeltaRef = useRef(0);
+  const checkSeqRef = useRef(0);
+  const themeSeqRef = useRef(0);
+  /** Last Markdown fence index run per document, for runOnSave while output is open. */
+  const lastFenceIndexRef = useRef(new Map<string, number>());
   const [paletteFiles, setPaletteFiles] = useState<string[]>([]);
   const [paletteLoading, setPaletteLoading] = useState(false);
   const [outputHeight, setOutputHeight] = useState<number>();
   const runs = useRuns();
-  /** For handlers made in the first render: is the output panel open now? */
-  const outputOpen = useRef(false);
-  outputOpen.current = !!runs.run;
+  /** For handlers made in the first render: what kind/path the output panel currently shows. */
+  const outputViewRef = useRef<{ kind: "run" | "check"; path: string } | undefined>(undefined);
+  outputViewRef.current = runs.run ? { kind: runs.run.kind, path: runs.run.path } : undefined;
 
   const flash = (message: string) => {
     setToast(message);
@@ -167,19 +178,70 @@ function App() {
     toastTimer.current = setTimeout(() => setToast(undefined), 1600);
   };
 
-  /** settings.runOnSave: run the text just written, if it's still the shown file and runs. */
-  const runAfterSave = (path: string, content: string) => {
+  const zoomedOptions = (base: EditorOptions): EditorOptions => {
+    if (!zoomDeltaRef.current) return base;
+    const min = Math.min(8, base.fontSize);
+    const max = Math.max(48, base.fontSize);
+    const fontSize = Math.max(
+      min,
+      Math.min(max, Math.round((base.fontSize + zoomDeltaRef.current) * 10) / 10),
+    );
+    const lineHeight = Math.max(8, Math.round(base.lineHeight * (fontSize / base.fontSize)));
+    return { ...base, fontSize, lineHeight };
+  };
+
+  const applyZoom = (delta: number | "reset") => {
+    const base = settingsRef.current?.editor;
+    if (!base || !editor.current) return;
+    const min = Math.min(8, base.fontSize);
+    const max = Math.max(48, base.fontSize);
+    const nextSize =
+      delta === "reset"
+        ? base.fontSize
+        : Math.max(
+            min,
+            Math.min(max, Math.round((base.fontSize + zoomDeltaRef.current + delta) * 10) / 10),
+          );
+    zoomDeltaRef.current = Math.round((nextSize - base.fontSize) * 10) / 10;
+    const next = zoomedOptions(base);
+    void editor.current.setOptions(next);
+    flash(
+      delta === "reset" ? `Font size reset (${next.fontSize} px)` : `Font size ${next.fontSize} px`,
+    );
+  };
+
+  /** settings.runOnSave: run the text just written (including Markdown embeds). */
+  const runAfterSave = (path: string, content: string, cursor: number) => {
     if (closingRef.current) return;
     const when = settingsRef.current?.runOnSave;
-    if (!when || (when === "outputOpen" && !outputOpen.current)) return;
-    if (path !== shownPath.current || kindRef.current === "settings" || !isRunnable(path)) return;
-    void runs.start(path, content);
+    if (!when) return;
+    if (
+      when === "outputOpen" &&
+      (outputViewRef.current?.kind !== "run" || outputViewRef.current.path !== path)
+    ) {
+      return;
+    }
+    if (path !== shownPath.current || kindRef.current === "settings") return;
+    const target = resolveRunnableTarget(
+      path,
+      content,
+      cursor,
+      lastFenceIndexRef.current.get(path),
+    );
+    if (!target) return;
+    if (target.fenceIndex !== undefined) lastFenceIndexRef.current.set(path, target.fenceIndex);
+    void runs.start(
+      path,
+      target.code,
+      target.ext ? { ext: target.ext, name: `${fileName(path)} (${target.lang})` } : undefined,
+    );
   };
 
   const [saver] = useState(() =>
     createSaver({
       write: async (path, content, manual) => {
         const isCloud = path.startsWith(`${CLOUD_ROOT}/`);
+        const cursorAtSave = path === shownPath.current ? (editor.current?.cursorOffset() ?? 0) : 0;
         if (isCloud) setCloudSyncing(true);
         try {
           const { saved } = await rpc.request.save({ path, content, manual });
@@ -187,7 +249,7 @@ function App() {
             // Written over the cloud change: its notice is done.
             setError((shown) => (shown === cloudChangedNotice(path) ? undefined : shown));
             setPendingCloudChange((pending) => (pending?.path === path ? undefined : pending));
-            runAfterSave(path, content);
+            runAfterSave(path, content, cursorAtSave);
           }
           return saved;
         } finally {
@@ -214,6 +276,10 @@ function App() {
       ...Object.values(lastPath.current),
     ].filter((path): path is string => path !== undefined);
     const retained = saver.retain(paths);
+    const kept = new Set(retained);
+    for (const path of lastFenceIndexRef.current.keys()) {
+      if (!kept.has(path)) lastFenceIndexRef.current.delete(path);
+    }
     editor.current?.retain(retained);
     rpc.send.retainDocuments({ paths: retained });
   };
@@ -310,20 +376,18 @@ function App() {
       return;
     }
     const text = editor.current.text();
-    if (isRunnable(path)) {
-      void runs.start(path, text);
+    const target = resolveRunnableTarget(path, text, editor.current.cursorOffset());
+    if (target) {
+      setError(undefined);
+      if (target.fenceIndex !== undefined) lastFenceIndexRef.current.set(path, target.fenceIndex);
+      void runs.start(
+        path,
+        target.code,
+        target.ext ? { ext: target.ext, name: `${fileName(path)} (${target.lang})` } : undefined,
+      );
       return;
     }
     if (languageForPath(path) === "markdown") {
-      const fence = findRunnableFenceAt(text, editor.current.cursorOffset());
-      if (fence) {
-        setError(undefined);
-        void runs.start(path, fence.code, {
-          ext: fence.ext,
-          name: `${fileName(path)} (${fence.lang})`,
-        });
-        return;
-      }
       setError(
         "No runnable code block here: put the cursor inside a ```ts/js fence, or switch files (⌘P).",
       );
@@ -332,14 +396,201 @@ function App() {
     setError(`${fileName(path)} doesn't run: only .${RUNNABLE_EXTENSIONS.join(", .")} files do.`);
   };
 
+  const closeThemes = (revert = true) => {
+    if (!themeOpenRef.current) return;
+    setThemeOpen(false);
+    if (revert && settingsRef.current) editor.current?.setTheme(settingsRef.current.theme);
+  };
+
+  const openThemes = () => {
+    if (closingRef.current) return;
+    setPaletteOpen(false);
+    if (themeOpenRef.current) {
+      closeThemes(true);
+      editor.current?.focus();
+      return;
+    }
+    setThemeOpen(true);
+  };
+
+  const selectTheme = async (theme: ThemeId) => {
+    closeThemes(false);
+    const currentSettings = settingsRef.current;
+    if (!currentSettings) {
+      editor.current?.focus();
+      return;
+    }
+    if (theme === currentSettings.theme) {
+      editor.current?.setTheme(theme);
+      editor.current?.focus();
+      return;
+    }
+    if (settingsPath.current && saver.isDirty(settingsPath.current)) {
+      editor.current?.setTheme(currentSettings.theme);
+      setError("Save settings.json (⌘S) before switching themes with the picker.");
+      editor.current?.focus();
+      return;
+    }
+    const seq = ++themeSeqRef.current;
+    try {
+      const result = await rpc.request.setTheme({ theme });
+      if (closingRef.current || seq !== themeSeqRef.current) return;
+      if (result.error) {
+        editor.current?.setTheme(currentSettings.theme);
+        setError(result.error);
+      } else {
+        settingsRef.current = result.settings;
+        editor.current?.setTheme(result.settings.theme);
+        if (
+          result.settingsContent &&
+          settingsPath.current &&
+          shownPath.current === settingsPath.current &&
+          !saver.isDirty(settingsPath.current) &&
+          editor.current
+        ) {
+          saver.show(settingsPath.current, result.settingsContent);
+          editor.current.replace(result.settingsContent);
+          saver.track(settingsPath.current, editor.current.source());
+        }
+        setError(undefined);
+        flash(`Theme · ${theme}`);
+      }
+    } catch (err) {
+      if (closingRef.current || seq !== themeSeqRef.current) return;
+      editor.current?.setTheme(currentSettings.theme);
+      setError(errorMessage(err));
+    } finally {
+      if (!closingRef.current) editor.current?.focus();
+    }
+  };
+
+  const formatShown = async () => {
+    if (closingRef.current || !editor.current) return;
+    const path = shownPath.current;
+    const ed = settingsRef.current?.editor;
+    if (!path || !ed) return;
+    const isJsonFile = kindRef.current === "settings" || /\.json$/i.test(path);
+    const selected = editor.current.selectionText();
+    if (selected) {
+      if (isJsonFile || !isFormattable(path)) {
+        const result = editor.current.formatJson();
+        if (result.ok) {
+          setError(undefined);
+          flash("Formatted JSON");
+        }
+        return;
+      }
+      try {
+        const res = await rpc.request.format({
+          path,
+          content: selected,
+          tabSize: ed.tabSize,
+          insertSpaces: ed.insertSpaces,
+        });
+        if (
+          closingRef.current ||
+          shownPath.current !== path ||
+          editor.current.selectionText() !== selected
+        ) {
+          return;
+        }
+        if (!res.ok) {
+          setError(res.error);
+          return;
+        }
+        const formatted =
+          !selected.endsWith("\n") && res.formatted.endsWith("\n")
+            ? res.formatted.slice(0, -1)
+            : res.formatted;
+        if (formatted === selected) {
+          setError(undefined);
+          flash("Already formatted");
+          return;
+        }
+        editor.current.replaceSelection(formatted);
+        setError(undefined);
+        flash("Formatted selection");
+      } catch (err) {
+        if (!closingRef.current && shownPath.current === path) setError(errorMessage(err));
+      }
+      return;
+    }
+
+    if (isJsonFile || !isFormattable(path)) {
+      const result = editor.current.formatJson();
+      if (result.ok) {
+        setError(undefined);
+        flash("Formatted JSON");
+      }
+      return;
+    }
+
+    const text = editor.current.text();
+    try {
+      const res = await rpc.request.format({
+        path,
+        content: text,
+        tabSize: ed.tabSize,
+        insertSpaces: ed.insertSpaces,
+      });
+      if (closingRef.current || shownPath.current !== path || editor.current.text() !== text) {
+        return;
+      }
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      if (res.formatted === text) {
+        setError(undefined);
+        flash("Already formatted");
+        return;
+      }
+      editor.current.replace(res.formatted);
+      setError(undefined);
+      flash("Formatted");
+    } catch (err) {
+      if (!closingRef.current && shownPath.current === path) setError(errorMessage(err));
+    }
+  };
+
+  const checkShown = async () => {
+    if (closingRef.current || !editor.current) return;
+    const path = shownPath.current;
+    if (!path) return;
+    if (kindRef.current === "settings") {
+      setError("settings.json is checked automatically on save.");
+      return;
+    }
+    const seq = ++checkSeqRef.current;
+    const text = editor.current.text();
+    const cursorOffset = editor.current.cursorOffset();
+    try {
+      const res = await rpc.request.check({ path, content: text, cursorOffset });
+      if (closingRef.current || seq !== checkSeqRef.current || shownPath.current !== path) return;
+      setError(undefined);
+      if (res.ok) {
+        if (outputViewRef.current?.kind === "check") runs.showCheck(path, res);
+        flash(`Check passed · 0 errors (${res.ms} ms)`);
+      } else {
+        runs.showCheck(path, res);
+      }
+    } catch (err) {
+      if (!closingRef.current && seq === checkSeqRef.current && shownPath.current === path) {
+        setError(errorMessage(err));
+      }
+    }
+  };
+
   const toggleSettings = () => {
     setPaletteOpen(false);
+    closeThemes(true);
     return switchTo(kindRef.current === "settings" ? workspaceRef.current : "settings");
   };
 
   const pressCloud = () => {
     if (closingRef.current) return;
     setPaletteOpen(false);
+    closeThemes(true);
     if (cloudRef.current === "connected") {
       void switchTo(workspaceRef.current === "cloud" ? "local" : "cloud");
       return;
@@ -351,6 +602,7 @@ function App() {
 
   const openPalette = () => {
     if (closingRef.current) return;
+    closeThemes(true);
     if (paletteOpenRef.current) {
       setPaletteOpen(false);
       editor.current?.focus();
@@ -390,17 +642,21 @@ function App() {
       case "open-palette":
         openPalette();
         break;
+      case "open-themes":
+        openThemes();
+        break;
       case "toggle-cloud":
         pressCloud();
         break;
       case "copy-all":
         copyAll();
         break;
-      case "format-json": {
-        const result = editor.current?.formatJson();
-        if (result?.ok) flash("Formatted JSON");
+      case "format":
+        void formatShown();
         break;
-      }
+      case "check-code":
+        void checkShown();
+        break;
       case "wrap-fence":
         editor.current?.wrapCodeBlock();
         editor.current?.focus();
@@ -408,6 +664,15 @@ function App() {
       case "next-placeholder":
         if (!editor.current?.jumpPlaceholder(true)) flash("No {{placeholders}} in file");
         editor.current?.focus();
+        break;
+      case "zoom-in":
+        applyZoom(1);
+        break;
+      case "zoom-out":
+        applyZoom(-1);
+        break;
+      case "zoom-reset":
+        applyZoom("reset");
         break;
     }
   };
@@ -431,6 +696,7 @@ function App() {
       closingRef.current = true;
       setClosing(true);
       setPaletteOpen(false);
+      closeThemes(true);
       saver.pause(true);
       let allow = false;
       try {
@@ -514,7 +780,43 @@ function App() {
         copyAll();
         return;
       }
-      if (paletteOpenRef.current) return;
+      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "t") {
+        e.preventDefault();
+        e.stopPropagation();
+        openThemes();
+        return;
+      }
+      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "f") {
+        e.preventDefault();
+        e.stopPropagation();
+        void formatShown();
+        return;
+      }
+      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "k") {
+        e.preventDefault();
+        e.stopPropagation();
+        void checkShown();
+        return;
+      }
+      if (e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        e.stopPropagation();
+        applyZoom(1);
+        return;
+      }
+      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "-") {
+        e.preventDefault();
+        e.stopPropagation();
+        applyZoom(-1);
+        return;
+      }
+      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "0") {
+        e.preventDefault();
+        e.stopPropagation();
+        applyZoom("reset");
+        return;
+      }
+      if (paletteOpenRef.current || themeOpenRef.current) return;
       // Before the editor sees it: Cmd+Enter would otherwise insert a line.
       const run = settingsRef.current?.runShortcut;
       if (run && matchesShortcut(parseShortcut(run), e)) {
@@ -527,7 +829,7 @@ function App() {
     const onFocus = () => {
       if (kindRef.current === "cloud") rpc.send.checkCloud({});
       // Summoning panqe with toggleShortcut should let the user type immediately.
-      if (paletteOpenRef.current) return;
+      if (paletteOpenRef.current || themeOpenRef.current) return;
       const active = document.activeElement;
       if (
         !active ||
@@ -543,10 +845,13 @@ function App() {
       setError(error);
       // On error the settings are the ones already applied.
       if (error) return;
+      if (settingsRef.current?.editor.fontSize !== settings.editor.fontSize) {
+        zoomDeltaRef.current = 0;
+      }
       settingsRef.current = settings;
       saver.configure(autoSaveFor(settings, kindRef.current));
       editor.current?.setTheme(settings.theme);
-      void editor.current?.setOptions(settings.editor);
+      void editor.current?.setOptions(zoomedOptions(settings.editor));
     });
     const stopCloud = onCloud(({ status, provider, error }) => {
       setCloudStatus(status);
@@ -699,6 +1004,17 @@ function App() {
           }}
           onClose={() => {
             setPaletteOpen(false);
+            editor.current?.focus();
+          }}
+        />
+      )}
+      {themeOpen && settingsRef.current && (
+        <ThemePalette
+          currentTheme={settingsRef.current.theme}
+          onPreview={(theme) => editor.current?.setTheme(theme)}
+          onSelect={(theme) => void selectTheme(theme)}
+          onClose={() => {
+            closeThemes(true);
             editor.current?.focus();
           }}
         />

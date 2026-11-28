@@ -1,0 +1,92 @@
+import { describe, expect, test } from "bun:test";
+import { createCloudFiles } from "../src/bun/cloud";
+import type { CloudChange, CloudLocation, Drive } from "../src/shared/types";
+
+const location: CloudLocation = {
+  provider: "gdrive",
+  workingDirectory: "panqe",
+  defaultFilename: "s.md",
+};
+const path = "/cloud/gdrive/panqe/s.md";
+
+/** One file in a fake Drive; `edit` changes it as another machine would. */
+const setup = () => {
+  const remote = { content: "one", md5: "m1" };
+  let version = 1;
+  const bump = (content: string) => {
+    remote.content = content;
+    remote.md5 = `m${++version}`;
+    return remote.md5;
+  };
+  const uploads: string[] = [];
+  const drive: Drive = {
+    open: async () => ({ id: "f1", mimeType: "text/markdown", path }),
+    md5: async () => remote.md5,
+    download: async () => remote.content,
+    upload: async (_id, content) => {
+      uploads.push(content);
+      return bump(content);
+    },
+  };
+  const sent: CloudChange[] = [];
+  const files = createCloudFiles(drive, (change) => sent.push(change));
+  return { files, uploads, sent, edit: bump };
+};
+
+describe("cloud files", () => {
+  test("open reads the file; a save with no cloud change uploads", async () => {
+    const { files, uploads } = setup();
+    expect((await files.open(location)).doc).toEqual({ kind: "cloud", path, content: "one" });
+    expect(await files.save(path, "two", false)).toBe(true);
+    expect(await files.save(path, "three", false)).toBe(true);
+    expect(uploads).toEqual(["two", "three"]);
+  });
+
+  test("a check sends a cloud change once; once loaded it is the new base", async () => {
+    const { files, sent, edit } = setup();
+    await files.open(location);
+    await files.check(path);
+    expect(sent).toEqual([]);
+    const md5 = edit("theirs");
+    await files.check(path);
+    await files.check(path);
+    expect(sent).toEqual([{ path, md5, content: "theirs" }]);
+    files.loaded(path, md5);
+    expect(await files.save(path, "mine", false)).toBe(true);
+  });
+
+  test("autosave never writes over a cloud change; Cmd+S does once it was sent", async () => {
+    const { files, uploads, sent, edit } = setup();
+    await files.open(location);
+    edit("theirs");
+    // Not sent yet: even Cmd+S stops and sends it.
+    expect(await files.save(path, "mine", true)).toBe(false);
+    expect(sent).toHaveLength(1);
+    expect(await files.save(path, "mine", false)).toBe(false);
+    expect(sent).toHaveLength(1);
+    expect(uploads).toEqual([]);
+    expect(await files.save(path, "mine", true)).toBe(true);
+    expect(uploads).toEqual(["mine"]);
+    // A newer cloud change after that is new again.
+    edit("theirs 2");
+    expect(await files.save(path, "mine 2", true)).toBe(false);
+    expect(sent).toHaveLength(2);
+  });
+
+  test("reopening with unsaved edits keeps their base and says the cloud moved on", async () => {
+    const { files, edit } = setup();
+    await files.open(location);
+    expect((await files.open(location, path)).changed).toBe(false);
+    edit("theirs");
+    const reopened = await files.open(location, path);
+    expect(reopened.changed).toBe(true);
+    expect(reopened.doc.content).toBe("theirs");
+    // The reopen's notice counts as sent: Cmd+S writes, autosave doesn't.
+    expect(await files.save(path, "mine", false)).toBe(false);
+    expect(await files.save(path, "mine", true)).toBe(true);
+    // Without unsaved edits a reopen starts from the cloud's text.
+    edit("theirs 2");
+    expect((await files.open(location)).changed).toBe(false);
+    expect(await files.save(path, "fresh", false)).toBe(true);
+  });
+});

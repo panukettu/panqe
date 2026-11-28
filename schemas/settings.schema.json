@@ -1,0 +1,269 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/settings.schema.json",
+  "title": "panqe settings",
+  "description": "Configuration file for panqe (settings.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for editor validation and autocomplete."
+    },
+    "local": {
+      "type": "object",
+      "description": "Scratch file location on local disk.",
+      "additionalProperties": false,
+      "properties": {
+        "workingDirectory": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\s*(~(/.*)?|/.*)\\s*$",
+          "default": "~/.panqe",
+          "description": "Absolute folder path (or starting with ~) holding local scratch files."
+        },
+        "defaultFilename": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\s*(?!\\.{1,2}\\s*$)[^/\\\\\\u0000]+\\s*$",
+          "default": "scratch.md",
+          "description": "Plain filename opened (and created if missing) inside local.workingDirectory."
+        }
+      }
+    },
+    "cloud": {
+      "type": "object",
+      "description": "Optional cloud scratch workspace. Omit to hide the cloud toggle.",
+      "additionalProperties": false,
+      "required": ["provider", "workingDirectory", "defaultFilename"],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["gdrive", "r2"],
+          "description": "Cloud storage backend: Google Drive (gdrive) or Cloudflare R2 (r2)."
+        },
+        "workingDirectory": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\s*/*(?!\\.{1,2}(?:/|$))[^/\\s][^/]*(?:/(?!\\.{1,2}(?:/|$))[^/\\s][^/]*)*/*\\s*$",
+          "description": "Remote folder/prefix path from the drive or bucket root, e.g. \"panqe\" or \"notes/panqe\"."
+        },
+        "defaultFilename": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\s*(?!\\.{1,2}\\s*$)[^/\\\\\\u0000]+\\s*$",
+          "description": "Plain filename opened (and created if missing) inside cloud.workingDirectory."
+        }
+      }
+    },
+    "autoSave": {
+      "type": "boolean",
+      "default": false,
+      "description": "Automatically save edits after autoSaveDelay ms. When false, only Cmd+S saves."
+    },
+    "autoSaveDelay": {
+      "type": "number",
+      "minimum": 0,
+      "default": 2000,
+      "description": "Milliseconds after the last edit before autosaving (cloud files enforce a 2000 ms floor)."
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "overload",
+        "overload-abyss",
+        "overload-alt",
+        "overload-blush",
+        "overload-ember",
+        "overload-fuchsia",
+        "overload-geist",
+        "overload-graphite",
+        "overload-ocean",
+        "overload-pink",
+        "overload-primer",
+        "overload-solar",
+        "overload-vibrancy",
+        "overload-violet"
+      ],
+      "default": "overload-geist",
+      "description": "Editor and app colour theme."
+    },
+    "runShortcut": {
+      "type": "string",
+      "minLength": 1,
+      "default": "opt+r",
+      "description": "Shortcut to run the open .ts/.mts/.js/.mjs/.tsx/.jsx file or Markdown code fence, e.g. \"Cmd+Enter\" or \"opt+r\"."
+    },
+    "toggleShortcut": {
+      "type": "string",
+      "default": "Shift+Ctrl+Opt+Cmd+<",
+      "description": "Global macOS shortcut to show/hide panqe from any app. Empty string disables it."
+    },
+    "runOnSave": {
+      "description": "Run runnable files automatically after each save.",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "const": "outputOpen",
+          "description": "Run on save only while the output panel is already open."
+        }
+      ]
+    },
+    "fullFrameRate": {
+      "type": "boolean",
+      "default": true,
+      "description": "Lift WebKit's near-60fps cap on high-refresh displays."
+    },
+    "alwaysOnTop": {
+      "type": "boolean",
+      "description": "Keep the panqe window floating above other windows."
+    },
+    "allWorkspaces": {
+      "type": "boolean",
+      "description": "Show panqe on whichever macOS Space is active when toggled."
+    },
+    "editor": {
+      "type": "object",
+      "description": "CodeMirror editor appearance and behaviour options.",
+      "additionalProperties": false,
+      "properties": {
+        "fontFamily": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^;{}]+$",
+          "default": "Erisevka, ui-monospace, monospace",
+          "description": "CSS font-family list."
+        },
+        "fontSize": {
+          "type": "number",
+          "minimum": 1,
+          "default": 12.6,
+          "description": "Font size in pixels."
+        },
+        "fontWeight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 450,
+          "description": "CSS font weight (1–1000; Erisevka provides 300–700)."
+        },
+        "lineHeight": {
+          "type": "number",
+          "minimum": 8,
+          "default": 23,
+          "description": "Line height in pixels."
+        },
+        "letterSpacing": {
+          "type": "number",
+          "default": 0,
+          "description": "Extra letter spacing in pixels (0 uses the font's default)."
+        },
+        "fontLigatures": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable programming font ligatures."
+        },
+        "lineNumbers": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show line numbers in the gutter."
+        },
+        "wordWrap": {
+          "type": "boolean",
+          "default": true,
+          "description": "Wrap long lines at the window edge."
+        },
+        "tabSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "default": 2,
+          "description": "Columns per tab and indent level."
+        },
+        "insertSpaces": {
+          "type": "boolean",
+          "default": true,
+          "description": "Indent with spaces (true) or tab characters (false)."
+        },
+        "padding": {
+          "type": "object",
+          "description": "Vertical padding inside the editor viewport in pixels.",
+          "additionalProperties": false,
+          "properties": {
+            "top": {
+              "type": "number",
+              "minimum": 0,
+              "default": 6
+            },
+            "bottom": {
+              "type": "number",
+              "minimum": 0,
+              "default": 30
+            }
+          }
+        },
+        "highlightActiveLine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Shade the line containing the cursor."
+        },
+        "cursorStyle": {
+          "type": "string",
+          "enum": ["line", "underline", "block"],
+          "default": "underline",
+          "description": "Caret shape."
+        },
+        "cursorWidth": {
+          "type": "number",
+          "minimum": 1,
+          "default": 2,
+          "description": "Caret thickness in pixels."
+        },
+        "cursorBlinkRate": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1200,
+          "description": "Cursor blink cycle in milliseconds (0 disables blinking)."
+        },
+        "smoothCaret": {
+          "type": "boolean",
+          "default": true,
+          "description": "Animate cursor movement smoothly."
+        },
+        "scrollPastEnd": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow scrolling the last line to the top of the window."
+        },
+        "closeBrackets": {
+          "type": "boolean",
+          "default": true,
+          "description": "Auto-insert matching closing brackets and quotes."
+        },
+        "autocomplete": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show keyword and identifier completions while typing."
+        },
+        "scrollbarSize": {
+          "type": "number",
+          "minimum": 0,
+          "default": 8,
+          "description": "Scrollbar thickness in pixels (0 hides scrollbars)."
+        }
+      }
+    },
+    "workingDirectory": {
+      "type": "string",
+      "deprecated": true,
+      "description": "Deprecated: use local.workingDirectory instead."
+    },
+    "defaultFilename": {
+      "type": "string",
+      "deprecated": true,
+      "description": "Deprecated: use local.defaultFilename instead."
+    }
+  }
+}

@@ -1,0 +1,257 @@
+import { createHash, createHmac } from "node:crypto";
+import { cloudFolders, cloudPath, fileName } from "../shared/cloud";
+import type { CloudFile, CloudLocation, Drive, R2Config } from "../shared/types";
+
+/** From providers.json at build time; undefined in a build without it (and in tests). */
+export const R2_CONFIG: R2Config | undefined =
+  process.env.PANQE_R2_ACCOUNT_ID &&
+  process.env.PANQE_R2_BUCKET &&
+  process.env.PANQE_R2_ACCESS_KEY_ID &&
+  process.env.PANQE_R2_SECRET_ACCESS_KEY
+    ? {
+        accountId: process.env.PANQE_R2_ACCOUNT_ID,
+        bucket: process.env.PANQE_R2_BUCKET,
+        accessKeyId: process.env.PANQE_R2_ACCESS_KEY_ID,
+        secretAccessKey: process.env.PANQE_R2_SECRET_ACCESS_KEY,
+        ...(process.env.PANQE_R2_ENDPOINT && { endpoint: process.env.PANQE_R2_ENDPOINT }),
+      }
+    : undefined;
+
+const REGION = "auto";
+const SERVICE = "s3";
+const NEW_FILE_TYPE = "text/plain";
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** RFC 3986 URI encoding required by AWS SigV4. */
+export const encodeRfc3986 = (value: string): string =>
+  encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+
+const encodeKey = (key: string): string => key.split("/").map(encodeRfc3986).join("/");
+
+const sha256Hex = (data: string): string => createHash("sha256").update(data, "utf8").digest("hex");
+
+const hmac = (key: string | Buffer, data: string): Buffer =>
+  createHmac("sha256", key).update(data, "utf8").digest();
+
+const codePointCompare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const amzTimestamp = (now: Date): { amzDate: string; dateStamp: string } => {
+  const iso = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  return { amzDate: iso, dateStamp: iso.slice(0, 8) };
+};
+
+/** Sign an S3/R2 request using AWS Signature Version 4. */
+export const signS3Request = (
+  config: Pick<R2Config, "accessKeyId" | "secretAccessKey">,
+  method: string,
+  url: URL,
+  extraHeaders: Record<string, string> = {},
+  body = "",
+  now = new Date(),
+): Headers => {
+  const { amzDate, dateStamp } = amzTimestamp(now);
+  const payloadHash = sha256Hex(body);
+  const headerMap = new Map<string, string>();
+  headerMap.set("host", url.host);
+  headerMap.set("x-amz-content-sha256", payloadHash);
+  headerMap.set("x-amz-date", amzDate);
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    headerMap.set(k.toLowerCase(), v.trim().replace(/\s+/g, " "));
+  }
+  const sortedNames = [...headerMap.keys()].sort(codePointCompare);
+  const canonicalHeaders = sortedNames.map((k) => `${k}:${headerMap.get(k)}\n`).join("");
+  const signedHeaders = sortedNames.join(";");
+
+  const canonicalQuery = Array.from(url.searchParams.entries())
+    .map(([k, v]) => [encodeRfc3986(k), encodeRfc3986(v)] as const)
+    .sort((a, b) => codePointCompare(a[0], b[0]) || codePointCompare(a[1], b[1]))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("&");
+
+  const canonicalRequest = [
+    method,
+    url.pathname,
+    canonicalQuery,
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join("\n");
+
+  const scope = `${dateStamp}/${REGION}/${SERVICE}/aws4_request`;
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256Hex(canonicalRequest)].join("\n");
+
+  const kDate = hmac(`AWS4${config.secretAccessKey}`, dateStamp);
+  const kRegion = hmac(kDate, REGION);
+  const kService = hmac(kRegion, SERVICE);
+  const kSigning = hmac(kService, "aws4_request");
+  const signature = createHmac("sha256", kSigning).update(stringToSign, "utf8").digest("hex");
+
+  const headers = new Headers();
+  for (const [k, v] of headerMap) {
+    if (k !== "host") headers.set(k, v);
+  }
+  headers.set(
+    "authorization",
+    `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+  );
+  return headers;
+};
+
+const decodeXml = (value: string): string =>
+  value
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+
+const tag = (xml: string, name: string): string | undefined => {
+  const match = xml.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
+  return match?.[1] !== undefined ? decodeXml(match[1]) : undefined;
+};
+
+const describe = async (response: Response): Promise<string> => {
+  const text = await response.text();
+  const message = tag(text, "Message") ?? tag(text, "Code");
+  return message || text.trim() || `HTTP ${response.status}`;
+};
+
+const stripEtag = (value: string | null): string =>
+  (value ?? "").trim().replace(/^W\//, "").replace(/^"|"$/g, "");
+
+type ListResult = {
+  items: { key: string; modifiedMs: number }[];
+  nextToken?: string;
+};
+
+const parseListXml = (xml: string): ListResult => {
+  const items: { key: string; modifiedMs: number }[] = [];
+  for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+    const block = match[1] ?? "";
+    const key = tag(block, "Key");
+    if (!key) continue;
+    const modified = tag(block, "LastModified");
+    items.push({ key, modifiedMs: modified ? Date.parse(modified) || 0 : 0 });
+  }
+  const truncated = tag(xml, "IsTruncated") === "true";
+  const nextToken = truncated ? tag(xml, "NextContinuationToken") : undefined;
+  return { items, nextToken };
+};
+
+/** Cloudflare R2 over S3-compatible REST (SigV4): the calls a cloud scratch file needs. */
+export const createR2 = (
+  config: R2Config,
+  fetcher: Fetch = fetch,
+  clock: () => Date = () => new Date(),
+): Drive => {
+  const base = (config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`).replace(
+    /\/+$/,
+    "",
+  );
+  const bucketPath = `/${encodeRfc3986(config.bucket)}`;
+
+  const objectUrl = (key: string) => new URL(`${base}${bucketPath}/${encodeKey(key)}`);
+
+  const send = async (
+    method: string,
+    url: URL,
+    extraHeaders: Record<string, string> = {},
+    body = "",
+  ): Promise<Response> => {
+    const headers = signS3Request(config, method, url, extraHeaders, body, clock());
+    return fetcher(url.toString(), {
+      method,
+      headers,
+      ...(method === "PUT" ? { body } : {}),
+    });
+  };
+
+  const checked = async (
+    method: string,
+    url: URL,
+    extraHeaders: Record<string, string> = {},
+    body = "",
+  ): Promise<Response> => {
+    const response = await send(method, url, extraHeaders, body);
+    if (!response.ok) throw new Error(`Cloudflare R2: ${await describe(response)}`);
+    return response;
+  };
+
+  return {
+    open: async (location: CloudLocation): Promise<CloudFile> => {
+      const key = [...cloudFolders(location.workingDirectory), location.defaultFilename].join("/");
+      const url = objectUrl(key);
+      const head = await send("HEAD", url);
+      if (head.ok) {
+        return {
+          id: key,
+          mimeType: head.headers.get("content-type") || NEW_FILE_TYPE,
+          path: cloudPath(location),
+        };
+      }
+      if (head.status !== 404) throw new Error(`Cloudflare R2: ${await describe(head)}`);
+      // Create empty object only if another client didn't create it in the meantime.
+      const put = await send(
+        "PUT",
+        url,
+        { "content-type": NEW_FILE_TYPE, "if-none-match": "*" },
+        "",
+      );
+      if (!put.ok && put.status !== 412) {
+        throw new Error(`Cloudflare R2: ${await describe(put)}`);
+      }
+      return { id: key, mimeType: NEW_FILE_TYPE, path: cloudPath(location) };
+    },
+
+    list: async (workingDirectory: string): Promise<string[]> => {
+      const folders = cloudFolders(workingDirectory);
+      const prefix = folders.length ? `${folders.join("/")}/` : "";
+      const all: { name: string; modifiedMs: number }[] = [];
+      let token: string | undefined;
+      do {
+        const url = new URL(`${base}${bucketPath}`);
+        url.searchParams.set("list-type", "2");
+        url.searchParams.set("delimiter", "/");
+        if (prefix) url.searchParams.set("prefix", prefix);
+        if (token) url.searchParams.set("continuation-token", token);
+        const xml = await (await checked("GET", url)).text();
+        const page = parseListXml(xml);
+        for (const item of page.items) {
+          if (item.key === prefix || item.key.endsWith("/")) continue;
+          const name =
+            prefix && item.key.startsWith(prefix) ? item.key.slice(prefix.length) : item.key;
+          if (!name || name.includes("/")) continue;
+          all.push({ name, modifiedMs: item.modifiedMs });
+        }
+        token = page.nextToken;
+      } while (token);
+      all.sort((a, b) => b.modifiedMs - a.modifiedMs || a.name.localeCompare(b.name));
+      return all.map((entry) => entry.name);
+    },
+
+    md5: async (id: string): Promise<string> => {
+      const response = await send("HEAD", objectUrl(id));
+      if (response.status === 404) {
+        throw new Error(`${fileName(id)} was deleted from Cloudflare R2`);
+      }
+      if (!response.ok) throw new Error(`Cloudflare R2: ${await describe(response)}`);
+      return stripEtag(response.headers.get("etag"));
+    },
+
+    download: async (id: string): Promise<string> => (await checked("GET", objectUrl(id))).text(),
+
+    upload: async (id: string, content: string, mimeType: string): Promise<string> => {
+      const response = await checked("PUT", objectUrl(id), { "content-type": mimeType }, content);
+      return (
+        stripEtag(response.headers.get("etag")) ||
+        createHash("md5").update(content, "utf8").digest("hex")
+      );
+    },
+  };
+};

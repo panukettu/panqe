@@ -1,0 +1,255 @@
+import { describe, expect, test } from "bun:test";
+import { createSaver } from "../src/mainview/saver";
+
+/** A saver whose writes and dirty reports are recorded. */
+const setup = (autoSave: boolean, autoSaveDelay = 5) => {
+  const writes: [string, string][] = [];
+  const dirty: boolean[] = [];
+  const saver = createSaver({
+    write: async (path, content) => void writes.push([path, content]),
+    onDirty: (value) => dirty.push(value),
+    onError: (message) => {
+      throw new Error(message);
+    },
+  });
+  saver.configure({ autoSave, autoSaveDelay });
+  return { saver, writes, dirty };
+};
+
+const later = () => Bun.sleep(25);
+
+describe("autosave on", () => {
+  test("writes the last change once, autoSaveDelay ms after it", async () => {
+    const { saver, writes, dirty } = setup(true);
+    saver.show("/a.md", "");
+    saver.change("/a.md", "x");
+    saver.change("/a.md", "xy");
+    expect(writes).toEqual([]);
+    await later();
+    expect(writes).toEqual([["/a.md", "xy"]]);
+    expect(dirty).toEqual([false, true, false]);
+  });
+  test("switching away saves right away", async () => {
+    const { saver, writes } = setup(true, 10_000);
+    saver.show("/a.md", "");
+    saver.change("/a.md", "x");
+    await saver.autoSaveNow();
+    expect(writes).toEqual([["/a.md", "x"]]);
+  });
+});
+
+describe("autosave off", () => {
+  test("nothing is written until save(), not even when switching away", async () => {
+    const { saver, writes, dirty } = setup(false);
+    saver.show("/a.md", "");
+    saver.change("/a.md", "x");
+    await saver.autoSaveNow();
+    await later();
+    expect(writes).toEqual([]);
+    expect(saver.isDirty("/a.md")).toBe(true);
+    await saver.save();
+    expect(writes).toEqual([["/a.md", "x"]]);
+    expect(dirty).toEqual([false, true, false]);
+  });
+  test("unsaved text survives showing another file and coming back", () => {
+    const { saver, dirty } = setup(false);
+    saver.show("/a.md", "disk");
+    saver.change("/a.md", "edited");
+    expect(saver.show("/settings.json", "{}")).toBe("{}");
+    expect(saver.show("/a.md", "disk")).toBe("edited");
+    // Each show reports the shown file's own state.
+    expect(dirty).toEqual([false, true, false, true]);
+  });
+  test("undoing back to the saved text is clean again", () => {
+    const { saver, dirty } = setup(false);
+    saver.show("/a.md", "disk");
+    saver.change("/a.md", "diskx");
+    saver.change("/a.md", "disk");
+    expect(saver.isDirty("/a.md")).toBe(false);
+    expect(dirty).toEqual([false, true, false]);
+  });
+  test("turning autosave back on saves pending edits", async () => {
+    const { saver, writes } = setup(false);
+    saver.show("/a.md", "");
+    saver.change("/a.md", "x");
+    saver.configure({ autoSave: true, autoSaveDelay: 5 });
+    await later();
+    expect(writes).toEqual([["/a.md", "x"]]);
+  });
+});
+
+describe("save backpressure and retained documents", () => {
+  test("coalesces pending autosaves, preserves manual ordering, and flushes the latest edit", async () => {
+    const gate = Promise.withResolvers<void>();
+    const writes: [string, boolean][] = [];
+    const saver = createSaver({
+      write: async (_path, content, manual) => {
+        writes.push([content, manual]);
+        if (writes.length === 1) await gate.promise;
+      },
+      onDirty: () => {},
+      onError: () => {},
+    });
+    saver.configure({ autoSave: false, autoSaveDelay: 1 });
+    saver.show("/a", "");
+    saver.change("/a", "first");
+    void saver.save();
+    await Promise.resolve();
+    for (let i = 0; i < 100; i++) {
+      saver.change("/a", `auto ${i}`);
+      void saver.save();
+    }
+    saver.change("/a", "manual");
+    void saver.save(true);
+    for (let i = 0; i < 100; i++) {
+      saver.change("/a", `later ${i}`);
+      void saver.save();
+    }
+    gate.resolve();
+    await saver.flush();
+    expect(writes).toEqual([
+      ["first", false],
+      ["auto 99", false],
+      ["manual", true],
+      ["later 99", false],
+    ]);
+    expect(saver.isDirty("/a")).toBe(false);
+  });
+
+  test("edits and undo inspect versions without serializing the document", async () => {
+    const { saver, writes } = setup(false);
+    let content = "original",
+      version = 1,
+      reads = 0;
+    const source = {
+      text: () => {
+        reads++;
+        return content;
+      },
+      version: () => version,
+    };
+    saver.show("/a", content);
+    saver.track("/a", source);
+    reads = 0;
+    content = "changed";
+    version = 2;
+    saver.change("/a", source);
+    expect(saver.isDirty("/a")).toBe(true);
+    content = "original";
+    version = 1;
+    saver.change("/a", source);
+    expect(saver.isDirty("/a")).toBe(false);
+    expect(reads).toBe(0);
+    content = "save me";
+    version = 3;
+    saver.change("/a", source);
+    await saver.save(true);
+    expect(writes).toEqual([["/a", "save me"]]);
+  });
+
+  test("evicts old clean paths but retains dirty and in-flight documents", async () => {
+    const gate = Promise.withResolvers<void>();
+    const saver = createSaver({ write: () => gate.promise, onDirty: () => {}, onError: () => {} });
+    saver.configure({ autoSave: false, autoSaveDelay: 1 });
+    saver.show("/dirty", "");
+    saver.change("/dirty", "mine");
+    void saver.save();
+    saver.show("/clean", "disk");
+    saver.show("/current", "");
+    expect(saver.retain(["/current"])).toEqual(["/dirty", "/current"]);
+    gate.resolve();
+    await saver.flush();
+    expect(saver.retain(["/current"])).toEqual(["/current"]);
+  });
+
+  test("saveAll saves hidden documents and fails closed on errors or cloud conflicts", async () => {
+    const writes: string[] = [];
+    let refuse = true;
+    const saver = createSaver({
+      write: async (path) => {
+        writes.push(path);
+        if (path === "/cloud" && refuse) return false;
+      },
+      onDirty: () => {},
+      onError: () => {},
+    });
+    saver.configure({ autoSave: false, autoSaveDelay: 1 });
+    for (const path of ["/local", "/cloud"]) {
+      saver.show(path, "");
+      saver.change(path, "changed");
+    }
+    saver.show("/settings", "{}");
+    expect(await saver.saveAll()).toBe(false);
+    expect(saver.dirtyPaths()).toEqual(["/cloud"]);
+    refuse = false;
+    expect(await saver.saveAll()).toBe(true);
+    expect(writes).toEqual(["/local", "/cloud", "/cloud"]);
+  });
+
+  test("undo during an active write still queues the restored text", async () => {
+    const gate = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    const saver = createSaver({
+      write: async (_path, content) => {
+        writes.push(content);
+        if (writes.length === 1) await gate.promise;
+      },
+      onDirty: () => {},
+      onError: () => {},
+    });
+    saver.configure({ autoSave: false, autoSaveDelay: 1 });
+    saver.show("/a", "original");
+    saver.change("/a", "edited");
+    void saver.save();
+    await Promise.resolve();
+    saver.change("/a", "original");
+    void saver.save();
+    gate.resolve();
+    await saver.flush();
+    expect(writes).toEqual(["edited", "original"]);
+    expect(saver.isDirty("/a")).toBe(false);
+  });
+});
+
+test("autosave catches an undo made while the previous version is being written", async () => {
+  const gate = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  const saver = createSaver({
+    write: async (_path, content) => {
+      writes.push(content);
+      if (writes.length === 1) await gate.promise;
+    },
+    onDirty: () => {},
+    onError: () => {},
+  });
+  saver.configure({ autoSave: true, autoSaveDelay: 1 });
+  saver.show("/a", "original");
+  saver.change("/a", "edited");
+  await Bun.sleep(10);
+  saver.change("/a", "original");
+  gate.resolve();
+  await Bun.sleep(20);
+  await saver.flush();
+  expect(writes).toEqual(["edited", "original"]);
+  expect(saver.isDirty("/a")).toBe(false);
+  saver.dispose();
+});
+
+test("switching away and back preserves the saved undo version of a dirty model", () => {
+  const { saver } = setup(false);
+  let content = "saved",
+    version = 1;
+  const source = { text: () => content, version: () => version };
+  saver.show("/a", "saved");
+  saver.track("/a", source);
+  content = "edited";
+  version = 2;
+  saver.change("/a", source);
+  saver.show("/settings", "{}");
+  expect(saver.show("/a", "saved")).toBe("edited");
+  saver.track("/a", source);
+  content = "saved";
+  version = 1;
+  saver.change("/a", source);
+  expect(saver.isDirty("/a")).toBe(false);
+});

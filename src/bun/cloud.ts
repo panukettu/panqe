@@ -1,0 +1,90 @@
+import type { CloudChange, CloudEntry, CloudLocation, Doc, Drive } from "../shared/types";
+
+/**
+ * Cloud scratch files and what the editor knows of each. A save checks for
+ * cloud changes before upload; a manual save (Cmd+S)
+ * writes over one it has (`sent`). Calls run one at a time, so a check can't
+ * read a save's half-done state. Remote writers can still race the upload.
+ */
+export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => void) => {
+  /** By virtual path. */
+  const entries = new Map<string, CloudEntry>();
+  let queue: Promise<unknown> = Promise.resolve();
+
+  const serial = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = queue.then(task, task);
+    queue = run.catch(() => {});
+    return run;
+  };
+
+  /** Send the cloud's newer text once per md5. */
+  const announce = async (entry: CloudEntry, md5: string) => {
+    if (md5 === entry.sent) return;
+    const content = await drive.download(entry.id);
+    entry.sent = md5;
+    notify({ path: entry.path, md5, content });
+  };
+
+  return {
+    retain: (paths: ReadonlySet<string>) => {
+      // Serialize eviction with network calls using these entries.
+      void serial(async () => {
+        for (const path of entries.keys()) if (!paths.has(path)) entries.delete(path);
+      });
+    },
+    list: (workingDirectory: string) =>
+      serial(() => (drive.list ? drive.list(workingDirectory) : Promise.resolve([]))),
+    /**
+     * The file `location` names, or with `keep` the file at that path: it has
+     * unsaved edits, which stay based on the cloud text they began from.
+     * `changed`: the cloud moved on since then.
+     */
+    open: (location: CloudLocation, keep?: string) =>
+      serial(async (): Promise<{ doc: Doc; changed: boolean; md5: string }> => {
+        const kept = keep === undefined ? undefined : entries.get(keep);
+        const entry = kept ?? { ...(await drive.open(location)), base: "" };
+        const md5 = await drive.md5(entry.id);
+        const content = await drive.download(entry.id);
+        const changed = !!kept && md5 !== kept.base;
+        if (changed) entry.sent = md5;
+        else {
+          entry.base = md5;
+          delete entry.sent;
+        }
+        entries.set(entry.path, entry);
+        return { doc: { kind: "cloud", path: entry.path, content }, changed, md5 };
+      }),
+
+    /** Upload unless the cloud changed (see above); false when not written. */
+    save: (path: string, content: string, manual: boolean) =>
+      serial(async () => {
+        const entry = entries.get(path);
+        if (!entry) throw new Error(`Not an open cloud file: ${path}`);
+        const remote = await drive.md5(entry.id);
+        if (remote !== entry.base && !(manual && remote === entry.sent)) {
+          await announce(entry, remote);
+          return false;
+        }
+        entry.base = await drive.upload(entry.id, content, entry.mimeType);
+        delete entry.sent;
+        return true;
+      }),
+
+    /** Polling: send the cloud's text if it changed. */
+    check: (path: string) =>
+      serial(async () => {
+        const entry = entries.get(path);
+        if (!entry) return;
+        const remote = await drive.md5(entry.id);
+        if (remote !== entry.base) await announce(entry, remote);
+      }),
+
+    /** The editor now shows the text sent with `md5`. */
+    loaded: (path: string, md5: string) => {
+      const entry = entries.get(path);
+      if (entry?.sent !== md5) return;
+      entry.base = md5;
+      delete entry.sent;
+    },
+  };
+};

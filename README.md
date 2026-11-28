@@ -1,0 +1,168 @@
+# panqe
+
+Electrobun 2 desktop app: Bun main process plus the system WebView (WKWebView on macOS, no bundled Chromium).
+
+## Requirements
+
+- macOS 14+
+- [Hutch](https://framework.blackboard.sh/electrobun/guides/quick-start/) on `PATH` (`~/.hutch/bin`). Hutch pins Electrobun and the Bun toolchain per project (see `hutch.config.ts`).
+
+## Commands
+
+| Command               | What it does                           |
+| --------------------- | -------------------------------------- |
+| `hutch run install`   | Install dependencies from `hutch.lock` |
+| `hutch run dev`       | Build, launch, rebuild on change       |
+| `hutch run start`     | Build and launch once                  |
+| `hutch run release`   | Stable release build (`.app` + `.dmg`) |
+| `hutch run lint`      | oxlint                                 |
+| `hutch run fmt`       | oxfmt (write)                          |
+| `hutch run fmt:check` | oxfmt (check only)                     |
+
+Scripts also run without `run` (`hutch dev`, `hutch release`) unless the name is a hutch built-in. Plain `hutch build` is hutch's `bun build` pass-through, not the app build.
+
+## Layout
+
+```
+src/
+├── bun/
+│   ├── index.ts         # main process: window, app menu (Cmd+, = settings), RPC handlers
+│   ├── cloud.ts         # cloud scratch files: open/save/poll, checksum conflict checks before upload
+│   ├── google-auth.ts   # Google sign-in (browser + loopback, PKCE), refresh token in the Keychain
+│   ├── google-drive.ts  # Drive v3 REST: folder path → file, md5, download, upload
+│   ├── r2.ts            # Cloudflare R2 S3-compatible REST (SigV4): open, list, md5, download, upload
+│   ├── runner.ts        # runShortcut: runs the open .ts/.mts/.js/.mjs/.tsx/.jsx with the app's Bun
+│   ├── frame-rate.ts    # lifts WebKit's near-60fps cap on the WKWebView (fullFrameRate setting)
+│   ├── objc.ts          # minimal Objective-C runtime over bun:ffi (typed objc_msgSend, main-thread calls)
+│   └── store.ts         # settings.json merged over the defaults + open/create the scratch file
+├── mainview/            # webview UI, served as views://mainview/
+│   ├── index.html       # page shell
+│   ├── index.css        # Erisevka @font-face, cog button, settings error line
+│   ├── index.tsx        # React shell, bundled to index.js
+│   ├── editor.ts        # CodeMirror editor: one state (text + undo) per file, settings.editor, keys
+│   ├── languages.ts     # CodeMirror language support per languageForPath id, fenced Markdown code
+│   ├── rpc.ts           # Electroview RPC
+│   ├── saver.ts         # saving: autosave (autoSave/autoSaveDelay), Cmd+S, unsaved-edits state
+│   ├── output.tsx       # run output panel: streamed stdout/stderr, stop, exit code
+│   └── themes/          # the 14 overload VS Code themes (JSON, MIT); codemirror.ts turns them into CodeMirror themes
+└── shared/              # RPC types, default-settings.json, theme ids, extension -> language map, cloud paths, shortcuts
+assets/fonts/            # Erisevka subset used by the editor (OFL)
+assets/icon.svg          # app icon source; assets/icon.iconset is rendered from it
+schemas/                 # JSON Schemas for settings.json and providers.json
+electrobun.config.ts     # app config; copies the page, CSS and fonts into the view
+hutch.config.ts          # scripts + pinned Electrobun version
+test/                    # bun tests (`hutch test test/`)
+```
+
+## Settings file
+
+`settings.json` (Cmd+, or the cog) is looked up once at launch, first match wins:
+
+1. `$PANQE_HOME/settings.json` when `PANQE_HOME` is set, created there when missing.
+2. `$XDG_CONFIG_HOME/panqe/settings.json` (`~/.config/panqe/settings.json` when `XDG_CONFIG_HOME` is unset), if the file exists.
+3. `~/Library/Application Support/dev.pk.panqe/<channel>/settings.json` (`stable`, `dev`, …).
+
+Apps opened from Finder, the Dock or Spotlight don't see shell variables, so `PANQE_HOME` and `XDG_CONFIG_HOME` only apply when panqe is launched from a terminal (or after `launchctl setenv PANQE_HOME …`, until logout). To use `~/.config` everywhere, move the file there:
+
+```sh
+mkdir -p ~/.config/panqe
+mv ~/Library/Application\ Support/dev.pk.panqe/stable/settings.json ~/.config/panqe/
+```
+
+JSON Schemas live in `schemas/settings.schema.json` and `schemas/providers.schema.json`. Add `"$schema"` at the top of `settings.json` (or `providers.json`) for editor validation and autocomplete:
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/settings.schema.json"
+}
+```
+
+## Toggle shortcut
+
+`toggleShortcut` (default `Shift+Ctrl+Opt+Cmd+<`) works from any app: it brings panqe to the front, or hides it when it is already in front, giving the keyboard back to the previous app. It uses the `runShortcut` format; `""` turns it off. The key is the one that types that character in the keyboard layout active at launch (or when settings.json is saved), so `<` is the key left of Z on a Finnish layout and Shift+, on a US one.
+
+It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc`): no Accessibility permission, and the key press doesn't reach the app in front. Electrobun's `GlobalShortcut` would need Accessibility, because it watches every key press.
+
+## Running files
+
+`runShortcut` (default `opt+r`) runs the open `.ts`, `.mts`, `.js`, `.mjs`, `.tsx` or `.jsx` file — or, in a Markdown file, the fenced `ts`/`tsx`/`js`/`mjs`/`jsx` code block under the cursor (or the only one in the file) — with the Bun that ships inside the app. A resizable panel at the bottom streams its stdout and stderr (stderr in red), then shows the exit code and time. It has `copy` and `stop` buttons, and × (or `Esc` inside the panel) stops the run and closes the panel. Running again stops the previous run.
+
+- **Text that runs:** the editor's, unsaved edits included. A local file without unsaved edits runs as is, from its folder. With unsaved edits (or a Markdown fenced block), a hidden copy runs next to it (`.name.panqe-run-N-<unique-id>.<ext>`, deleted afterwards), so relative imports and `node_modules` resolve the same. Cloud files run from a temp folder.
+- **Environment:** the app's own, which is not your shell's PATH. Output past 2 MB isn't shown.
+- **`runOnSave`:** `true` runs the file after each save, autosaves included. `"outputOpen"` does so only while the output panel is open. Missing or `false` turns it off.
+
+## Scratchbook & prompt templating
+
+- **Quick file switcher (`Cmd+P`):** switch between files in the active workspace's `workingDirectory` (local or cloud) or type a new filename to create one on the spot.
+- **Template placeholders (`{{name}}`):** subtly highlighted in Markdown and plaintext; press `Cmd+Shift+]` / `Cmd+Shift+[` (or `Alt+Tab` / `Alt+Shift+Tab`) to jump to and select the next/previous placeholder.
+- **Prompt helpers:** `Cmd+Shift+C` copies the whole document without changing your selection (with word/char stats); `Cmd+Shift+E` wraps the selection in a fenced code block; `Cmd+Alt+F` formats selected JSON (or the whole document); selecting text in Markdown and typing `` ` `` wraps it in inline code.
+- **Window behavior:** window position and size persist across launches. Optional top-level settings `alwaysOnTop` (also in `Window → Toggle Float on Top`) and `allWorkspaces` let panqe float above other windows and follow you across macOS Spaces.
+
+## Cloud storage (`gdrive` / `r2`)
+
+With `cloud` in settings.json (`provider`: `"gdrive"` or `"r2"`, `workingDirectory` as a folder/prefix path, `defaultFilename`), a cloud button shows at the top right (`Cmd+Shift+D` switches between local and cloud from the keyboard). For `gdrive`, click it to sign in through the browser; `r2` connects directly using its build-time credentials. Once connected, it switches between local and cloud files, creating missing folders/objects. If a cloud file changed elsewhere while you have unsaved edits, the notice offers both `⌘S` (overwrite) and **Reload** (pull the remote copy as an undoable edit).
+
+The build inlines provider credentials from `providers.json` in the project root (gitignored):
+
+```json
+{
+  "gdrive": { "client_id": "...", "client_secret": "..." },
+  "r2": {
+    "account_id": "...",
+    "bucket": "...",
+    "access_key_id": "...",
+    "secret_access_key": "..."
+  }
+}
+```
+
+Either key is optional (`gdrive` also accepts Google's raw `{"installed": {"client_id", "client_secret"}}` shape). Without credentials for a provider the app still builds, and selecting that provider reports it at runtime.
+
+Electrobun API docs: <https://framework.blackboard.sh/electrobun/apis/> (not Electron).
+
+## Editor options
+
+settings.json's `editor` section; any other key is an error. Defaults are in `src/shared/default-settings.json`.
+
+| Key                   | Default                               |                                                       |
+| --------------------- | ------------------------------------- | ----------------------------------------------------- |
+| `fontFamily`          | `"Erisevka, ui-monospace, monospace"` | CSS font-family list                                  |
+| `fontSize`            | `12.6`                                | pixels                                                |
+| `fontWeight`          | `450`                                 | 1–1000 (Erisevka has 300–700)                         |
+| `lineHeight`          | `23`                                  | pixels per line                                       |
+| `letterSpacing`       | `0`                                   | pixels between characters                             |
+| `fontLigatures`       | `true`                                | the font's programming ligatures                      |
+| `lineNumbers`         | `true`                                |                                                       |
+| `wordWrap`            | `true`                                | wrap long lines at the window edge                    |
+| `tabSize`             | `2`                                   | columns per tab and indent level, 1–16                |
+| `insertSpaces`        | `true`                                | indent with spaces, or tabs when `false`              |
+| `padding`             | `{ "top": 6, "bottom": 30 }`          | pixels above the first line and below the last        |
+| `highlightActiveLine` | `true`                                | shade the cursor's line                               |
+| `cursorStyle`         | `"underline"`                         | `"line"`, `"underline"` or `"block"`                  |
+| `cursorWidth`         | `2`                                   | pixels: the line's width or the underline's thickness |
+| `cursorBlinkRate`     | `1200`                                | milliseconds per blink; `0` doesn't blink             |
+| `smoothCaret`         | `true`                                | glide the cursor (80 ms) instead of jumping           |
+| `scrollPastEnd`       | `false`                               | let the last line scroll to the top                   |
+| `closeBrackets`       | `true`                                | type the closing bracket or quote too                 |
+| `autocomplete`        | `true`                                | suggest keywords and names from the file              |
+| `scrollbarSize`       | `8`                                   | pixels; `0` hides scrollbars                          |
+
+Keys: Cmd+S saves, Cmd+K Cmd+C (or Cmd+K C) toggles a line comment, Cmd+F opens find and replace, Cmd+G / Cmd+Shift+G go to the next and previous match, Cmd+D selects the next occurrence, Cmd+Alt+G goes to a line, Cmd+Z / Cmd+Shift+Z undo and redo, Tab indents.
+
+The editor is CodeMirror 6. Highlighting (extensions in `src/shared/languages.ts`): TypeScript, JavaScript (and their JSX), Markdown (with `ts`, `js`, `json`, `sh` code blocks), JSON and shell. The themes' colours come from their VS Code `tokenColors`: each CodeMirror highlight tag gets the TextMate scope path VS Code's grammars give that kind of token, resolved like vscode-textmate does, so a theme rule colours the same kinds of tokens as in VS Code (the parsers differ, so token boundaries can).
+
+## Review fixes and verification
+
+Closing the window or quitting checks all retained documents, including a dirty file hidden behind settings. Save waits for writes and script cleanup; a failed save or cloud conflict keeps the window open. Cancel restores editing. Discard explicitly abandons the remaining edits.
+
+The editor retains the current local, cloud, and settings documents (text and undo history), plus any unsaved or in-flight documents; others are dropped. Autosaves coalesce behind a slow write; explicit manual saves retain their order. Text is read from the editor when a snapshot is needed, rather than on every keypress.
+
+```sh
+hutch test test/
+hutch scripts/verify-app.ts
+hutch scripts/verify-app.ts --discard
+```
+
+The native app check uses a separate app identity and synthetic files. It substitutes choices only at the native dialog boundary; the real UI, editor, save RPC, filesystem writes, and shutdown events execute. Its reports are written under `reports/`, which survives release packaging.
+
+Note: the cloud checksum-before-upload check is not atomic against a concurrent remote writer between checksum and upload (see `scripts/reproduce-cloud-race.ts`).

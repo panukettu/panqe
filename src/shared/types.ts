@@ -1,0 +1,316 @@
+import type { RPCSchema } from "electrobun";
+import type { THEME_IDS } from "./themes";
+
+export type ThemeId = (typeof THEME_IDS)[number];
+
+/** settings.json's "editor" section: how the editor looks and behaves. Every key is required after merging over the defaults. */
+export type EditorOptions = {
+  /** CSS font-family list. */
+  fontFamily: string;
+  /** Pixels. */
+  fontSize: number;
+  /** CSS weight, 1–1000 (Erisevka has 300 to 700). */
+  fontWeight: number;
+  /** Pixels per line. */
+  lineHeight: number;
+  /** Pixels between characters; 0 is the font's own spacing. */
+  letterSpacing: number;
+  /** The font's programming ligatures (=>, !==, …). */
+  fontLigatures: boolean;
+  lineNumbers: boolean;
+  /** Wrap long lines at the window edge instead of scrolling sideways. */
+  wordWrap: boolean;
+  /** Columns per tab and per indent level. */
+  tabSize: number;
+  /** Indent with spaces (true) or tabs (false). */
+  insertSpaces: boolean;
+  /** Pixels of space above the first line and below the last. */
+  padding: { top: number; bottom: number };
+  /** Shade the line the cursor is on. */
+  highlightActiveLine: boolean;
+  /** A thin line before the character, a line under it, or a box over it. */
+  cursorStyle: "line" | "underline" | "block";
+  /** Pixels: the line's width, or the underline's thickness. */
+  cursorWidth: number;
+  /** Milliseconds per blink cycle; 0 doesn't blink. */
+  cursorBlinkRate: number;
+  /** Glide the cursor to its new place (80 ms) instead of jumping. */
+  smoothCaret: boolean;
+  /** Let the last line scroll up to the top of the window. */
+  scrollPastEnd: boolean;
+  /** Type the closing bracket or quote along with the opening one. */
+  closeBrackets: boolean;
+  /** Suggest completions (keywords, names in the file) while typing. */
+  autocomplete: boolean;
+  /** Pixels; 0 hides the scrollbars. */
+  scrollbarSize: number;
+};
+
+/** Where the scratch file lives: a folder and the file opened in it. */
+export type FileLocation = {
+  /** Folder that holds the scratch file. */
+  workingDirectory: string;
+  /** File opened (and created if missing) inside `workingDirectory`. */
+  defaultFilename: string;
+};
+
+export type CloudProvider = "gdrive" | "r2";
+
+/** `workingDirectory` is a folder/prefix path from the remote root, e.g. "panqe" or "notes/panqe". */
+export type CloudLocation = FileLocation & { provider: CloudProvider };
+
+/** settings.json merged over src/shared/default-settings.json. */
+export type Settings = {
+  /** The scratch file on disk. `~` in `workingDirectory` expands to the home directory. */
+  local: FileLocation;
+  /** A scratch file in cloud storage; set to enable. */
+  cloud?: CloudLocation;
+  /** Save edits on their own. When false, nothing is written to disk except by Cmd+S. */
+  autoSave: boolean;
+  /** Milliseconds after the last change before an autosave. */
+  autoSaveDelay: number;
+  /** Editor and app colours: one of the overload themes. */
+  theme: ThemeId;
+  /**
+   * Runs the open .ts, .mts, .js, .mjs, .tsx or .jsx file with Bun and shows
+   * its output: modifiers (Cmd, Ctrl, Alt, Shift) and a key joined by "+",
+   * e.g. "Cmd+Enter", "Ctrl+Shift+R", "F5".
+   */
+  runShortcut: string;
+  /**
+   * Shows panqe from any app, or hides it when it is in front: a system-wide
+   * shortcut in the runShortcut format, e.g. "Shift+Ctrl+Opt+Cmd+<". The key
+   * is the one typing that character in the keyboard layout at launch or save.
+   * "" turns it off.
+   */
+  toggleShortcut: string;
+  /**
+   * Run a .ts, .mts, .js, .mjs, .tsx or .jsx file after each save of it,
+   * autosaves included: always (true), or only while the output panel is open
+   * ("outputOpen"). Off when false or missing.
+   */
+  runOnSave?: boolean | "outputOpen";
+  /**
+   * Render at the display's full refresh rate. WebKit otherwise renders near
+   * 60 fps on faster displays (50 on 100 Hz), which makes animations such as
+   * the smooth caret choppier than in VS Code. Uses more power while animating.
+   */
+  fullFrameRate: boolean;
+  /** Keep the scratchbook window floating above other windows. */
+  alwaysOnTop?: boolean;
+  /** Show panqe on whichever macOS Space is active when toggled. */
+  allWorkspaces?: boolean;
+  editor: EditorOptions;
+};
+
+export type AutoSave = Pick<Settings, "autoSave" | "autoSaveDelay">;
+
+/** `runShortcut` parsed. `key` is a KeyboardEvent.key: lowercase for one character. */
+export type Shortcut = { cmd: boolean; ctrl: boolean; alt: boolean; shift: boolean; key: string };
+
+/** A chunk of a run's output, or how it ended. `id` is the webview's for that run. */
+export type RunOutput = { id: number; stream: "stdout" | "stderr"; text: string };
+export type RunExit = {
+  id: number;
+  /** null when ended by a signal. */
+  code: number | null;
+  signal: string | null;
+  ms: number;
+};
+
+/** A run as the output panel shows it; `failed` when it couldn't start. */
+export type RunView = {
+  id: number;
+  name: string;
+  /** Whether any output arrived; the text itself is in the panel's RunLog, not React state. */
+  hasOutput: boolean;
+  exit?: RunExit;
+  failed?: string;
+};
+
+/** The settings in effect, plus why settings.json wasn't used when it couldn't be. */
+export type SettingsState = { settings: Settings; error?: string };
+
+/** Where the scratch file is: on disk (`settings.local`) or in the cloud (`settings.cloud`). */
+export type Workspace = "local" | "cloud";
+
+/** A workspace's scratch file, or settings.json. */
+export type DocKind = Workspace | "settings";
+
+/** The file currently open in the editor. */
+export type Doc = {
+  kind: DocKind;
+  /**
+   * Absolute path on disk. A cloud file gets a virtual one under /cloud/<provider>/
+   * (its folder path and name), which names its editor model and title.
+   */
+  path: string;
+  content: string;
+};
+
+/**
+ * The cloud button: "off" when settings.json has no `cloud`, "connecting"
+ * while the browser sign-in is open, "connected" once a sign-in is stored.
+ */
+export type CloudStatus = "off" | "disconnected" | "connecting" | "connected";
+
+/** `error` says why the last sign-in failed or a stored one stopped working. */
+export type CloudState = { status: CloudStatus; provider?: CloudProvider; error?: string };
+
+/** `notice` says why `doc` isn't the file that was asked for, or that it changed meanwhile. */
+export type Opened = SettingsState & {
+  doc: Doc;
+  cloud: CloudState;
+  notice?: string;
+  /** Present when reopening a dirty cloud file whose remote copy moved on. */
+  cloudChange?: CloudChange;
+};
+
+/** The open cloud file changed in the cloud since the editor last had its text. */
+export type CloudChange = { path: string; md5: string; content: string };
+
+export type CloseChoice = "save" | "discard" | "cancel";
+
+/** App-menu actions handled in the webview. */
+export type MenuAction =
+  | "open-palette"
+  | "toggle-cloud"
+  | "copy-all"
+  | "format-json"
+  | "wrap-fence"
+  | "next-placeholder";
+
+export type AppRPC = {
+  bun: RPCSchema<{
+    requests: {
+      confirmClose: { params: { paths: string[] }; response: CloseChoice };
+      /**
+       * Open a workspace's scratch file or settings.json, creating either one if
+       * missing. `filename` picks a specific file inside that workspace's folder.
+       * `keep`: that workspace's last file has unsaved edits, so reopen it even
+       * if settings now name a different default file.
+       */
+      open: { params: { kind: DocKind; keep?: boolean; filename?: string }; response: Opened };
+      /** List plain files inside the given workspace's working directory, newest first. */
+      listFiles: { params: { kind: Workspace }; response: { files: string[] } };
+      /**
+       * Write `content` to a previously opened, retained document. A cloud file
+       * reports a detected remote change with `saved: false` and `cloudChanged`,
+       * unless `manual` and that change was already sent. The checksum check and
+       * upload are not atomic against other clients.
+       */
+      save: {
+        params: { path: string; content: string; manual?: boolean };
+        response: { saved: boolean };
+      };
+      /**
+       * Run `content` (the editor's text for `path`, the open document, or a
+       * fenced block with explicit `ext`) with Bun, stopping the previous run.
+       * Output and exit come as messages.
+       */
+      run: { params: { id: number; path: string; content: string; ext?: string }; response: void };
+    };
+    messages: {
+      /** Webview console errors, printed by the main process. */
+      log: { level: "info" | "error"; message: string };
+      /** Release metadata for documents no longer retained by the editor. */
+      retainDocuments: { paths: string[] };
+      /** The open file has (or no longer has) unsaved edits: marks the window title. */
+      dirty: { dirty: boolean };
+      /** The ? button in settings.json: open the README's editor options in the browser. */
+      openOptionsReference: {};
+      /** The cloud button while disconnected: sign in through the browser. */
+      connectCloud: {};
+      /** The window got focus: look for cloud changes to the open file now. */
+      checkCloud: {};
+      /** The editor now shows the cloud text from `cloudChanged` (it had no unsaved edits). */
+      cloudLoaded: { path: string; md5: string };
+      /** Stop the current run. */
+      stopRun: {};
+    };
+  }>;
+  webview: RPCSchema<{
+    requests: { prepareClose: { params: {}; response: boolean } };
+    messages: {
+      /** App menu "Settings…": switch between settings.json and the scratch file. */
+      toggleSettings: {};
+      /** App menu commands dispatched to the webview. */
+      menuAction: { action: MenuAction };
+      /** Sent after each save of settings.json. */
+      settings: SettingsState;
+      /** The cloud button's state changed. */
+      cloud: CloudState;
+      /** See `CloudChange`: reload it if there are no unsaved edits, else say so. */
+      cloudChanged: CloudChange;
+      runOutput: RunOutput;
+      runExit: RunExit;
+    };
+  }>;
+};
+
+// Main process only.
+
+declare module "bun" {
+  interface Env {
+    /** Inlined at build time from providers.json (electrobun.config.ts); empty without it. */
+    PANQE_GOOGLE_CLIENT_ID?: string;
+    PANQE_GOOGLE_CLIENT_SECRET?: string;
+    PANQE_R2_ACCOUNT_ID?: string;
+    PANQE_R2_BUCKET?: string;
+    PANQE_R2_ACCESS_KEY_ID?: string;
+    PANQE_R2_SECRET_ACCESS_KEY?: string;
+    PANQE_R2_ENDPOINT?: string;
+    /** "1" only in the app check's view build (electrobun.config.ts): exposes window.panqeEditor. */
+    PANQE_CHECK_HOOK?: string;
+  }
+}
+
+/** An OAuth client of type "Desktop app". Its secret ships in the app and isn't confidential. */
+export type GoogleClient = { id: string; secret: string };
+
+/** Cloudflare R2 S3 API credentials, inlined at build time from providers.json. */
+export type R2Config = {
+  accountId: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  endpoint?: string;
+};
+
+/** Where the refresh token is kept (the macOS Keychain; a fake in tests). */
+export type SecretStore = {
+  get: () => Promise<string | null>;
+  set: (value: string) => Promise<void>;
+  delete: () => Promise<void>;
+};
+
+/** Where a run's output and exit go (RPC messages to the webview). */
+export type RunSink = { output: (chunk: RunOutput) => void; exit: (exit: RunExit) => void };
+
+/** Access tokens for API calls; `invalidate` drops a cached one the API refused. */
+export type AccessTokens = { get: () => Promise<string>; invalidate: () => void };
+
+/** The Drive v3 file fields the app asks for. `md5Checksum` is missing on Google Docs files. */
+export type DriveFile = { id: string; name: string; mimeType: string; md5Checksum?: string };
+
+/** A plain file in Drive opened as a cloud scratch file. */
+export type CloudFile = { id: string; mimeType: string; path: string };
+
+/** The Drive calls a cloud scratch file needs (src/bun/google-drive.ts; a fake in tests). */
+export type Drive = {
+  /** The plain file `location` names, created empty (with any missing folders) when missing. */
+  open: (location: CloudLocation) => Promise<CloudFile>;
+  /** Plain file names inside `workingDirectory`, most recently modified first. */
+  list?: (workingDirectory: string) => Promise<string[]>;
+  /** The content's md5, "" for an empty file without one. Throws when the file is in the trash. */
+  md5: (id: string) => Promise<string>;
+  download: (id: string) => Promise<string>;
+  /** Replace the content; returns the new md5. */
+  upload: (id: string, content: string, mimeType: string) => Promise<string>;
+};
+
+/**
+ * A cloud file's sync state: `base` is the md5 of the cloud text the editor's
+ * text started from; `sent` is a newer cloud md5 already sent to the webview.
+ */
+export type CloudEntry = CloudFile & { base: string; sent?: string };

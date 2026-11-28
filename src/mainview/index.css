@@ -1,0 +1,652 @@
+/* Erisevka (custom Iosevka build), SIL OFL 1.1: see fonts/OFL.txt */
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiLight.woff2") format("woff2");
+  font-weight: 350;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiLightItalic.woff2") format("woff2");
+  font-weight: 350;
+  font-style: italic;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-Oblique.woff2") format("woff2");
+  font-weight: 400;
+  font-style: oblique;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-Book.woff2") format("woff2");
+  font-weight: 450;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-BookOblique.woff2") format("woff2");
+  font-weight: 450;
+  font-style: oblique;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-BookItalic.woff2") format("woff2");
+  font-weight: 450;
+  font-style: italic;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedBook.woff2") format("woff2");
+  font-weight: 450;
+  font-style: normal;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedBookOblique.woff2") format("woff2");
+  font-weight: 450;
+  font-style: oblique;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedBookItalic.woff2") format("woff2");
+  font-weight: 450;
+  font-style: italic;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedBook.woff2") format("woff2");
+  font-weight: 450;
+  font-style: normal;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedBookOblique.woff2") format("woff2");
+  font-weight: 450;
+  font-style: oblique;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedBookItalic.woff2") format("woff2");
+  font-weight: 450;
+  font-style: italic;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiBoldOblique.woff2") format("woff2");
+  font-weight: 600;
+  font-style: oblique;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiBoldItalic.woff2") format("woff2");
+  font-weight: 600;
+  font-style: italic;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedSemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedSemiBoldOblique.woff2") format("woff2");
+  font-weight: 600;
+  font-style: oblique;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedSemiBoldItalic.woff2") format("woff2");
+  font-weight: 600;
+  font-style: italic;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedSemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedSemiBoldOblique.woff2") format("woff2");
+  font-weight: 600;
+  font-style: oblique;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedSemiBoldItalic.woff2") format("woff2");
+  font-weight: 600;
+  font-style: italic;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-BoldOblique.woff2") format("woff2");
+  font-weight: 700;
+  font-style: oblique;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-BoldItalic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedBold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedBoldOblique.woff2") format("woff2");
+  font-weight: 700;
+  font-style: oblique;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiCondensedBoldItalic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-stretch: semi-condensed;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedBold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedBoldOblique.woff2") format("woff2");
+  font-weight: 700;
+  font-style: oblique;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Erisevka";
+  src: url("fonts/Erisevka-SemiExtendedBoldItalic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-stretch: semi-expanded;
+  font-display: block;
+}
+
+/* Fallbacks match overload violet; editor.ts overwrites them from the loaded theme. */
+:root {
+  color-scheme: dark;
+  --bg: #14101b;
+  --fg: #e3dfea;
+  --muted: #9d97b2;
+  --panel: #1b1722;
+  --border: #2f2b37cc;
+  --accent: #b4abfd;
+  --focus: #b4abfdb3;
+  --error: #fa5e75;
+  --font: "Erisevka", ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 450 12px/1.4 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.editor {
+  position: absolute;
+  inset: 0;
+  /* Above the run output panel while it's open. */
+  bottom: var(--output-h, 0px);
+}
+
+.fatal {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 12px;
+  color: var(--error);
+  white-space: pre-wrap;
+}
+
+/* Bottom-right buttons: the cog, and ? while settings.json is open. */
+.icon-button {
+  position: fixed;
+  bottom: calc(var(--output-h, 0px) + 8px);
+  z-index: 10;
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.55;
+  cursor: pointer;
+  transition:
+    opacity 120ms,
+    color 120ms,
+    background 120ms;
+}
+.icon-button:hover,
+.icon-button:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+  background: var(--panel);
+}
+.icon-button:focus-visible {
+  outline: 1px solid var(--focus);
+}
+.icon-button svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.cog {
+  right: 14px;
+}
+.help {
+  right: 40px;
+}
+/* settings.json is open: the cog leads back to the file. */
+.cog[aria-pressed="true"] {
+  opacity: 1;
+  color: var(--accent);
+}
+
+/* settings.json errors & cloud notices, bottom left, clear of the buttons; full text on hover. */
+.notice {
+  position: fixed;
+  left: 8px;
+  right: 70px;
+  bottom: calc(var(--output-h, 0px) + 8px);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 3px 6px 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--error);
+  font-size: 11px;
+}
+.notice-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.notice-action,
+.notice-dismiss {
+  flex: none;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.notice-action {
+  border: 1px solid var(--border);
+  color: var(--accent);
+}
+.notice-action:hover,
+.notice-dismiss:hover {
+  background: var(--bg);
+}
+.notice-dismiss {
+  padding: 0 4px;
+  color: var(--muted);
+}
+
+/* Quiet feedback toast (Copy All, Format JSON) and selection counter: zero chrome when idle. */
+.toast,
+.stats {
+  position: fixed;
+  left: 8px;
+  bottom: calc(var(--output-h, 0px) + 8px);
+  z-index: 10;
+  margin: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  pointer-events: none;
+}
+.toast {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--accent);
+}
+.stats {
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  color: var(--muted);
+  opacity: 0.72;
+}
+
+/* Prompt template `{{placeholder}}` token highlight in Markdown and plaintext. */
+.cm-placeholder-token {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+/* Top right, while settings.json has `cloud`: faint until signed in, then
+   blue in the local workspace and green in the cloud one. */
+.cloud {
+  --cloud: var(--muted);
+  top: 6px;
+  bottom: auto;
+  right: 14px;
+  color: var(--cloud);
+}
+.cloud:hover,
+.cloud:focus-visible {
+  color: var(--cloud);
+}
+.cloud[data-state="disconnected"]:not(:hover, :focus-visible) {
+  opacity: 0.22;
+}
+.cloud[data-state="connecting"],
+.cloud[data-syncing="true"] {
+  animation: cloud-pulse 0.9s ease-in-out infinite alternate;
+}
+.cloud[data-state="local"] {
+  --cloud: #5ae5fe;
+  opacity: 1;
+}
+.cloud[data-state="cloud"] {
+  --cloud: #c3ff81;
+  opacity: 1;
+}
+@keyframes cloud-pulse {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 0.9;
+  }
+}
+
+/* Quick file switcher (Cmd+P): floating above the editor, zero chrome when closed. */
+.palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 28px;
+  background: color-mix(in srgb, var(--bg) 35%, transparent);
+}
+.palette {
+  width: min(360px, calc(100vw - 24px));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.palette-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.palette-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.palette-input::placeholder {
+  color: var(--muted);
+}
+.palette-scope {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 10px;
+}
+.palette-list {
+  max-height: 220px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.palette-item.active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.palette-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--muted);
+  font-size: 10px;
+}
+.palette-dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.palette-empty {
+  padding: 8px 7px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Run output (runShortcut): the bottom of the window, the editor and buttons above it. */
+.app[data-output] {
+  --output-h: clamp(90px, 40vh, 480px);
+}
+.output {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  height: var(--output-h);
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  font-size: 11.5px;
+}
+.output-resize {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.output header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px 2px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+.output-name {
+  color: var(--fg);
+}
+.output-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.output-status.failed,
+.output .stderr {
+  color: var(--error);
+}
+.output-button {
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.output-button:hover,
+.output-button:focus-visible {
+  background: var(--bg);
+  color: var(--accent);
+}
+.output pre {
+  flex: 1;
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  color: var(--fg);
+  font: inherit;
+  font-family: var(--font);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.output-empty {
+  color: var(--muted);
+}

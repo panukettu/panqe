@@ -1,0 +1,146 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { createR2, encodeRfc3986, signS3Request } from "../src/bun/r2";
+import type { CloudLocation, R2Config } from "../src/shared/types";
+
+const config: R2Config = {
+  accountId: "acc123",
+  bucket: "my-bucket",
+  accessKeyId: "AKID",
+  secretAccessKey: "SECRET",
+};
+
+const fixedClock = () => new Date("2026-11-28T02:00:00.000Z");
+
+type Call = { method: string; url: URL; headers: Headers; body?: string };
+
+const setup = (handler: (call: Call) => Response) => {
+  const calls: Call[] = [];
+  const fetcher = async (input: string, init: RequestInit = {}) => {
+    const call: Call = {
+      method: init.method ?? "GET",
+      url: new URL(input),
+      headers: new Headers(init.headers),
+      body: init.body as string | undefined,
+    };
+    calls.push(call);
+    return handler(call);
+  };
+  return { r2: createR2(config, fetcher, fixedClock), calls };
+};
+
+const location = (defaultFilename: string): CloudLocation => ({
+  provider: "r2",
+  workingDirectory: "/panqe/sub/",
+  defaultFilename,
+});
+
+describe("cloudflare r2", () => {
+  test("encodeRfc3986 encodes sub-delimiters and signS3Request produces AWS4 headers", () => {
+    expect(encodeRfc3986("a b!c'd(e)f*g")).toBe("a%20b%21c%27d%28e%29f%2Ag");
+    const url = new URL(
+      "https://acc123.r2.cloudflarestorage.com/my-bucket?prefix=panqe%2F&list-type=2",
+    );
+    const headers = signS3Request(config, "GET", url, {}, "", fixedClock());
+    expect(headers.get("x-amz-date")).toBe("20261128T020000Z");
+    expect(headers.get("x-amz-content-sha256")).toBe(createHash("sha256").update("").digest("hex"));
+    const auth = headers.get("authorization") ?? "";
+    expect(auth).toStartWith(
+      "AWS4-HMAC-SHA256 Credential=AKID/20261128/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=",
+    );
+    expect(auth.split("Signature=")[1]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("open returns an existing object from HEAD without issuing PUT", async () => {
+    const { r2, calls } = setup(
+      () => new Response(null, { status: 200, headers: { "content-type": "text/markdown" } }),
+    );
+    expect(await r2.open(location("s.md"))).toEqual({
+      id: "panqe/sub/s.md",
+      mimeType: "text/markdown",
+      path: "/cloud/r2/panqe/sub/s.md",
+    });
+    expect(calls.map((c) => c.method)).toEqual(["HEAD"]);
+    expect(calls[0]?.url.pathname).toBe("/my-bucket/panqe/sub/s.md");
+  });
+
+  test("open creates an empty text/plain object on 404 with if-none-match: * and tolerates 412", async () => {
+    const { r2, calls } = setup((call) =>
+      call.method === "HEAD"
+        ? new Response(null, { status: 404 })
+        : new Response(null, {
+            status: 200,
+            headers: { etag: '"d41d8cd98f00b204e9800998ecf8427e"' },
+          }),
+    );
+    expect(await r2.open(location("new.ts"))).toEqual({
+      id: "panqe/sub/new.ts",
+      mimeType: "text/plain",
+      path: "/cloud/r2/panqe/sub/new.ts",
+    });
+    expect(calls.map((c) => c.method)).toEqual(["HEAD", "PUT"]);
+    expect(calls[1]?.headers.get("if-none-match")).toBe("*");
+    expect(calls[1]?.headers.get("content-type")).toBe("text/plain");
+    expect(calls[1]?.body).toBe("");
+
+    const raced = setup((call) =>
+      call.method === "HEAD"
+        ? new Response(null, { status: 404 })
+        : new Response(null, { status: 412 }),
+    );
+    expect((await raced.r2.open(location("race.md"))).id).toBe("panqe/sub/race.md");
+  });
+
+  test("list paginates ListObjectsV2, skips folders, decodes XML, and sorts newest first", async () => {
+    const pages = [
+      `<?xml version="1.0" encoding="UTF-8"?>
+      <ListBucketResult>
+        <IsTruncated>true</IsTruncated>
+        <NextContinuationToken>tok2</NextContinuationToken>
+        <Contents><Key>panqe/</Key><LastModified>2026-11-28T01:00:00.000Z</LastModified></Contents>
+        <Contents><Key>panqe/older.md</Key><LastModified>2026-11-20T00:00:00.000Z</LastModified></Contents>
+        <Contents><Key>panqe/nested/skip.md</Key><LastModified>2026-11-28T02:00:00.000Z</LastModified></Contents>
+      </ListBucketResult>`,
+      `<?xml version="1.0" encoding="UTF-8"?>
+      <ListBucketResult>
+        <IsTruncated>false</IsTruncated>
+        <Contents><Key>panqe/a &amp; b.ts</Key><LastModified>2026-11-25T00:00:00.000Z</LastModified></Contents>
+      </ListBucketResult>`,
+    ];
+    const { r2, calls } = setup(() => new Response(pages.shift() ?? "", { status: 200 }));
+    expect(await r2.list?.("panqe")).toEqual(["a & b.ts", "older.md"]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.url.searchParams.get("prefix")).toBe("panqe/");
+    expect(calls[0]?.url.searchParams.get("delimiter")).toBe("/");
+    expect(calls[1]?.url.searchParams.get("continuation-token")).toBe("tok2");
+  });
+
+  test("md5 strips ETag quotes and throws when deleted; download and upload work", async () => {
+    const { r2, calls } = setup((call) => {
+      if (call.method === "HEAD") {
+        return call.url.pathname.endsWith("/gone.md")
+          ? new Response(null, { status: 404 })
+          : new Response(null, { status: 200, headers: { etag: '"abc123"' } });
+      }
+      if (call.method === "GET") return new Response("hello world", { status: 200 });
+      return new Response(null, { status: 200, headers: { etag: '"def456"' } });
+    });
+    expect(await r2.md5("panqe/s.md")).toBe("abc123");
+    await expect(r2.md5("panqe/gone.md")).rejects.toThrow("gone.md was deleted from Cloudflare R2");
+    expect(await r2.download("panqe/s.md")).toBe("hello world");
+    expect(await r2.upload("panqe/s.md", "updated", "text/markdown")).toBe("def456");
+    const put = calls.find((c) => c.method === "PUT");
+    expect(put?.headers.get("content-type")).toBe("text/markdown");
+    expect(put?.body).toBe("updated");
+  });
+
+  test("surfaces XML error messages from R2", async () => {
+    const { r2 } = setup(
+      () =>
+        new Response("<Error><Code>AccessDenied</Code><Message>Bad key</Message></Error>", {
+          status: 403,
+        }),
+    );
+    await expect(r2.download("panqe/s.md")).rejects.toThrow("Cloudflare R2: Bad key");
+  });
+});

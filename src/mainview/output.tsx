@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fileName } from "../shared/cloud";
-import type { RunOutput, RunView } from "../shared/types";
+import type { CheckResult, RunOutput, RunView } from "../shared/types";
 import { copyText } from "./clipboard";
 import { errorMessage, onRunExit, onRunOutput, rpc } from "./rpc";
 
@@ -33,6 +33,7 @@ export const useRuns = () => {
   const [run, setRun] = useState<RunView>();
   const log = useRef(emptyLog());
   const nextId = useRef(0);
+  const runningRef = useRef(false);
 
   useEffect(() => {
     const stopOutput = onRunOutput(({ id, stream, text }) => {
@@ -44,36 +45,65 @@ export const useRuns = () => {
       current.listener?.({ stream, text });
       if (!last) setRun((shown) => (shown?.id === id ? { ...shown, hasOutput: true } : shown));
     });
-    const stopExit = onRunExit((exit) =>
-      setRun((shown) => (shown?.id === exit.id ? { ...shown, exit } : shown)),
-    );
+    const stopExit = onRunExit((exit) => {
+      if (log.current.id === exit.id) runningRef.current = false;
+      setRun((shown) => (shown?.id === exit.id ? { ...shown, exit } : shown));
+    });
     return () => {
       stopOutput();
       stopExit();
     };
   }, []);
 
+  const stop = () => {
+    runningRef.current = false;
+    rpc.send.stopRun({});
+  };
+
   const start = async (path: string, content: string, options?: RunOptions) => {
     const id = ++nextId.current;
+    runningRef.current = true;
     log.current = emptyLog(id);
-    setRun({ id, name: options?.name ?? fileName(path), hasOutput: false });
+    setRun({ id, kind: "run", path, name: options?.name ?? fileName(path), hasOutput: false });
     try {
       await rpc.request.run({ id, path, content, ...(options?.ext && { ext: options.ext }) });
     } catch (error) {
+      if (log.current.id === id) runningRef.current = false;
       setRun((shown) => (shown?.id === id ? { ...shown, failed: errorMessage(error) } : shown));
     }
   };
 
-  const stop = () => rpc.send.stopRun({});
+  /** Display a synchronous tool result (e.g. `bun check`) in the output panel. */
+  const showCheck = (path: string, result: CheckResult) => {
+    if (runningRef.current) stop();
+    const id = ++nextId.current;
+    const chunks: Chunk[] = result.diagnostics
+      ? [{ stream: result.ok ? "stdout" : "stderr", text: `${result.diagnostics}\n` }]
+      : [];
+    log.current = { id, chunks };
+    const countLabel =
+      result.errors === 0
+        ? "0 errors"
+        : `${result.errors} ${result.errors === 1 ? "error" : "errors"}`;
+    setRun({
+      id,
+      kind: "check",
+      path,
+      name: result.label,
+      hasOutput: chunks.length > 0,
+      exit: { id, code: result.ok ? 0 : 1, signal: null, ms: result.ms },
+      statusLabel: `${countLabel} · ${duration(result.ms)}`,
+    });
+  };
 
   /** Hide the panel; a run still going is stopped. */
   const close = () => {
-    if (run && !run.exit && !run.failed) stop();
+    if (runningRef.current) stop();
     log.current = emptyLog();
     setRun(undefined);
   };
 
-  return { run, log, start, stop, close };
+  return { run, log, start, showCheck, stop, close };
 };
 
 /** Same stream as the last span: a new text node in it, so the text already there isn't rewritten. */
@@ -89,7 +119,8 @@ const appendChunk = (target: HTMLElement, { stream, text }: Chunk) => {
 
 const duration = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`);
 
-const status = ({ exit, failed }: RunView) => {
+const status = ({ exit, failed, statusLabel }: RunView) => {
+  if (statusLabel) return statusLabel;
   if (failed) return failed;
   if (!exit) return "running…";
   if (exit.signal) return `stopped (${exit.signal}) · ${duration(exit.ms)}`;
@@ -188,7 +219,10 @@ export function Output({ run, log, shortcut, onStop, onClose, onResize }: Output
         onMouseDown={startResize}
       />
       <header>
-        <span className="output-name" title={`Run again: ${shortcut}`}>
+        <span
+          className="output-name"
+          title={run.kind === "check" ? "Check again: ⇧⌘K" : `Run again: ${shortcut}`}
+        >
           {run.name}
         </span>
         <span className={failed ? "output-status failed" : "output-status"}>{status(run)}</span>

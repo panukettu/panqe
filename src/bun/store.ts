@@ -14,6 +14,7 @@ import type {
   FileLocation,
   Settings,
   SettingsState,
+  ThemeId,
 } from "../shared/types";
 
 export const SETTINGS_SCHEMA_URL =
@@ -319,6 +320,35 @@ export const openSettingsFile = async (file: string, settings: Settings): Promis
   await mkdir(dirname(file), { recursive: true });
   await Bun.write(file, content);
   return { kind: "settings", path: file, content };
+};
+
+/** Persist a new `theme` value into settings.json and return the applied SettingsState. */
+export const updateThemeSetting = async (
+  file: string,
+  previous: Settings,
+  theme: ThemeId,
+  home: string,
+): Promise<SettingsState & { settingsContent?: string }> => {
+  if (!THEME_IDS.includes(theme)) {
+    throw new Error(`theme must be one of: ${THEME_IDS.join(", ")}.`);
+  }
+  const doc = await openSettingsFile(file, previous);
+  let parsed: unknown = {};
+  if (doc.content.trim()) {
+    try {
+      parsed = JSON.parse(doc.content);
+    } catch (error) {
+      throw new Error(`settings.json: not valid JSON (${message(error)})`);
+    }
+  }
+  if (!isPlainObject(parsed)) throw new Error("settings.json: must be a JSON object.");
+  const updated = { ...parsed, theme };
+  const content = `${JSON.stringify(updated, null, 2)}\n`;
+  const next = applySettingsText(content, previous, home);
+  if (next.error) throw new Error(next.error);
+  await mkdir(dirname(file), { recursive: true });
+  await Bun.write(file, content);
+  return { ...next, settingsContent: content };
 };
 
 /** Where these settings put the local scratch file (or a specific file in its folder). */

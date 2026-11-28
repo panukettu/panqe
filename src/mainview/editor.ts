@@ -320,6 +320,8 @@ export type ScratchEditor = {
   wrapCodeBlock: () => void;
   /** Pretty-print selected JSON or the whole document. */
   formatJson: () => { ok: true } | { ok: false; error: string };
+  /** Replace the current selection range with `text` as a single undoable format edit. */
+  replaceSelection: (text: string) => void;
   focus: () => void;
   source: () => TextSource;
   /** Forget the other files' unsaved text and history, except these paths. */
@@ -394,19 +396,12 @@ export const createEditor = async (
       // Toggle line comment: Cmd+K Cmd+C or Cmd+K C, instead of Cmd+/.
       { key: "Mod-k Mod-c", run: toggleComment },
       { key: "Mod-k c", run: toggleComment },
-      // Prompt / template ergonomics: jump {{placeholders}}, wrap in fence, format JSON.
+      // Prompt / template ergonomics: jump {{placeholders}}, wrap in fence.
       { key: "Mod-Shift-]", run: (v) => jumpToPlaceholder(v, true) },
       { key: "Mod-Shift-[", run: (v) => jumpToPlaceholder(v, false) },
       { key: "Alt-Tab", run: (v) => jumpToPlaceholder(v, true) },
       { key: "Alt-Shift-Tab", run: (v) => jumpToPlaceholder(v, false) },
       { key: "Mod-Shift-e", run: wrapInCodeBlock },
-      {
-        key: "Mod-Shift-f",
-        run: () => {
-          runFormatJson();
-          return true;
-        },
-      },
     ]),
   );
 
@@ -553,6 +548,15 @@ export const createEditor = async (
     jumpPlaceholder: (forward = true) => jumpToPlaceholder(view, forward),
     wrapCodeBlock: () => void wrapInCodeBlock(view),
     formatJson: runFormatJson,
+    replaceSelection: (text) => {
+      const { from, to } = view.state.selection.main;
+      if (view.state.doc.sliceString(from, to) === text) return;
+      view.dispatch({
+        changes: { from, to, insert: text },
+        annotations: isolateHistory.of("full"),
+        userEvent: "input.format",
+      });
+    },
     focus: () => view.focus(),
     source,
     retain: (paths) => {

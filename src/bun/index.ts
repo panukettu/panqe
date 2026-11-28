@@ -19,9 +19,11 @@ import type {
   SettingsState,
   Workspace,
 } from "../shared/types";
+import { checkCode } from "./checker";
 import { dialogs } from "./dialogs";
 import { createCloseGuard } from "./close-guard";
 import { createCloudFiles } from "./cloud";
+import { formatWithBun } from "./format";
 import { setFullFrameRate } from "./frame-rate";
 import { createGoogleAuth, SignedOutError } from "./google-auth";
 import { createDrive } from "./google-drive";
@@ -39,6 +41,7 @@ import {
   readSettings,
   scratchPath,
   settingsPath,
+  updateThemeSetting,
 } from "./store";
 import { loadWindowFrame, saveWindowFrame } from "./window-state";
 
@@ -405,6 +408,20 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         }
         return { saved: true };
       },
+      format: ({ path, content, tabSize, insertSpaces }) =>
+        formatWithBun(path, content, { tabSize, insertSpaces }),
+      check: async ({ path, content, cursorOffset }) => {
+        const doc = current;
+        if (path !== doc?.path) throw new Error(`Not the open document: ${path}`);
+        return checkCode({ path, content, local: doc.kind === "local", cursorOffset });
+      },
+      setTheme: async ({ theme }) => {
+        const previous = (await loadState()).settings;
+        const next = await updateThemeSetting(settingsFile, previous, theme, home);
+        state = { settings: next.settings, ...(next.error && { error: next.error }) };
+        rpc.send.settings(state);
+        return next;
+      },
       run: async ({ id, path, content, ext }) => {
         const doc = current;
         if (path !== doc?.path) throw new Error(`Not the open document: ${path}`);
@@ -439,11 +456,16 @@ setInterval(() => void checkCloud(), CLOUD_POLL_MS);
 
 const MENU_ACTIONS = new Set<MenuAction>([
   "open-palette",
+  "open-themes",
   "toggle-cloud",
   "copy-all",
-  "format-json",
+  "format",
+  "check-code",
   "wrap-fence",
   "next-placeholder",
+  "zoom-in",
+  "zoom-out",
+  "zoom-reset",
 ]);
 
 ApplicationMenu.setApplicationMenu([
@@ -482,13 +504,20 @@ ApplicationMenu.setApplicationMenu([
       { type: "separator" },
       { label: "Copy All", action: "copy-all", accelerator: "Shift+c" },
       { label: "Wrap in Code Block", action: "wrap-fence", accelerator: "Shift+e" },
-      { label: "Format JSON", action: "format-json", accelerator: "Shift+f" },
+      { label: "Format Document", action: "format", accelerator: "Shift+f" },
+      { label: "Check Code", action: "check-code", accelerator: "Shift+k" },
       { label: "Next Template Placeholder", action: "next-placeholder", accelerator: "Shift+]" },
     ],
   },
   {
     label: "Window",
     submenu: [
+      { label: "Switch Theme…", action: "open-themes", accelerator: "Shift+t" },
+      { type: "separator" },
+      { label: "Zoom In", action: "zoom-in", accelerator: "=" },
+      { label: "Zoom Out", action: "zoom-out", accelerator: "-" },
+      { label: "Reset Zoom", action: "zoom-reset", accelerator: "0" },
+      { type: "separator" },
       { label: "Toggle Float on Top", action: "toggle-float" },
       { type: "separator" },
       { role: "minimize", label: "Minimize" },

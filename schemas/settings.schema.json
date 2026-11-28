@@ -73,19 +73,29 @@
         "overload",
         "overload-abyss",
         "overload-alt",
+        "overload-amethyst",
+        "overload-ash",
         "overload-blush",
+        "overload-canopy",
         "overload-ember",
         "overload-fuchsia",
+        "overload-garnet",
         "overload-geist",
+        "overload-gemini",
         "overload-graphite",
+        "overload-jade",
+        "overload-moss",
+        "overload-nebula",
         "overload-ocean",
+        "overload-oxide",
         "overload-pink",
         "overload-primer",
         "overload-solar",
+        "overload-verdigris",
         "overload-vibrancy",
         "overload-violet"
       ],
-      "default": "overload-geist",
+      "default": "overload-violet",
       "description": "Editor and app colour theme."
     },
     "runShortcut": {
@@ -101,6 +111,7 @@
     },
     "runOnSave": {
       "description": "Run runnable files automatically after each save.",
+      "default": "outputOpen",
       "oneOf": [
         {
           "type": "boolean"
@@ -140,7 +151,7 @@
         "fontSize": {
           "type": "number",
           "minimum": 1,
-          "default": 12,
+          "default": 13,
           "description": "Font size in pixels."
         },
         "fontWeight": {
@@ -152,12 +163,12 @@
         "lineHeight": {
           "type": "number",
           "minimum": 8,
-          "default": 22,
+          "default": 23,
           "description": "Line height in pixels."
         },
         "letterSpacing": {
           "type": "number",
-          "default": 0,
+          "default": 0.24,
           "description": "Extra letter spacing in pixels (0 uses the font's default)."
         },
         "fontLigatures": {

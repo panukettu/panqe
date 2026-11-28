@@ -1,0 +1,167 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkCode, rewriteDiagnostics } from "../src/bun/checker";
+import { formatWithBun, isBunFormattable } from "../src/bun/format";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "panqe-fmt-check-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("formatWithBun", () => {
+  test("recognizes formattable extensions", () => {
+    expect(isBunFormattable("/a/scratch.ts")).toBe(true);
+    expect(isBunFormattable("/a/notes.md")).toBe(true);
+    expect(isBunFormattable("/a/app.tsx")).toBe(true);
+    expect(isBunFormattable("/a/app.jsx")).toBe(true);
+    expect(isBunFormattable("/a/notes.txt")).toBe(false);
+  });
+
+  test("formats TypeScript and Markdown (including embedded code blocks)", async () => {
+    const ts = await formatWithBun("/a/scratch.ts", "const x=1+2\n", {
+      tabSize: 2,
+      insertSpaces: true,
+    });
+    expect(ts).toEqual({ ok: true, formatted: "const x = 1 + 2;\n" });
+
+    const md = await formatWithBun("/a/notes.md", "#  Title\n\n```ts\nconst x=1+2\n```\n", {
+      tabSize: 2,
+      insertSpaces: true,
+    });
+    expect(md).toEqual({ ok: true, formatted: "# Title\n\n```ts\nconst x = 1 + 2;\n```\n" });
+  });
+
+  test("respects use-tabs option and reports syntax errors", async () => {
+    const tabbed = await formatWithBun("/a/a.ts", "function f() {\nreturn 1;\n}\n", {
+      tabSize: 2,
+      insertSpaces: false,
+    });
+    expect(tabbed.ok).toBe(true);
+    if (tabbed.ok) expect(tabbed.formatted).toContain("\treturn 1;");
+
+    const bad = await formatWithBun("/a/bad.ts", "const x = {\n", {
+      tabSize: 2,
+      insertSpaces: true,
+    });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain("Format:");
+
+    const dashed = await formatWithBun("/a/-dashed.ts", "const a=1\n", {
+      tabSize: 2,
+      insertSpaces: true,
+    });
+    expect(dashed).toEqual({ ok: true, formatted: "const a = 1;\n" });
+  });
+});
+
+describe("checkCode", () => {
+  test("rewriteDiagnostics replaces temp filename (even with spaces in dir) and shifts line numbers", () => {
+    const raw = [
+      "/tmp/My Notes/.notes.panqe-check-123.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "Found 1 error in 1 file, checked 1 file [3.00ms]",
+    ].join("\n");
+    const result = rewriteDiagnostics(raw, ".notes.panqe-check-123.ts", "notes.md", 10);
+    expect(result.errors).toBe(1);
+    expect(result.text).toBe(
+      "notes.md(12,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+    );
+  });
+
+  test("checks standalone TS files and cleans up temp files", async () => {
+    const file = join(dir, "scratch.ts");
+    const ok = await checkCode({
+      path: file,
+      content: "const n: number = 42;\nconsole.log(n);\n",
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(ok.ok).toBe(true);
+    expect(ok.errors).toBe(0);
+    expect(await readdir(dir)).toEqual([]);
+
+    const bad = await checkCode({
+      path: file,
+      content: 'const n: number = "oops";\n',
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(bad.ok).toBe(false);
+    expect(bad.errors).toBe(1);
+    expect(bad.diagnostics).toContain("scratch.ts(1,7): error TS2322");
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  test("checks Markdown embedded fences and maps line numbers back to the .md file", async () => {
+    const file = join(dir, "notes.md");
+    const md = [
+      "# Notes",
+      "",
+      "```ts",
+      "const ok: number = 1;",
+      "```",
+      "",
+      "```ts",
+      'const bad: number = "nope";',
+      "```",
+      "",
+    ].join("\n");
+
+    // Cursor inside first fence: only checks first fence (passes).
+    const first = await checkCode({
+      path: file,
+      content: md,
+      local: true,
+      cursorOffset: md.indexOf("const ok"),
+    });
+    expect(first.ok).toBe(true);
+    expect(first.errors).toBe(0);
+
+    // Cursor outside all fences: checks all runnable fences and maps line 8 accurately.
+    const all = await checkCode({
+      path: file,
+      content: md,
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(all.ok).toBe(false);
+    expect(all.errors).toBe(1);
+    expect(all.diagnostics).toContain("notes.md(8,7): error TS2322");
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  test("rejects unsupported files and Markdown without JS/TS fences", async () => {
+    await expect(
+      checkCode({ path: join(dir, "plain.txt"), content: "hi", local: true, cursorOffset: 0 }),
+    ).rejects.toThrow("can't be checked");
+    await expect(
+      checkCode({
+        path: join(dir, "empty.md"),
+        content: "# Just prose\n",
+        local: true,
+        cursorOffset: 0,
+      }),
+    ).rejects.toThrow("No checkable JS/TS code blocks");
+  });
+
+  test("falls back cleanly when an ancestor tsconfig.json uses removed TS5 options", async () => {
+    await Bun.write(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { baseUrl: "." } }),
+    );
+    const file = join(dir, "scratch.ts");
+    const res = await checkCode({
+      path: file,
+      content: 'const n: number = "bad";\n',
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.errors).toBe(1);
+    expect(res.diagnostics).toContain("scratch.ts(1,7): error TS2322");
+  });
+});

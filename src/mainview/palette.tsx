@@ -61,6 +61,7 @@ export function Palette({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const items = useMemo<Item[]>(() => {
     const trimmed = query.trim();
@@ -78,9 +79,32 @@ export function Palette({
     inputRef.current?.focus();
   }, []);
 
+  useEffect(() => {
+    listRef.current
+      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, query]);
+
   const choose = (item: Item | undefined) => {
     if (!item) return;
     onSelect(item.name);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
+      e.preventDefault();
+      if (items.length) setSelected((i) => (i + 1) % items.length);
+    } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
+      e.preventDefault();
+      if (items.length) setSelected((i) => (i - 1 + items.length) % items.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      choose(items[activeIndex]);
+    }
   };
 
   return (
@@ -90,7 +114,13 @@ export function Palette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="palette" role="dialog" aria-label="Switch file">
+      <div
+        className="palette"
+        role="dialog"
+        aria-label="Switch file"
+        tabIndex={-1}
+        onKeyDown={handleKeyDown}
+      >
         <div className="palette-input-row">
           <input
             ref={inputRef}
@@ -104,28 +134,12 @@ export function Palette({
               setQuery(e.target.value);
               setSelected(0);
             }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                onClose();
-              } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
-                e.preventDefault();
-                if (items.length) setSelected((i) => (i + 1) % items.length);
-              } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
-                e.preventDefault();
-                if (items.length) setSelected((i) => (i - 1 + items.length) % items.length);
-              } else if (e.key === "Enter") {
-                e.preventDefault();
-                choose(items[activeIndex]);
-              }
-            }}
           />
           <span className="palette-scope">
             {workspace === "cloud" ? cloudShortLabel(cloudProvider) : "local"}
           </span>
         </div>
-        <ul className="palette-list" role="listbox">
+        <ul ref={listRef} className="palette-list" role="listbox">
           {loading && !items.length && <li className="palette-empty">Loading files…</li>}
           {!loading && !items.length && (
             <li className="palette-empty">

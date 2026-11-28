@@ -12,6 +12,7 @@ import {
   parseSettings,
   readSettings,
   scratchPath,
+  SETTINGS_SCHEMA_URL,
   settingsPath,
   validateSettings,
 } from "../src/bun/store";
@@ -251,6 +252,7 @@ describe("settings file", () => {
     const doc = await openSettingsFile(file, { ...DEFAULT_SETTINGS, local });
     expect(doc.kind).toBe("settings");
     expect(JSON.parse(doc.content)).toEqual({
+      $schema: SETTINGS_SCHEMA_URL,
       local,
       autoSave: false,
       autoSaveDelay: 2000,

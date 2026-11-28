@@ -16,7 +16,11 @@ import type {
   SettingsState,
 } from "../shared/types";
 
-export const DEFAULT_SETTINGS = defaults as Settings;
+export const SETTINGS_SCHEMA_URL =
+  "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/settings.schema.json";
+
+const { $schema: _, ...defaultValues } = defaults;
+export const DEFAULT_SETTINGS = defaultValues as Settings;
 
 export const expandHome = (path: string, home: string): string =>
   path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
@@ -290,6 +294,7 @@ export const seedSettings = (settings: Settings): string => {
   const { local, autoSave, autoSaveDelay, theme, runShortcut, toggleShortcut, fullFrameRate } =
     settings;
   const seed = {
+    $schema: SETTINGS_SCHEMA_URL,
     local,
     autoSave,
     autoSaveDelay,

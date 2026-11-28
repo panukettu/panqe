@@ -1,7 +1,14 @@
 {
+  "$schema": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/settings.schema.json",
   "local": {
     "workingDirectory": "~/.panqe",
     "defaultFilename": "scratch.md"
+  },
+  "allWorkspaces": true,
+  "cloud": {
+    "provider": "r2",
+    "defaultFilename": "scratch.md",
+    "workingDirectory": ".panqe"
   },
   "autoSave": false,
   "autoSaveDelay": 2000,
@@ -10,10 +17,9 @@
   "toggleShortcut": "Shift+Ctrl+Opt+Cmd+<",
   "fullFrameRate": true,
   "editor": {
-    "fontFamily": "Erisevka, ui-monospace, monospace",
-    "fontSize": 12.6,
-    "fontWeight": 450,
-    "lineHeight": 23,
+    "fontFamily": "Erisevka SemiBold, ui-monospace, monospace",
+    "fontSize": 12,
+    "lineHeight": 22,
     "letterSpacing": 0,
     "fontLigatures": true,
     "lineNumbers": true,

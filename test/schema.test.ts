@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import providersSchema from "../schemas/providers.schema.json";
 import settingsSchema from "../schemas/settings.schema.json";
-import { DEFAULT_SETTINGS, parseSettings } from "../src/bun/store";
+import { DEFAULT_SETTINGS, parseSettings, SETTINGS_SCHEMA_URL } from "../src/bun/store";
 import { THEME_IDS } from "../src/shared/themes";
 
 describe("configuration JSON schemas", () => {
   test("settings.schema.json stays in sync with defaults, themes, and providers", () => {
+    expect(SETTINGS_SCHEMA_URL).toBe(settingsSchema.$id);
     const props = settingsSchema.properties;
     for (const key of Object.keys(DEFAULT_SETTINGS)) {
       expect(key in props).toBe(true);

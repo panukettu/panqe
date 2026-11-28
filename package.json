@@ -2,7 +2,13 @@
   "name": "panqe",
   "version": "0.0.1",
   "private": true,
-  "description": "panqe scratchpad (electrobun)",
+  "description": "panqe - a scratchpad (electrobun)",
+  "scripts": {
+    "dev": "hutch electrobun dev --watch",
+    "start": "hutch electrobun dev",
+    "release": "hutch electrobun build --env=stable",
+    "tools": "hutch lint && hutch fmt"
+  },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",

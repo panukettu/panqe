@@ -6,7 +6,7 @@ export default {
     dev: ["hutch", "electrobun", "dev", "--watch"],
     // Not "build": `hutch build` is hutch's own bun-build pass-through and can't be overridden.
     release: ["hutch", "electrobun", "build", "--env=stable"],
-    lint: ["hutch", "pm", "exec", "oxlint", "."],
+    lint: ["hutch", "pm", "exec", "oxlint", ".", "--fix"],
     fmt: ["hutch", "pm", "exec", "oxfmt", "."],
     "fmt:check": ["hutch", "pm", "exec", "oxfmt", "--check", "."],
   },

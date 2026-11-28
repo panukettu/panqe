@@ -27,7 +27,9 @@ jobs:
           echo "$HOME/.hutch/bin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
-        run: hutch run install
+        run: |
+          hutch run install
+          hutch electrobun prepare --env=stable
 
       - name: Verify
         run: |

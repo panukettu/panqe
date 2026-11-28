@@ -12,7 +12,7 @@
   },
   "autoSave": false,
   "autoSaveDelay": 2000,
-  "theme": "overload-geist",
+  "theme": "overload-violet",
   "runShortcut": "opt+r",
   "runOnSave": "outputOpen",
   "toggleShortcut": "Shift+Ctrl+Opt+Cmd+<",

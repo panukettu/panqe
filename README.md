@@ -8,7 +8,7 @@ Electrobun 2 desktop app: Bun main process plus the system WebView (WKWebView on
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.1.0` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.1.1` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 

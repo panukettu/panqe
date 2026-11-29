@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRunner } from "../src/bun/runner";
+import { createRunner, usesBunTest } from "../src/bun/runner";
 import type { RunExit, RunOutput } from "../src/shared/types";
 
 let dir: string;
@@ -90,6 +90,57 @@ describe("runner", () => {
     expect(text("stdout")).toBe("fence 99\n");
     expect(exits[0]?.code).toBe(0);
     expect((await readdir(dir)).sort()).toEqual(["helper.ts", "scratch.md"]);
+  });
+
+  test("usesBunTest detects runtime bun:test imports and ignores comments, strings, and type-only imports", () => {
+    expect(usesBunTest('import { it, expect } from "bun:test"\n')).toBe(true);
+    expect(usesBunTest("import {\n  describe,\n  test,\n} from 'bun:test';")).toBe(true);
+    expect(usesBunTest('import{it}from"bun:test"')).toBe(true);
+    expect(usesBunTest('import "bun:test"')).toBe(true);
+    expect(usesBunTest('const t = await import("bun:test")')).toBe(true);
+    expect(usesBunTest("const t = require('bun:test')")).toBe(true);
+    expect(usesBunTest('export { expect } from "bun:test"')).toBe(true);
+    expect(usesBunTest('import { type Mock, it } from "bun:test"')).toBe(true);
+
+    expect(usesBunTest('import type { Mock } from "bun:test"')).toBe(false);
+    expect(usesBunTest('export type { Mock } from "bun:test"')).toBe(false);
+    expect(usesBunTest('// import { it } from "bun:test"\nconsole.log(1)')).toBe(false);
+    expect(usesBunTest('/* import { it } from "bun:test" */\nconsole.log(1)')).toBe(false);
+    expect(usesBunTest("console.log('import { it } from \"bun:test\"')")).toBe(false);
+    expect(usesBunTest('const s = `\nimport { it } from "bun:test"\n`;')).toBe(false);
+    expect(usesBunTest("console.log(1)")).toBe(false);
+  });
+
+  test("runs Markdown fenced blocks that import bun:test with bun test (isolated from sibling tests)", async () => {
+    const md = join(dir, "example.md");
+    await Bun.write(
+      join(dir, "unrelated.test.ts"),
+      'import { test, expect } from "bun:test"; test("unrelated", () => expect(1).toBe(2));\n',
+    );
+    const snippet = `import { it, expect } from "bun:test"\n\nit("equals 1", () => {\n  expect(1).toEqual(1);\n})\n`;
+    await Bun.write(md, `# example\n\`\`\`typescript\n${snippet}\`\`\`\n`);
+    const { runner, exits, text } = setup();
+    await (
+      await runner.run(7, md, snippet, true, "ts")
+    ).done;
+    const combined = text("stdout") + text("stderr");
+    expect(exits[0]?.code).toBe(0);
+    expect(combined).toContain("(pass) equals 1");
+    expect(combined).toContain("1 pass");
+    expect(combined).not.toContain("unrelated");
+    expect((await readdir(dir)).sort()).toEqual(["example.md", "unrelated.test.ts"]);
+  });
+
+  test("runs failing bun:test scripts with exit code 1", async () => {
+    const path = join(dir, "check.ts");
+    const source = `import { it, expect } from "bun:test";\nit("fails", () => { expect(1).toEqual(2); });\n`;
+    await Bun.write(path, source);
+    const { runner, exits, text } = setup();
+    await (
+      await runner.run(8, path, source, true)
+    ).done;
+    expect(exits[0]?.code).toBe(1);
+    expect(text("stderr")).toContain("(fail) fails");
   });
 });
 

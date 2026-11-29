@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { THEME_IDS } from "../shared/themes";
 import type { ThemeId } from "../shared/types";
-import { filterFiles } from "./palette";
+import { filterFiles, stepPaletteIndex } from "./palette";
 
 type ThemePaletteProps = {
   currentTheme: ThemeId;
@@ -18,10 +18,19 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
   const [selected, setSelected] = useState(initialIndex);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const scrollNeededRef = useRef(true);
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const ignoreHoverUntilMoveRef = useRef(false);
   const previewRef = useRef(onPreview);
   previewRef.current = onPreview;
   const activeIndex = items.length ? Math.min(selected, items.length - 1) : 0;
   const activeTheme = items[activeIndex];
+
+  const scrollSelected = () => {
+    listRef.current
+      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  };
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -32,9 +41,9 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
   }, [activeTheme]);
 
   useEffect(() => {
-    listRef.current
-      ?.querySelector<HTMLElement>('[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest" });
+    if (!scrollNeededRef.current) return;
+    scrollNeededRef.current = false;
+    scrollSelected();
   }, [activeIndex, query]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -44,10 +53,20 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
       onClose();
     } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
       e.preventDefault();
-      if (items.length) setSelected((i) => (i + 1) % items.length);
+      if (!items.length) return;
+      const next = stepPaletteIndex(activeIndex, 1, items.length);
+      ignoreHoverUntilMoveRef.current = true;
+      scrollNeededRef.current = true;
+      if (next === activeIndex) scrollSelected();
+      else setSelected(next);
     } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
       e.preventDefault();
-      if (items.length) setSelected((i) => (i - 1 + items.length) % items.length);
+      if (!items.length) return;
+      const next = stepPaletteIndex(activeIndex, -1, items.length);
+      ignoreHoverUntilMoveRef.current = true;
+      scrollNeededRef.current = true;
+      if (next === activeIndex) scrollSelected();
+      else setSelected(next);
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (activeTheme) onSelect(activeTheme);
@@ -78,6 +97,7 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => {
+              scrollNeededRef.current = true;
               setQuery(e.target.value);
               setSelected(0);
             }}
@@ -95,7 +115,19 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
                 role="option"
                 aria-selected={active}
                 className={active ? "palette-item active" : "palette-item"}
-                onMouseEnter={() => setSelected(index)}
+                onMouseMove={(e) => {
+                  const prev = pointerRef.current;
+                  if (prev && prev.x === e.clientX && prev.y === e.clientY) return;
+                  pointerRef.current = { x: e.clientX, y: e.clientY };
+                  if (ignoreHoverUntilMoveRef.current) {
+                    ignoreHoverUntilMoveRef.current = false;
+                    if (!prev) return;
+                  }
+                  if (index !== activeIndex) {
+                    scrollNeededRef.current = false;
+                    setSelected(index);
+                  }
+                }}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   onSelect(theme);

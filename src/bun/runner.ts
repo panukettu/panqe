@@ -10,6 +10,25 @@ const FLUSH_MS = 30;
 /** Past this much output a run's text stops being forwarded (it keeps running). */
 const MAX_OUTPUT_CHARS = 2_000_000;
 
+const stripNonCode = (source: string) =>
+  source.replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+    (match) => (match === '"bun:test"' || match === "'bun:test'" ? match : " "),
+  );
+
+/** True when `content` imports or requires `bun:test` at runtime (ignoring comments, strings, and type-only imports). */
+export const usesBunTest = (content: string): boolean => {
+  if (!content.includes("bun:test")) return false;
+  const code = stripNonCode(content);
+  return (
+    /(?:^|[;\n\r])\s*(?:import|export)(?!\s+type\b)(?:\s+|(?=[{*]))[^"'`]*?\bfrom\s*["']bun:test["']/.test(
+      code,
+    ) ||
+    /(?:^|[;\n\r])\s*import\s*["']bun:test["']/.test(code) ||
+    /\b(?:import|require)\s*\(\s*["']bun:test["']\s*\)/.test(code)
+  );
+};
+
 /**
  * Where the text runs from. A local file whose text matches the disk runs as
  * is. Otherwise (unsaved edits or a Markdown fenced block with `overrideExt`)
@@ -100,8 +119,9 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
       return { done: Promise.resolve() };
     }
     let child;
+    const args = usesBunTest(content) ? [bun, "test", script] : [bun, script];
     try {
-      child = Bun.spawn([bun, script], {
+      child = Bun.spawn(args, {
         cwd,
         detached: process.platform !== "win32",
         stdin: "ignore",

@@ -34,6 +34,12 @@ export const filterFiles = (files: readonly string[], query: string): string[] =
     .map((entry) => entry.name);
 };
 
+/** Clamp a keyboard step within `[0, length - 1]` so browsing past either edge stays put. */
+export const stepPaletteIndex = (current: number, delta: -1 | 1, length: number): number => {
+  if (length <= 0) return 0;
+  return Math.max(0, Math.min(length - 1, current + delta));
+};
+
 type Item = { name: string; create?: boolean };
 
 type PaletteProps = {
@@ -62,6 +68,9 @@ export function Palette({
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const scrollNeededRef = useRef(true);
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const ignoreHoverUntilMoveRef = useRef(false);
 
   const items = useMemo<Item[]>(() => {
     const trimmed = query.trim();
@@ -75,14 +84,20 @@ export function Palette({
 
   const activeIndex = items.length ? Math.min(selected, items.length - 1) : 0;
 
+  const scrollSelected = () => {
+    listRef.current
+      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  };
+
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
   useEffect(() => {
-    listRef.current
-      ?.querySelector<HTMLElement>('[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest" });
+    if (!scrollNeededRef.current) return;
+    scrollNeededRef.current = false;
+    scrollSelected();
   }, [activeIndex, query]);
 
   const choose = (item: Item | undefined) => {
@@ -97,10 +112,20 @@ export function Palette({
       onClose();
     } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
       e.preventDefault();
-      if (items.length) setSelected((i) => (i + 1) % items.length);
+      if (!items.length) return;
+      const next = stepPaletteIndex(activeIndex, 1, items.length);
+      ignoreHoverUntilMoveRef.current = true;
+      scrollNeededRef.current = true;
+      if (next === activeIndex) scrollSelected();
+      else setSelected(next);
     } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
       e.preventDefault();
-      if (items.length) setSelected((i) => (i - 1 + items.length) % items.length);
+      if (!items.length) return;
+      const next = stepPaletteIndex(activeIndex, -1, items.length);
+      ignoreHoverUntilMoveRef.current = true;
+      scrollNeededRef.current = true;
+      if (next === activeIndex) scrollSelected();
+      else setSelected(next);
     } else if (e.key === "Enter") {
       e.preventDefault();
       choose(items[activeIndex]);
@@ -131,6 +156,7 @@ export function Palette({
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => {
+              scrollNeededRef.current = true;
               setQuery(e.target.value);
               setSelected(0);
             }}
@@ -156,7 +182,19 @@ export function Palette({
                 role="option"
                 aria-selected={active}
                 className={active ? "palette-item active" : "palette-item"}
-                onMouseEnter={() => setSelected(index)}
+                onMouseMove={(e) => {
+                  const prev = pointerRef.current;
+                  if (prev && prev.x === e.clientX && prev.y === e.clientY) return;
+                  pointerRef.current = { x: e.clientX, y: e.clientY };
+                  if (ignoreHoverUntilMoveRef.current) {
+                    ignoreHoverUntilMoveRef.current = false;
+                    if (!prev) return;
+                  }
+                  if (index !== activeIndex) {
+                    scrollNeededRef.current = false;
+                    setSelected(index);
+                  }
+                }}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   choose(item);

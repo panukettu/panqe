@@ -592,10 +592,20 @@ export const createEditor = async (
     if (wrapKey) bindings.push({ key: wrapKey, run: wrapInCodeBlock });
 
     const jumpFwdKey = toCodeMirrorKey(kb["edit.jumpForward"]);
-    if (jumpFwdKey) bindings.push({ key: jumpFwdKey, run: (v) => startJumpMotion(v, "forward") });
+    if (jumpFwdKey) {
+      bindings.push({
+        key: jumpFwdKey,
+        run: (v) => startJumpMotion(v, "forward", options.jumpMode),
+      });
+    }
 
     const jumpBwdKey = toCodeMirrorKey(kb["edit.jumpBackward"]);
-    if (jumpBwdKey) bindings.push({ key: jumpBwdKey, run: (v) => startJumpMotion(v, "backward") });
+    if (jumpBwdKey) {
+      bindings.push({
+        key: jumpBwdKey,
+        run: (v) => startJumpMotion(v, "backward", options.jumpMode),
+      });
+    }
 
     const sortKey = toCodeMirrorKey(kb["edit.sortLines"]);
     if (sortKey) bindings.push({ key: sortKey, run: (v) => sortLinesInView(v, "asc") });
@@ -612,7 +622,7 @@ export const createEditor = async (
   };
 
   const base: Extension = [
-    jumpMotion(on.jumpStatus),
+    jumpMotion(() => options.jumpMode, on.jumpStatus),
     history(),
     versions,
     versionHistory,
@@ -802,7 +812,7 @@ export const createEditor = async (
     deduplicateLines: () => deduplicateLinesInView(view),
     startJump: (direction) => {
       view.focus();
-      startJumpMotion(view, direction);
+      startJumpMotion(view, direction, options.jumpMode);
     },
     replaceSelection: (text) => {
       const { from, to } = view.state.selection.main;

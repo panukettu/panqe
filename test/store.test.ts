@@ -119,6 +119,10 @@ describe("parseSettings", () => {
     expect(parseSettings('{"editor": {"cursorStyle": "underline"}}', "/h").editor.cursorStyle).toBe(
       "underline",
     );
+    expect(() => parseSettings('{"editor": {"jumpMode": "line"}}', "/h")).toThrow(
+      'editor.jumpMode must be "full", "directional" or "auto"',
+    );
+    expect(parseSettings('{"editor": {"jumpMode": "full"}}', "/h").editor.jumpMode).toBe("full");
     expect(() => parseSettings('{"editor": {"lineHeight": 1.5}}', "/h")).toThrow(
       "editor.lineHeight must be 8 or more",
     );

@@ -1622,7 +1622,15 @@ function App() {
       )}
       {!error && jumpStatus && (
         <p className="jump-pill" role="status">
-          <span className="jump-dir">{jumpStatus.direction === "forward" ? "t ›" : "T ‹"}</span>
+          <span className="jump-dir">
+            {jumpStatus.mode === "directional"
+              ? jumpStatus.direction === "forward"
+                ? "t ›"
+                : "T ‹"
+              : jumpStatus.scope === "full"
+                ? "jump (file) ›"
+                : "jump ›"}
+          </span>
           <span className="jump-query">{jumpStatus.query || "type to jump…"}</span>
           {jumpStatus.query && (
             <span className={jumpStatus.count === 0 ? "jump-count none" : "jump-count"}>

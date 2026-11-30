@@ -141,6 +141,9 @@ const validateEditor = (editor: EditorOptions) => {
   if (!["line", "underline", "block"].includes(editor.cursorStyle)) {
     throw new Error('editor.cursorStyle must be "line", "underline" or "block".');
   }
+  if (!["full", "directional", "auto"].includes(editor.jumpMode)) {
+    throw new Error('editor.jumpMode must be "full", "directional" or "auto".');
+  }
   // It goes into the editor's CSS as is.
   if (!editor.fontFamily.trim() || /[{};]/.test(editor.fontFamily)) {
     throw new Error('editor.fontFamily must be a CSS font list, e.g. "Erisevka, monospace".');
@@ -222,6 +225,7 @@ const EDITOR_SHAPE: Shape = {
   scrollPastEnd: "boolean",
   closeBrackets: "boolean",
   autocomplete: "boolean",
+  jumpMode: "string",
   scrollbarSize: "number",
 };
 

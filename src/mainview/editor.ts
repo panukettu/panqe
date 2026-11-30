@@ -26,6 +26,7 @@ import {
   bracketMatching,
   codeFolding,
   foldAll,
+  foldCode,
   foldGutter,
   foldKeymap,
   indentOnInput,
@@ -33,6 +34,7 @@ import {
   syntaxHighlighting,
   toggleFold,
   unfoldAll,
+  unfoldCode,
 } from "@codemirror/language";
 import {
   findNext,
@@ -371,7 +373,9 @@ export const EDITOR_COMMANDS: readonly EditorCommandDef[] = [
     shortcut: "⌥⇧A",
     run: toggleBlockComment,
   },
-  { id: "cm:toggle-fold", label: "editor: toggle fold", shortcut: "⌥⌘[", run: toggleFold },
+  { id: "cm:fold", label: "editor: fold region", shortcut: "⌥⌘[", run: foldCode },
+  { id: "cm:unfold", label: "editor: unfold region", shortcut: "⌥⌘]", run: unfoldCode },
+  { id: "cm:toggle-fold", label: "editor: toggle fold", run: toggleFold },
   { id: "cm:fold-all", label: "editor: fold all", shortcut: "⌃⌥[", run: foldAll },
   { id: "cm:unfold-all", label: "editor: unfold all", shortcut: "⌃⌥]", run: unfoldAll },
   { id: "cm:move-line-up", label: "editor: move line up", shortcut: "⌥↑", run: moveLineUp },

@@ -169,14 +169,20 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
     rename: (oldPath: string, newPath: string, diskContent?: string) => {
       const file = files.get(oldPath);
       if (!file) return;
+      const wasDirty = isDirty(oldPath);
       files.delete(oldPath);
-      if (diskContent !== undefined && !isDirty(oldPath)) file.saved = diskContent;
+      if (diskContent !== undefined && !wasDirty) file.saved = diskContent;
       files.set(newPath, file);
       if (shown === oldPath) shown = newPath;
       const pending = pendingAuto.get(oldPath);
       if (pending) {
         pendingAuto.delete(oldPath);
         pendingAuto.set(newPath, pending);
+      }
+      const inFlight = writing.get(oldPath);
+      if (inFlight !== undefined) {
+        writing.delete(oldPath);
+        writing.set(newPath, inFlight);
       }
       report(true);
     },

@@ -128,4 +128,39 @@ describe("cloud files", () => {
     expect(fastCalls).toBe(1);
     expect(headCalls).toBe(0);
   });
+
+  test("rename refreshes entry.base from remote md5 so subsequent saves succeed", async () => {
+    let remoteMd5 = "m1";
+    let remoteText = "old text";
+    const drive: Drive = {
+      open: async () => ({ id: "f1", mimeType: "text/plain", path }),
+      md5: async () => remoteMd5,
+      download: async () => remoteText,
+      upload: async (_id, content) => {
+        remoteText = content;
+        remoteMd5 = "m3";
+        return remoteMd5;
+      },
+      rename: async (file, newName) => {
+        // Remote md5 changed concurrently before/during rename.
+        remoteMd5 = "m2";
+        remoteText = "updated text";
+        return {
+          ...file,
+          path: file.path.replace(/\/[^/]+$/, `/${newName}`),
+          lastModifiedMs: 12345,
+        };
+      },
+    };
+    const files = createCloudFiles(drive, () => {});
+    await files.open(location);
+    const renamed = await files.rename(path, "renamed.md");
+    expect(renamed).toEqual({
+      kind: "cloud",
+      path: "/cloud/gdrive/panqe/renamed.md",
+      content: "updated text",
+      lastModifiedMs: 12345,
+    });
+    expect(await files.save(renamed.path, "next edit", false)).toBe(true);
+  });
 });

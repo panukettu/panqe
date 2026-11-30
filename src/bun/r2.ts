@@ -421,16 +421,21 @@ export const createR2 = (
         throw new Error(`"${fileName(newRelDir)}" already exists in Cloudflare R2.`);
       }
       const sourceKeys = await listKeys(oldPrefix);
-      for (const oldKey of sourceKeys) {
-        let suffix = oldKey.slice(oldPrefix.length);
-        if (primaryFileRename && suffix === primaryFileRename.oldName) {
-          suffix = primaryFileRename.newName;
-        }
-        const newKey = `${newPrefix}${suffix}`;
-        const content = await (await checked("GET", objectUrl(oldKey))).text();
-        await checked("PUT", objectUrl(newKey), { "content-type": NEW_FILE_TYPE }, content);
-        await checked("DELETE", objectUrl(oldKey));
-      }
+      // Copy all objects first (preserving content-type), then delete old keys only after all copies succeed.
+      await Promise.all(
+        sourceKeys.map(async (oldKey) => {
+          let suffix = oldKey.slice(oldPrefix.length);
+          if (primaryFileRename && suffix === primaryFileRename.oldName) {
+            suffix = primaryFileRename.newName;
+          }
+          const newKey = `${newPrefix}${suffix}`;
+          const res = await checked("GET", objectUrl(oldKey));
+          const contentType = res.headers.get("content-type")?.trim() || NEW_FILE_TYPE;
+          const content = await res.text();
+          await checked("PUT", objectUrl(newKey), { "content-type": contentType }, content);
+        }),
+      );
+      await Promise.all(sourceKeys.map((oldKey) => checked("DELETE", objectUrl(oldKey))));
     },
 
     deletePath: async (

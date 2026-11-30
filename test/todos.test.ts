@@ -110,6 +110,18 @@ describe("todo tree & path helpers", () => {
 
     const removed = removeTodoCheckboxInMarkdown(renamed, "do-task-c");
     expect(removed).not.toContain("do-task-c");
+
+    // Case-insensitive lookup and $-safe rename in checklist markdown.
+    const ciTree = parseTodoTree(
+      ["todos/s/s.md", "todos/s/Task-A/Task-A.md"],
+      ["s"],
+      [{ list: "s", task: "Task-A" }],
+      new Map([["s", parseTodoChecklist("- [x] task-a\n")]]),
+    );
+    expect(ciTree[0]?.tasks[0]?.done).toBe(true);
+    expect(renameTodoCheckboxInMarkdown("- [x] task-a\n", "Task-A", "pay-$50-$&")).toBe(
+      "- [x] pay-$50-$&\n",
+    );
   });
 
   test("parseTodoContext detects active list and task for both local and cloud paths", () => {
@@ -165,6 +177,20 @@ describe("local todo CRUD", () => {
     const toggled = await toggleLocalTodoDone(dir, home, "sprint-a-todos", "do-task-a");
     expect(toggled.done).toBe(true);
     expect(toggled.content).toContain("- [x] do-task-a");
+
+    // Concurrent local toggles serialize cleanly without dropping either update.
+    await Promise.all([
+      toggleLocalTodoDone(dir, home, "sprint-a-todos", "do-task-a", false),
+      toggleLocalTodoDone(dir, home, "sprint-a-todos", "do-task-b", true),
+    ]);
+    const afterConcurrent = await listLocalTodos(dir, home);
+    expect(afterConcurrent[0]?.tasks.map((t) => [t.name, t.done])).toEqual([
+      ["do-task-a", false],
+      ["do-task-b", true],
+    ]);
+    // Restore do-task-a done for subsequent assertions.
+    await toggleLocalTodoDone(dir, home, "sprint-a-todos", "do-task-a", true);
+    await toggleLocalTodoDone(dir, home, "sprint-a-todos", "do-task-b", false);
 
     // Duplicate creation fails cleanly.
     await expect(createLocalTodoList(dir, home, "sprint-a-todos")).rejects.toThrow(

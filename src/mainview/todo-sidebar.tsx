@@ -6,6 +6,7 @@ type TodoSidebarProps = {
   list?: TodoList;
   lists: readonly TodoList[];
   loading?: boolean;
+  showShortcuts?: boolean;
   activeTask?: TodoTask;
   activeRelPath?: string;
   dirtyRelPaths: ReadonlySet<string>;
@@ -28,6 +29,7 @@ export function TodoSidebar({
   list,
   lists,
   loading = false,
+  showShortcuts = false,
   activeTask,
   activeRelPath,
   dirtyRelPaths,
@@ -158,7 +160,7 @@ export function TodoSidebar({
               )}
               {list.tasks.map((task, idx) => {
                 const active = activeTask?.name === task.name;
-                const shortcutNum = idx < 9 ? idx + 1 : undefined;
+                const shortcutNum = showShortcuts && idx < 9 ? idx + 1 : undefined;
                 const extraFiles = task.files.filter((f) => f !== task.mainFile);
                 return (
                   <li

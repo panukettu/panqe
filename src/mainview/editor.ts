@@ -455,6 +455,8 @@ export type ScratchEditor = {
   source: () => TextSource;
   /** Forget the other files' unsaved text and history, except these paths. */
   retain: (paths: Iterable<string>) => void;
+  /** Drop cached editor states matching `match` (e.g. deleted todo files/folders). */
+  forget: (match: (path: string) => boolean) => void;
   setLocked: (locked: boolean) => void;
   dispose: () => void;
   /** Apply new settings.json editor options. */
@@ -845,6 +847,15 @@ export const createEditor = async (
       const keep = new Set(paths);
       for (const name of states.keys()) {
         if (!keep.has(name)) {
+          states.delete(name);
+          scrolls.delete(name);
+          sources.delete(name);
+        }
+      }
+    },
+    forget: (match) => {
+      for (const name of states.keys()) {
+        if (match(name)) {
           states.delete(name);
           scrolls.delete(name);
           sources.delete(name);

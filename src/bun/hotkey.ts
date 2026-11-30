@@ -3,7 +3,7 @@
  * by hotkey.c (see there for why not Electrobun's GlobalShortcut). macOS only.
  */
 import { cc, dlopen, FFIType, JSCallback, type Pointer } from "bun:ffi";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseShortcut } from "../shared/shortcut";
@@ -79,20 +79,25 @@ const native = () => {
     dlopen: { args: [FFIType.cstring, FFIType.i32], returns: FFIType.ptr },
     dlsym: { args: [FFIType.ptr, FFIType.cstring], returns: FFIType.ptr },
   }).symbols;
-  // cc compiles a file: write the bundled source to a private temp folder.
-  const file = join(mkdtempSync(join(tmpdir(), "panqe-hotkey-")), "hotkey.c");
+  // cc compiles a file: write the bundled source to a private temp folder, then clean up.
+  const dir = mkdtempSync(join(tmpdir(), "panqe-hotkey-"));
+  const file = join(dir, "hotkey.c");
   writeFileSync(file, source);
-  return {
-    libc,
-    lib: cc({
-      source: file,
-      symbols: {
-        hotkey_init: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-        hotkey_set: { args: [FFIType.u32, FFIType.u32], returns: FFIType.i32 },
-        hotkey_keycode: { args: [FFIType.u32], returns: FFIType.i32 },
-      },
-    }).symbols,
-  };
+  try {
+    return {
+      libc,
+      lib: cc({
+        source: file,
+        symbols: {
+          hotkey_init: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+          hotkey_set: { args: [FFIType.u32, FFIType.u32], returns: FFIType.i32 },
+          hotkey_keycode: { args: [FFIType.u32], returns: FFIType.i32 },
+        },
+      }).symbols,
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 };
 
 type Native = ReturnType<typeof native>["lib"];

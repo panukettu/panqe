@@ -32,8 +32,8 @@
       }
     },
     "cloud": {
-      "type": "object",
-      "description": "Optional cloud scratch workspace. Omit to hide the cloud toggle.",
+      "type": ["object", "null"],
+      "description": "Optional cloud scratch workspace. Set to null to disable and hide the cloud toggle.",
       "additionalProperties": false,
       "required": ["provider", "workingDirectory", "defaultFilename"],
       "properties": {

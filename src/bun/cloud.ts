@@ -141,10 +141,12 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
 
     /** The editor now shows the text sent with `md5`. */
     loaded: (path: string, md5: string) => {
-      const entry = entries.get(path);
-      if (entry?.sent !== md5) return;
-      entry.base = md5;
-      delete entry.sent;
+      void serial(async () => {
+        const entry = entries.get(path);
+        if (entry?.sent !== md5) return;
+        entry.base = md5;
+        delete entry.sent;
+      });
     },
 
     /** Rename an open cloud file to `newName` in the same folder. */
@@ -157,10 +159,19 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
           { id: entry.id, mimeType: entry.mimeType, path: entry.path },
           newName,
         );
-        const content = await drive.download(renamed.id);
+        const [md5, content] = await Promise.all([
+          drive.md5(renamed.id),
+          drive.download(renamed.id),
+        ]);
         entries.delete(path);
-        entries.set(renamed.path, { ...entry, ...renamed });
-        return { kind: "cloud", path: renamed.path, content };
+        const nextEntry: CloudEntry = { ...renamed, base: md5 };
+        entries.set(renamed.path, nextEntry);
+        return {
+          kind: "cloud",
+          path: renamed.path,
+          content,
+          ...(renamed.lastModifiedMs !== undefined && { lastModifiedMs: renamed.lastModifiedMs }),
+        };
       }),
   };
 };

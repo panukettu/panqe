@@ -45,14 +45,22 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
     (await (await call(url, init)).json()) as T;
 
   const search = async (q: string) => {
-    const params = new URLSearchParams({
-      q: `${q} and trashed = false`,
-      fields: `files(${FIELDS})`,
-      orderBy: "modifiedTime desc",
-      pageSize: "20",
-      spaces: "drive",
-    });
-    return (await json<{ files: DriveFile[] }>(`${FILES}?${params}`)).files;
+    const all: DriveFile[] = [];
+    let pageToken: string | undefined;
+    do {
+      const params = new URLSearchParams({
+        q: `${q} and trashed = false`,
+        fields: `nextPageToken,files(${FIELDS})`,
+        orderBy: "modifiedTime desc",
+        pageSize: "100",
+        spaces: "drive",
+      });
+      if (pageToken) params.set("pageToken", pageToken);
+      const res = await json<{ files: DriveFile[]; nextPageToken?: string }>(`${FILES}?${params}`);
+      all.push(...res.files);
+      pageToken = res.nextPageToken;
+    } while (pageToken);
+    return all;
   };
 
   const create = (metadata: { name: string; mimeType: string; parents: string[] }) =>
@@ -111,7 +119,9 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
     list: async (workingDirectory: string): Promise<string[]> => {
       const parent = await findFolder(cloudFolders(workingDirectory));
       if (!parent) return [];
-      const found = await search(`${quote(parent)} in parents`);
+      const found = await search(
+        `${quote(parent)} in parents and not mimeType contains '${GOOGLE_TYPES}'`,
+      );
       const seen = new Set<string>();
       const names: string[] = [];
       for (const file of found) {
@@ -120,6 +130,52 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
         names.push(file.name);
       }
       return names;
+    },
+
+    readMany: async (
+      workingDirectory: string,
+      relPaths: string[],
+    ): Promise<Map<string, string>> => {
+      const out = new Map<string, string>();
+      if (relPaths.length === 0) return out;
+      const rootParts = cloudFolders(workingDirectory);
+      const folderCache = new Map<string, Promise<string | undefined>>();
+      const resolveFolder = (parts: string[]): Promise<string | undefined> => {
+        const key = parts.join("/");
+        let cached = folderCache.get(key);
+        if (!cached) {
+          cached = (async () => {
+            if (parts.length === 0) return "root";
+            const parent = await resolveFolder(parts.slice(0, -1));
+            if (!parent) return undefined;
+            const name = parts.at(-1)!;
+            const [found] = await search(
+              `name = ${quote(name)} and mimeType = '${FOLDER}' and ${quote(parent)} in parents`,
+            );
+            return found?.id;
+          })();
+          folderCache.set(key, cached);
+        }
+        return cached;
+      };
+      await Promise.all(
+        relPaths.map(async (rel) => {
+          const parts = [...rootParts, ...cloudFolders(rel)];
+          const name = parts.pop();
+          if (!name) return;
+          const parentId = await resolveFolder(parts);
+          if (!parentId) return;
+          const matches = await search(`name = ${quote(name)} and ${quote(parentId)} in parents`);
+          const target = matches.find((f) => !f.mimeType.startsWith(GOOGLE_TYPES));
+          if (!target) return;
+          try {
+            out.set(rel, await (await call(`${FILES}/${target.id}?alt=media`)).text());
+          } catch {
+            // Skip transiently unreadable or deleted files.
+          }
+        }),
+      );
+      return out;
     },
 
     md5: async (id: string) => {
@@ -148,12 +204,25 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
       const pathSlash = file.path.lastIndexOf("/");
       const newPath = pathSlash === -1 ? newName : `${file.path.slice(0, pathSlash + 1)}${newName}`;
       if (newPath === file.path) return file;
-      await json<DriveFile>(`${FILES}/${file.id}?fields=${FIELDS}`, {
+      const meta = await json<{ parents?: string[] }>(`${FILES}/${file.id}?fields=parents`);
+      const parent = meta.parents?.[0];
+      if (parent) {
+        const existing = await search(`name = ${quote(newName)} and ${quote(parent)} in parents`);
+        if (existing.some((f) => f.id !== file.id && !f.mimeType.startsWith(GOOGLE_TYPES))) {
+          throw new Error(`"${newName}" already exists in Google Drive.`);
+        }
+      }
+      const updated = await json<DriveFile>(`${FILES}/${file.id}?fields=${FIELDS}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: newName }),
       });
-      return { ...file, path: newPath };
+      const parsedMod = updated.modifiedTime ? Date.parse(updated.modifiedTime) : NaN;
+      return {
+        ...file,
+        path: newPath,
+        ...(Number.isFinite(parsedMod) && { lastModifiedMs: parsedMod }),
+      };
     },
 
     listTree: async (workingDirectory: string, subDir: string): Promise<string[]> => {

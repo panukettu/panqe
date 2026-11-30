@@ -118,6 +118,7 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
 
   return {
     save,
+    savePath,
     isDirty,
     flush,
     dirtyPaths: () => [...files.keys()].filter(isDirty),
@@ -194,6 +195,26 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
         if (!keep.has(path) && !isDirty(path) && !writing.has(path)) files.delete(path);
       }
       return [...files.keys()];
+    },
+    /** Drop deleted documents unconditionally (even if dirty) so they never block quit/save. */
+    forget: (match: (path: string) => boolean) => {
+      let removedShown = false;
+      for (const path of files.keys()) {
+        if (!match(path)) continue;
+        files.delete(path);
+        pendingAuto.delete(path);
+        if (path === shown) removedShown = true;
+      }
+      if (removedShown) clearTimeout(timer);
+      report(true);
+    },
+    /** Update saved baseline for a clean background file modified by the main process. */
+    syncDisk: (path: string, diskContent: string) => {
+      const file = files.get(path);
+      if (!file || isDirty(path)) return;
+      file.saved = diskContent;
+      file.current = diskContent;
+      file.savedVersion = undefined;
     },
     configure: (next: AutoSave) => {
       options = { ...next };

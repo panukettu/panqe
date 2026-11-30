@@ -212,7 +212,8 @@ describe("parseSettings", () => {
     expect(() => parseSettings('{"local": {"defaultFilename": 3}}', "/h")).toThrow(
       "local.defaultFilename must be a string",
     );
-    expect(() => parseSettings('{"cloud": null}', "/h")).toThrow("cloud must be an object");
+    expect(() => parseSettings('{"cloud": 3}', "/h")).toThrow("cloud must be an object");
+    expect(parseSettings('{"cloud": null}', "/h").cloud).toBeUndefined();
     expect(() => parseSettings('{"cloud": {"provider": 1}}', "/h")).toThrow(
       "cloud.provider must be a string",
     );
@@ -373,9 +374,18 @@ describe("openDoc", () => {
     await Bun.write(existing, "keep");
     await expect(renameLocalFile(oldPath, "taken.md")).rejects.toThrow("already exists");
     const renamed = await renameLocalFile(oldPath, "b.mdx");
-    expect(renamed).toEqual({ kind: "local", path: join(dir, "b.mdx"), content: "hello" });
+    expect(renamed).toEqual({
+      kind: "local",
+      path: join(dir, "b.mdx"),
+      content: "hello",
+      lastModifiedMs: expect.any(Number),
+    });
     expect(await Bun.file(oldPath).exists()).toBe(false);
     expect(await Bun.file(renamed.path).text()).toBe("hello");
+    // Case-only rename succeeds on macOS case-insensitive APFS.
+    const recased = await renameLocalFile(renamed.path, "B.mdx");
+    expect(recased.path).toBe(join(dir, "B.mdx"));
+    expect(await Bun.file(recased.path).text()).toBe("hello");
   });
 });
 

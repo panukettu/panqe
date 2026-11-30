@@ -257,11 +257,12 @@ const EDITOR_SHAPE: Shape = {
 };
 
 const LOCATION_SHAPE: Shape = { workingDirectory: "string", defaultFilename: "string" };
+const CLOUD_SHAPE: Shape = { ...LOCATION_SHAPE, provider: "string" };
 
 /** JSON type of each key settings.json may set, checked before merging over the defaults. */
 const SETTINGS_SHAPE: Shape = {
   local: LOCATION_SHAPE,
-  cloud: { ...LOCATION_SHAPE, provider: "string" },
+  cloud: CLOUD_SHAPE,
   autoSave: "boolean",
   autoSaveDelay: "number",
   theme: "string",
@@ -275,7 +276,12 @@ const SETTINGS_SHAPE: Shape = {
 };
 
 /** Shapes whose objects may only have the keys listed. */
-const CLOSED = new Set<Shape>([EDITOR_SHAPE, EDITOR_SHAPE["padding"] as Shape]);
+const CLOSED = new Set<Shape>([
+  LOCATION_SHAPE,
+  CLOUD_SHAPE,
+  EDITOR_SHAPE,
+  EDITOR_SHAPE["padding"] as Shape,
+]);
 
 /** Throws on the first key of `saved` that isn't the JSON type `shape` gives it. */
 const checkTypes = (saved: PlainObject, shape: Shape, prefix = ""): void => {
@@ -291,6 +297,8 @@ const checkTypes = (saved: PlainObject, shape: Shape, prefix = ""): void => {
     const value = saved[key];
     const name = prefix + key;
     if (value === undefined) continue;
+    // Allow `"cloud": null` at top level to explicitly disable the default cloud workspace.
+    if (prefix === "" && key === "cloud" && value === null) continue;
     if (type === "object" || typeof type === "object") {
       if (!isPlainObject(value)) throw new Error(`${name} must be an object.`);
       if (typeof type === "object") checkTypes(value, type, `${name}.`);
@@ -323,7 +331,9 @@ export const parseSettings = (text: string, home: string): Settings => {
   if (!isPlainObject(parsed)) throw new Error("must be a JSON object.");
   const saved = liftLegacyLocal(parsed);
   checkTypes(saved, SETTINGS_SHAPE);
-  return validateSettings(mergeDeep(DEFAULT_SETTINGS, saved), home);
+  const merged = mergeDeep(DEFAULT_SETTINGS, saved);
+  if (saved["cloud"] === null) delete merged.cloud;
+  return validateSettings(merged, home);
 };
 
 /** The settings `text` gives, or `previous` plus the reason when it can't be used. */
@@ -514,18 +524,63 @@ export const openDoc = async (path: string): Promise<Doc> => {
   };
 };
 
+/** True when two paths point to the exact same filesystem entry (e.g. case-only rename on APFS). */
+const isSameFsEntry = async (a: string, b: string): Promise<boolean> => {
+  try {
+    const [sa, sb] = await Promise.all([stat(a), stat(b)]);
+    return sa.dev === sb.dev && sa.ino === sb.ino;
+  } catch {
+    return false;
+  }
+};
+
+/** Per-file serialization queue so rapid concurrent `<list>.md` updates never drop edits. */
+const pathQueues = new Map<string, Promise<unknown>>();
+const serializePath = <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
+  const prev = pathQueues.get(filePath) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  const settled = next.then(
+    () => {
+      if (pathQueues.get(filePath) === settled) pathQueues.delete(filePath);
+    },
+    () => {
+      if (pathQueues.get(filePath) === settled) pathQueues.delete(filePath);
+    },
+  );
+  pathQueues.set(filePath, settled);
+  return next;
+};
+
 /** Rename a local scratch file in place without overwriting an existing different file. */
 export const renameLocalFile = async (oldPath: string, newFilename: string): Promise<Doc> => {
   const cleanName = plainFilename(newFilename, "filename");
   const newPath = join(dirname(oldPath), cleanName);
   if (newPath === oldPath) {
-    return { kind: "local", path: oldPath, content: await Bun.file(oldPath).text() };
+    const [content, lastModifiedMs] = await Promise.all([
+      Bun.file(oldPath).text(),
+      fileMtimeMs(oldPath),
+    ]);
+    return {
+      kind: "local",
+      path: oldPath,
+      content,
+      ...(lastModifiedMs !== undefined && { lastModifiedMs }),
+    };
   }
-  if (await Bun.file(newPath).exists()) {
+  if ((await Bun.file(newPath).exists()) && !(await isSameFsEntry(oldPath, newPath))) {
     throw new Error(`"${cleanName}" already exists in this folder.`);
   }
   await rename(oldPath, newPath);
-  return { kind: "local", path: newPath, content: await Bun.file(newPath).text() };
+  const [content, lastModifiedMs] = await Promise.all([
+    Bun.file(newPath).text(),
+    fileMtimeMs(newPath),
+  ]);
+  return {
+    kind: "local",
+    path: newPath,
+    content,
+    ...(lastModifiedMs !== undefined && { lastModifiedMs }),
+  };
 };
 
 /** Resolve a validated workspace-relative path (e.g. `todos/sprint-a/task/task.md`) inside local workingDirectory. */
@@ -654,11 +709,13 @@ export const createLocalTodoTask = async (
   await Bun.write(mainFile, `# ${cleanTask}\n`);
   // Sync `- [ ] <cleanTask>` into `<list>.md`.
   const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
-  const currentListMd = await Bun.file(listMain)
-    .text()
-    .catch(() => `# ${cleanList}\n`);
-  const updatedListMd = addTodoCheckboxInMarkdown(currentListMd, cleanTask);
-  if (updatedListMd !== currentListMd) await Bun.write(listMain, updatedListMd);
+  await serializePath(listMain, async () => {
+    const currentListMd = await Bun.file(listMain)
+      .text()
+      .catch(() => `# ${cleanList}\n`);
+    const updatedListMd = addTodoCheckboxInMarkdown(currentListMd, cleanTask);
+    if (updatedListMd !== currentListMd) await Bun.write(listMain, updatedListMd);
+  });
   return relPath;
 };
 
@@ -692,11 +749,16 @@ export const renameLocalTodoList = async (
   const newDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanNew}`);
   if (oldDir === newDir) return todoListMainRelPath(cleanNew);
   if (!existsSync(oldDir)) throw new Error(`Todo list "${cleanOld}" does not exist.`);
-  if (existsSync(newDir)) throw new Error(`Todo list "${cleanNew}" already exists.`);
+  if (existsSync(newDir) && !(await isSameFsEntry(oldDir, newDir))) {
+    throw new Error(`Todo list "${cleanNew}" already exists.`);
+  }
   await rename(oldDir, newDir);
   const oldMain = join(newDir, `${cleanOld}.md`);
   const newMain = join(newDir, `${cleanNew}.md`);
-  if ((await Bun.file(oldMain).exists()) && !(await Bun.file(newMain).exists())) {
+  if (
+    (await Bun.file(oldMain).exists()) &&
+    (!(await Bun.file(newMain).exists()) || (await isSameFsEntry(oldMain, newMain)))
+  ) {
     await rename(oldMain, newMain);
   }
   return todoListMainRelPath(cleanNew);
@@ -716,19 +778,26 @@ export const renameLocalTodoTask = async (
   const newDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanList}/${cleanNew}`);
   if (oldDir === newDir) return todoTaskMainRelPath(cleanList, cleanNew);
   if (!existsSync(oldDir)) throw new Error(`Task "${cleanOld}" does not exist.`);
-  if (existsSync(newDir)) throw new Error(`Task "${cleanNew}" already exists in "${cleanList}".`);
+  if (existsSync(newDir) && !(await isSameFsEntry(oldDir, newDir))) {
+    throw new Error(`Task "${cleanNew}" already exists in "${cleanList}".`);
+  }
   await rename(oldDir, newDir);
   const oldMain = join(newDir, `${cleanOld}.md`);
   const newMain = join(newDir, `${cleanNew}.md`);
-  if ((await Bun.file(oldMain).exists()) && !(await Bun.file(newMain).exists())) {
+  if (
+    (await Bun.file(oldMain).exists()) &&
+    (!(await Bun.file(newMain).exists()) || (await isSameFsEntry(oldMain, newMain)))
+  ) {
     await rename(oldMain, newMain);
   }
   const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
-  if (await Bun.file(listMain).exists()) {
-    const currentListMd = await Bun.file(listMain).text();
-    const updated = renameTodoCheckboxInMarkdown(currentListMd, cleanOld, cleanNew);
-    if (updated !== currentListMd) await Bun.write(listMain, updated);
-  }
+  await serializePath(listMain, async () => {
+    if (await Bun.file(listMain).exists()) {
+      const currentListMd = await Bun.file(listMain).text();
+      const updated = renameTodoCheckboxInMarkdown(currentListMd, cleanOld, cleanNew);
+      if (updated !== currentListMd) await Bun.write(listMain, updated);
+    }
+  });
   return todoTaskMainRelPath(cleanList, cleanNew);
 };
 
@@ -742,13 +811,15 @@ export const toggleLocalTodoDone = async (
   const cleanList = requireTodoSegment(listName, "Todo list name");
   const cleanTask = requireTodoSegment(taskName, "Task name");
   const mainFilePath = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
-  await mkdir(dirname(mainFilePath), { recursive: true });
-  const current = await Bun.file(mainFilePath)
-    .text()
-    .catch(() => `# ${cleanList}\n`);
-  const { content, done } = toggleTodoCheckboxInMarkdown(current, cleanTask, explicitDone);
-  await Bun.write(mainFilePath, content);
-  return { done, mainFilePath, content };
+  return serializePath(mainFilePath, async () => {
+    await mkdir(dirname(mainFilePath), { recursive: true });
+    const current = await Bun.file(mainFilePath)
+      .text()
+      .catch(() => `# ${cleanList}\n`);
+    const { content, done } = toggleTodoCheckboxInMarkdown(current, cleanTask, explicitDone);
+    await Bun.write(mainFilePath, content);
+    return { done, mainFilePath, content };
+  });
 };
 
 export const deleteLocalTodoPath = async (
@@ -766,10 +837,12 @@ export const deleteLocalTodoPath = async (
   const parts = trimmed.split("/");
   if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
     const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(parts[1]!));
-    if (await Bun.file(listMain).exists()) {
-      const current = await Bun.file(listMain).text();
-      const updated = removeTodoCheckboxInMarkdown(current, parts[2]!);
-      if (updated !== current) await Bun.write(listMain, updated);
-    }
+    await serializePath(listMain, async () => {
+      if (await Bun.file(listMain).exists()) {
+        const current = await Bun.file(listMain).text();
+        const updated = removeTodoCheckboxInMarkdown(current, parts[2]!);
+        if (updated !== current) await Bun.write(listMain, updated);
+      }
+    });
   }
 };

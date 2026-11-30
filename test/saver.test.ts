@@ -275,3 +275,28 @@ test("rename preserves dirty state, saved content baseline, and future saves tar
   expect(writes).toEqual([["/dir/b.mdx", "unsaved edits"]]);
   expect(saver.isDirty("/dir/b.mdx")).toBe(false);
 });
+
+test("forget drops dirty deleted documents and savePath flushes only the target file", async () => {
+  const { saver, writes } = setup(false);
+  saver.show("/ws/scratch.md", "scratch");
+  saver.change("/ws/scratch.md", "scratch edited");
+  saver.show("/ws/todos/sprint/sprint.md", "- [ ] a\n");
+  saver.change("/ws/todos/sprint/sprint.md", "- [ ] a\nnotes\n");
+  saver.show("/ws/todos/sprint/task-a/task-a.md", "# a\n");
+  saver.change("/ws/todos/sprint/task-a/task-a.md", "# a dirty\n");
+
+  // Flushing only sprint.md leaves scratch.md and task-a.md untouched.
+  expect(await saver.savePath("/ws/todos/sprint/sprint.md", false)).toBe(true);
+  expect(writes).toEqual([["/ws/todos/sprint/sprint.md", "- [ ] a\nnotes\n"]]);
+  expect(saver.isDirty("/ws/scratch.md")).toBe(true);
+  expect(saver.isDirty("/ws/todos/sprint/task-a/task-a.md")).toBe(true);
+
+  // Deleting task-a forgets its dirty entry so saveAll never attempts to write a deleted path.
+  saver.forget((p) => p === "/ws/todos/sprint/task-a" || p.startsWith("/ws/todos/sprint/task-a/"));
+  expect(saver.dirtyPaths()).toEqual(["/ws/scratch.md"]);
+  expect(await saver.saveAll()).toBe(true);
+  expect(writes).toEqual([
+    ["/ws/todos/sprint/sprint.md", "- [ ] a\nnotes\n"],
+    ["/ws/scratch.md", "scratch edited"],
+  ]);
+});

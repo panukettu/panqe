@@ -166,7 +166,7 @@ const applyToggleShortcut = (shortcut: string) => {
     void Utils.showMessageBox({
       type: "warning",
       title: "The toggle shortcut isn't set",
-      message: `panqe couldn't register ${shortcut} (toggleShortcut in settings.json).`,
+      message: `panqe couldn't register ${shortcut} (window.toggle in keybindings.json).`,
       detail: message(error),
     });
   }
@@ -182,6 +182,7 @@ const setTitle = (dirty = false) => {
 
 // Cloud providers: credentials are loaded at runtime from ~/.config/panqe/providers.json.
 let providersMtime: number | null | undefined;
+let providersSyncing: Promise<void> | undefined;
 let providersError: string | undefined;
 let gdriveKey: string | undefined;
 let r2Key: string | undefined;
@@ -189,42 +190,48 @@ let auth: ReturnType<typeof createGoogleAuth> | undefined;
 const cloudStores: Partial<Record<CloudProvider, ReturnType<typeof createCloudFiles>>> = {};
 const cloudFilesFor = (provider?: CloudProvider) => (provider ? cloudStores[provider] : undefined);
 
-const syncProviders = async () => {
-  let mtime: number | null = null;
-  try {
-    mtime = (await stat(providersFile)).mtimeMs;
-  } catch {
-    mtime = null;
-  }
-  if (mtime === providersMtime) return;
-  providersMtime = mtime;
-  const loaded = await readProviders(providersFile);
-  providersError = loaded.error;
-  const nextGdriveKey = loaded.providers.gdrive
-    ? JSON.stringify(loaded.providers.gdrive)
-    : undefined;
-  if (nextGdriveKey !== gdriveKey) {
-    gdriveKey = nextGdriveKey;
-    auth = loaded.providers.gdrive ? createGoogleAuth(loaded.providers.gdrive) : undefined;
-    if (auth) {
-      cloudStores.gdrive = createCloudFiles(createDrive(auth.tokens), (c) =>
-        rpc.send.cloudChanged(c),
-      );
-    } else {
-      delete cloudStores.gdrive;
+const syncProviders = (): Promise<void> => {
+  if (providersSyncing) return providersSyncing;
+  providersSyncing = (async () => {
+    let mtime: number | null = null;
+    try {
+      mtime = (await stat(providersFile)).mtimeMs;
+    } catch {
+      mtime = null;
     }
-  }
-  const nextR2Key = loaded.providers.r2 ? JSON.stringify(loaded.providers.r2) : undefined;
-  if (nextR2Key !== r2Key) {
-    r2Key = nextR2Key;
-    if (loaded.providers.r2) {
-      cloudStores.r2 = createCloudFiles(createR2(loaded.providers.r2), (c) =>
-        rpc.send.cloudChanged(c),
-      );
-    } else {
-      delete cloudStores.r2;
+    if (mtime === providersMtime) return;
+    const loaded = await readProviders(providersFile);
+    providersError = loaded.error;
+    const nextGdriveKey = loaded.providers.gdrive
+      ? JSON.stringify(loaded.providers.gdrive)
+      : undefined;
+    if (nextGdriveKey !== gdriveKey) {
+      gdriveKey = nextGdriveKey;
+      auth = loaded.providers.gdrive ? createGoogleAuth(loaded.providers.gdrive) : undefined;
+      if (auth) {
+        cloudStores.gdrive = createCloudFiles(createDrive(auth.tokens), (c) =>
+          rpc.send.cloudChanged(c),
+        );
+      } else {
+        delete cloudStores.gdrive;
+      }
     }
-  }
+    const nextR2Key = loaded.providers.r2 ? JSON.stringify(loaded.providers.r2) : undefined;
+    if (nextR2Key !== r2Key) {
+      r2Key = nextR2Key;
+      if (loaded.providers.r2) {
+        cloudStores.r2 = createCloudFiles(createR2(loaded.providers.r2), (c) =>
+          rpc.send.cloudChanged(c),
+        );
+      } else {
+        delete cloudStores.r2;
+      }
+    }
+    providersMtime = mtime;
+  })().finally(() => {
+    providersSyncing = undefined;
+  });
+  return providersSyncing;
 };
 
 const missingProviderMessage = (provider: CloudProvider) =>
@@ -448,11 +455,34 @@ const getCloudStoreForTodo = async (settings: Settings, provider?: CloudProvider
   return { location, store };
 };
 
+const purgePathPrefix = (prefix: string, kind: Workspace) => {
+  for (const p of openedDocuments.keys()) {
+    if (p === prefix || p.startsWith(`${prefix}/`)) openedDocuments.delete(p);
+  }
+  if (last[kind] && (last[kind] === prefix || last[kind]!.startsWith(`${prefix}/`))) {
+    delete last[kind];
+  }
+  if (current && (current.path === prefix || current.path.startsWith(`${prefix}/`))) {
+    current = undefined;
+  }
+};
+
+let webviewReady = false;
+let inFlightSaves = 0;
+let closePromptActive = false;
+
 const rpc = BrowserView.defineRPC<AppRPC>({
   maxRequestTime: 10_000,
   handlers: {
     requests: {
-      confirmClose: ({ paths }) => dialogs.confirmClose(paths),
+      confirmClose: async ({ paths }) => {
+        closePromptActive = true;
+        try {
+          return await dialogs.confirmClose(paths);
+        } finally {
+          closePromptActive = false;
+        }
+      },
       listFiles: async ({ kind, provider }) => {
         const now = await loadState();
         if (kind === "cloud") {
@@ -502,16 +532,6 @@ const rpc = BrowserView.defineRPC<AppRPC>({
               const content = batch.get(entry.rel);
               if (content !== undefined) {
                 doneByList.set(entry.name, parseTodoChecklist(content));
-              } else {
-                // Fallback for providers without readMany (e.g. Google Drive).
-                try {
-                  const opened = await withCloud(() =>
-                    store.open(cloudLocationForRelPath(location, entry.rel)),
-                  );
-                  doneByList.set(entry.name, parseTodoChecklist(opened.doc.content));
-                } catch {
-                  // Ignore unreadable list markdown.
-                }
               }
             }
           }
@@ -580,15 +600,30 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           if (updatedListMd !== listMainOpened.doc.content) {
             await withCloud(() => store.save(listMainOpened.doc.path, updatedListMd, true));
           }
-          return { relativePath };
+          return {
+            relativePath,
+            listMainPath: listMainOpened.doc.path,
+            listMainContent: updatedListMd,
+          };
         }
+        const relativePath = await createLocalTodoTask(
+          now.settings.local.workingDirectory,
+          home,
+          cleanList,
+          cleanTask,
+        );
+        const listMainPath = localRelativePath(
+          now.settings.local.workingDirectory,
+          home,
+          todoListMainRelPath(cleanList),
+        );
+        const listMainContent = await Bun.file(listMainPath)
+          .text()
+          .catch(() => undefined);
         return {
-          relativePath: await createLocalTodoTask(
-            now.settings.local.workingDirectory,
-            home,
-            cleanList,
-            cleanTask,
-          ),
+          relativePath,
+          listMainPath,
+          ...(listMainContent !== undefined && { listMainContent }),
         };
       },
       createTodoFile: async ({ kind, provider, listName, taskName, filename }) => {
@@ -606,6 +641,12 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         if (kind === "cloud") {
           const { location, store } = await getCloudStoreForTodo(now.settings, provider);
           const relativePath = todoFileRelPath(cleanList, cleanFile, cleanTask);
+          const existing = await withCloud(() =>
+            store.readMany(location.workingDirectory, [relativePath]),
+          );
+          if (existing.has(relativePath)) {
+            throw new Error(`"${cleanFile}" already exists here.`);
+          }
           await withCloud(() => store.open(cloudLocationForRelPath(location, relativePath)));
           return { relativePath };
         }
@@ -636,16 +677,21 @@ const rpc = BrowserView.defineRPC<AppRPC>({
               { oldName: `${cleanOld}.md`, newName: `${cleanNew}.md` },
             ),
           );
+          const root = cloudWorkspaceRoot(location.provider, location.workingDirectory);
+          purgePathPrefix(`${root}/${TODOS_DIR}/${cleanOld}`, "cloud");
           return { mainFile: todoListMainRelPath(cleanNew) };
         }
-        return {
-          mainFile: await renameLocalTodoList(
-            now.settings.local.workingDirectory,
-            home,
-            cleanOld,
-            cleanNew,
-          ),
-        };
+        const mainFile = await renameLocalTodoList(
+          now.settings.local.workingDirectory,
+          home,
+          cleanOld,
+          cleanNew,
+        );
+        purgePathPrefix(
+          localRelativePath(now.settings.local.workingDirectory, home, `${TODOS_DIR}/${cleanOld}`),
+          "local",
+        );
+        return { mainFile };
       },
       renameTodoTask: async ({ kind, provider, listName, oldName, newName }) => {
         const cleanList = listName.trim();
@@ -669,6 +715,8 @@ const rpc = BrowserView.defineRPC<AppRPC>({
               { oldName: `${cleanOld}.md`, newName: `${cleanNew}.md` },
             ),
           );
+          const root = cloudWorkspaceRoot(location.provider, location.workingDirectory);
+          purgePathPrefix(`${root}/${TODOS_DIR}/${cleanList}/${cleanOld}`, "cloud");
           try {
             const listMainOpened = await withCloud(() =>
               store.open(cloudLocationForRelPath(location, todoListMainRelPath(cleanList))),
@@ -686,15 +734,22 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           }
           return { mainFile: todoTaskMainRelPath(cleanList, cleanNew) };
         }
-        return {
-          mainFile: await renameLocalTodoTask(
+        const mainFile = await renameLocalTodoTask(
+          now.settings.local.workingDirectory,
+          home,
+          cleanList,
+          cleanOld,
+          cleanNew,
+        );
+        purgePathPrefix(
+          localRelativePath(
             now.settings.local.workingDirectory,
             home,
-            cleanList,
-            cleanOld,
-            cleanNew,
+            `${TODOS_DIR}/${cleanList}/${cleanOld}`,
           ),
-        };
+          "local",
+        );
+        return { mainFile };
       },
       deleteTodoPath: async ({ kind, provider, relativePath, recursive, label }) => {
         const cleanRel = relativePath.trim();
@@ -707,6 +762,8 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         if (kind === "cloud") {
           const { location, store } = await getCloudStoreForTodo(now.settings, provider);
           await withCloud(() => store.deletePath(location.workingDirectory, cleanRel, recursive));
+          let listMainPath: string | undefined;
+          let listMainContent: string | undefined;
           const parts = cleanRel.split("/");
           if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
             try {
@@ -720,29 +777,41 @@ const rpc = BrowserView.defineRPC<AppRPC>({
               if (updatedListMd !== listMainOpened.doc.content) {
                 await withCloud(() => store.save(listMainOpened.doc.path, updatedListMd, true));
               }
+              listMainPath = listMainOpened.doc.path;
+              listMainContent = updatedListMd;
             } catch {
               // Ignore if list markdown doesn't exist.
             }
           }
           const root = cloudWorkspaceRoot(location.provider, location.workingDirectory);
-          const prefix = `${root}/${cleanRel}`;
-          for (const p of openedDocuments.keys()) {
-            if (p === prefix || p.startsWith(`${prefix}/`)) openedDocuments.delete(p);
-          }
-          if (last.cloud && (last.cloud === prefix || last.cloud.startsWith(`${prefix}/`))) {
-            delete last.cloud;
-          }
-          return { deleted: true };
+          purgePathPrefix(`${root}/${cleanRel}`, "cloud");
+          return {
+            deleted: true,
+            ...(listMainPath && { listMainPath }),
+            ...(listMainContent !== undefined && { listMainContent }),
+          };
         }
         const target = localRelativePath(now.settings.local.workingDirectory, home, cleanRel);
         await deleteLocalTodoPath(now.settings.local.workingDirectory, home, cleanRel, recursive);
-        for (const p of openedDocuments.keys()) {
-          if (p === target || p.startsWith(`${target}/`)) openedDocuments.delete(p);
+        purgePathPrefix(target, "local");
+        let listMainPath: string | undefined;
+        let listMainContent: string | undefined;
+        const parts = cleanRel.split("/");
+        if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
+          listMainPath = localRelativePath(
+            now.settings.local.workingDirectory,
+            home,
+            todoListMainRelPath(parts[1]!),
+          );
+          listMainContent = await Bun.file(listMainPath)
+            .text()
+            .catch(() => undefined);
         }
-        if (last.local && (last.local === target || last.local.startsWith(`${target}/`))) {
-          delete last.local;
-        }
-        return { deleted: true };
+        return {
+          deleted: true,
+          ...(listMainPath && { listMainPath }),
+          ...(listMainContent !== undefined && { listMainContent }),
+        };
       },
       toggleTodoDone: async ({ kind, provider, listName, taskName, done: explicitDone }) => {
         const cleanList = listName.trim();
@@ -799,6 +868,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         return { doc: renamed };
       },
       open: async ({ kind, keep, filename, relativePath, provider }) => {
+        webviewReady = true;
         const now = await loadState();
         const kb = await loadKeybindings();
         // The first open comes from the loaded page, so the WKWebView exists by now.
@@ -862,42 +932,47 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         return opened;
       },
       save: async ({ path, content, manual }) => {
-        // Hidden dirty documents must also be saved during shutdown.
-        const doc = openedDocuments.get(path);
-        if (!doc) throw new Error(`Not an open document: ${path}`);
-        if (doc.kind === "cloud") {
-          const provider = cloudProviderFromPath(path);
-          const store = cloudFilesFor(provider);
-          if (!store) throw new Error(`${cloudLabel(provider)} isn't available`);
-          return { saved: await withCloud(() => store.save(path, content, !!manual)) };
+        inFlightSaves += 1;
+        try {
+          // Hidden dirty documents must also be saved during shutdown.
+          const doc = openedDocuments.get(path);
+          if (!doc) throw new Error(`Not an open document: ${path}`);
+          if (doc.kind === "cloud") {
+            const provider = cloudProviderFromPath(path);
+            const store = cloudFilesFor(provider);
+            if (!store) throw new Error(`${cloudLabel(provider)} isn't available`);
+            return { saved: await withCloud(() => store.save(path, content, !!manual)) };
+          }
+          await Bun.write(path, content);
+          if (doc.kind === "settings") {
+            // A broken edit keeps the last good settings in effect.
+            state = applySettingsText(content, (await loadState()).settings, home);
+            applyFrameRate(state.settings.fullFrameRate);
+            applyWindowOptions(state.settings);
+            rpc.send.settings(state);
+            // Re-evaluate keybindings in case legacy settings shortcuts changed and keybindings.json doesn't override them.
+            keybindingsState = await readKeybindings(keybindingsFile, state.settings);
+            applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
+            applyApplicationMenu(keybindingsState.keybindings);
+            rpc.send.keybindings(keybindingsState);
+            // Adding or removing `cloud` shows or hides the cloud button.
+            await sendCloud();
+          } else if (doc.kind === "keybindings") {
+            const currentSettings = (await loadState()).settings;
+            const previousKb = (await loadKeybindings()).keybindings;
+            keybindingsState = applyKeybindingsText(
+              content,
+              previousKb,
+              legacyShortcutFallback(currentSettings),
+            );
+            applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
+            applyApplicationMenu(keybindingsState.keybindings);
+            rpc.send.keybindings(keybindingsState);
+          }
+          return { saved: true };
+        } finally {
+          inFlightSaves = Math.max(0, inFlightSaves - 1);
         }
-        await Bun.write(path, content);
-        if (doc.kind === "settings") {
-          // A broken edit keeps the last good settings in effect.
-          state = applySettingsText(content, (await loadState()).settings, home);
-          applyFrameRate(state.settings.fullFrameRate);
-          applyWindowOptions(state.settings);
-          rpc.send.settings(state);
-          // Re-evaluate keybindings in case legacy settings shortcuts changed and keybindings.json doesn't override them.
-          keybindingsState = await readKeybindings(keybindingsFile, state.settings);
-          applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
-          applyApplicationMenu(keybindingsState.keybindings);
-          rpc.send.keybindings(keybindingsState);
-          // Adding or removing `cloud` shows or hides the cloud button.
-          await sendCloud();
-        } else if (doc.kind === "keybindings") {
-          const currentSettings = (await loadState()).settings;
-          const previousKb = (await loadKeybindings()).keybindings;
-          keybindingsState = applyKeybindingsText(
-            content,
-            previousKb,
-            legacyShortcutFallback(currentSettings),
-          );
-          applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
-          applyApplicationMenu(keybindingsState.keybindings);
-          rpc.send.keybindings(keybindingsState);
-        }
-        return { saved: true };
       },
       format: ({ path, content, tabSize, insertSpaces }) =>
         formatWithBun(path, content, { tabSize, insertSpaces }),
@@ -1074,7 +1149,7 @@ ApplicationMenu.on("application-menu-clicked", (event) => {
     signingIn = undefined;
     void (auth?.disconnect() ?? Promise.resolve())
       .catch((error: unknown) => console.error(`disconnect: ${message(error)}`))
-      .then(() => sendCloud());
+      .then(() => sendCloud("gdrive"));
   } else if (MENU_ACTIONS.has(action as MenuAction)) {
     rpc.send.menuAction({ action: action as MenuAction });
   }
@@ -1106,7 +1181,35 @@ win.on("move", scheduleFrameSave);
 
 const closeGuard = createCloseGuard({
   prepare: async () => {
-    const allow = await rpc.request.prepareClose({}, { maxRequestTime: Infinity });
+    // Allow immediate close if the webview hasn't finished booting yet.
+    if (!webviewReady) {
+      await runner.shutdown();
+      return true;
+    }
+    const allow = await new Promise<boolean>((resolve, reject) => {
+      let settled = false;
+      const watchdog = setInterval(() => {
+        if (settled || closePromptActive || inFlightSaves > 0) return;
+        settled = true;
+        clearInterval(watchdog);
+        // Webview did not respond or start saving/prompting within 5s (frozen/crashed).
+        resolve(true);
+      }, 5000);
+      rpc.request
+        .prepareClose({}, { maxRequestTime: Infinity })
+        .then((result) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(watchdog);
+          resolve(result);
+        })
+        .catch((err) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(watchdog);
+          reject(err);
+        });
+    });
     if (allow) await runner.shutdown();
     return allow;
   },

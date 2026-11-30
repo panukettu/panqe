@@ -952,6 +952,9 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       checkCloud: () => void checkCloud(),
       cloudLoaded: ({ path, md5 }) => cloudFilesFor(cloudProviderFromPath(path))?.loaded(path, md5),
       stopRun: () => runner.stop(),
+      closeWindow: () => {
+        closeGuard.request();
+      },
     },
   },
 });
@@ -959,6 +962,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
 setInterval(() => void checkCloud(), CLOUD_POLL_MS);
 
 const MENU_ACTIONS = new Set<MenuAction>([
+  "close-file",
   "open-palette",
   "open-commands",
   "open-symbols",
@@ -1051,7 +1055,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
         { type: "separator" },
         { role: "minimize", label: "Minimize" },
         { role: "zoom", label: "Zoom" },
-        { role: "close", label: "Close" },
+        menuItem("Close", "close-file", kb["file.close"]),
       ],
     },
   ]);

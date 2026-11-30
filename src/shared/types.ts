@@ -204,6 +204,7 @@ export type CheckResult = {
 
 /** App-menu actions handled in the webview. */
 export type MenuAction =
+  | "close-file"
   | "open-palette"
   | "open-commands"
   | "open-symbols"
@@ -386,6 +387,8 @@ export type AppRPC = {
       cloudLoaded: { path: string; md5: string };
       /** Stop the current run. */
       stopRun: {};
+      /** Close the window (safe close guard) when Cmd+W is pressed on a scratch file. */
+      closeWindow: {};
     };
   }>;
   webview: RPCSchema<{

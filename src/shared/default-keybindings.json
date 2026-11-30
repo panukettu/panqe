@@ -4,6 +4,7 @@
   "settings.open": "Cmd+,",
   "settings.theme": "Opt+Cmd+T",
   "file.save": "Cmd+S",
+  "file.close": "Cmd+W",
   "file.switch": "Cmd+P",
   "file.copyAll": "Cmd+Shift+C",
   "palette.commands": "Cmd+Shift+P",

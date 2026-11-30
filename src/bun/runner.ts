@@ -3,31 +3,15 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import type { Subprocess } from "bun";
 import { isRunnable, RUNNABLE_EXTENSIONS } from "../shared/languages";
+import { usesBunTest } from "../shared/test-output";
 import type { RunOutput, RunSink } from "../shared/types";
+
+export { usesBunTest };
 
 /** Output batched into one message per stream switch, at most this often. */
 const FLUSH_MS = 30;
 /** Past this much output a run's text stops being forwarded (it keeps running). */
 const MAX_OUTPUT_CHARS = 2_000_000;
-
-const stripNonCode = (source: string) =>
-  source.replace(
-    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
-    (match) => (match === '"bun:test"' || match === "'bun:test'" ? match : " "),
-  );
-
-/** True when `content` imports or requires `bun:test` at runtime (ignoring comments, strings, and type-only imports). */
-export const usesBunTest = (content: string): boolean => {
-  if (!content.includes("bun:test")) return false;
-  const code = stripNonCode(content);
-  return (
-    /(?:^|[;\n\r])\s*(?:import|export)(?!\s+type\b)(?:\s+|(?=[{*]))[^"'`]*?\bfrom\s*["']bun:test["']/.test(
-      code,
-    ) ||
-    /(?:^|[;\n\r])\s*import\s*["']bun:test["']/.test(code) ||
-    /\b(?:import|require)\s*\(\s*["']bun:test["']\s*\)/.test(code)
-  );
-};
 
 /**
  * Where the text runs from. A local file whose text matches the disk runs as

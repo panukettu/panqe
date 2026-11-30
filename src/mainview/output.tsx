@@ -1,5 +1,6 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fileName } from "../shared/cloud";
+import { parseTestOutput, type ParsedTestRun, type TestCaseResult } from "../shared/test-output";
 import type { CheckResult, RunOutput, RunView } from "../shared/types";
 import { copyText } from "./clipboard";
 import { errorMessage, onRunExit, onRunOutput, rpc } from "./rpc";
@@ -119,13 +120,128 @@ const appendChunk = (target: HTMLElement, { stream, text }: Chunk) => {
 
 const duration = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`);
 
-const status = ({ exit, failed, statusLabel }: RunView) => {
+const status = ({ exit, failed, statusLabel }: RunView, parsed?: ParsedTestRun) => {
   if (statusLabel) return statusLabel;
   if (failed) return failed;
   if (!exit) return "running…";
   if (exit.signal) return `stopped (${exit.signal}) · ${duration(exit.ms)}`;
+  if (parsed) {
+    const label = parsed.failed === 0 && exit.code === 0 ? "passed" : "failed";
+    return `${label} (${parsed.passed}/${parsed.total}) · ${duration(exit.ms)}`;
+  }
   return `exit ${exit.code} · ${duration(exit.ms)}`;
 };
+
+const testStatusIcon = (item: TestCaseResult) => {
+  if (item.status === "pass") return "✓";
+  if (item.status === "fail") return "✗";
+  return "○";
+};
+
+function TestResultsView({ parsed, exitFailed }: { parsed: ParsedTestRun; exitFailed: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const [openDetails, setOpenDetails] = useState<ReadonlySet<string>>(() => new Set());
+  const [consoleOpen, setConsoleOpen] = useState(false);
+
+  const allPassed = parsed.failed === 0 && !exitFailed;
+  const extras: string[] = [];
+  if (parsed.skipped > 0) extras.push(`${parsed.skipped} skipped`);
+  if (parsed.todo > 0) extras.push(`${parsed.todo} todo`);
+
+  const toggleCase = (id: string) => {
+    setOpenDetails((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  return (
+    <div className="test-results">
+      <div className={allPassed ? "test-panel pass" : "test-panel fail"}>
+        <button
+          type="button"
+          className="test-summary"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          <span className="test-chevron" aria-hidden="true">
+            {expanded ? "▾" : "▸"}
+          </span>
+          <span className="test-summary-icon" aria-hidden="true">
+            {allPassed ? "✓" : "✗"}
+          </span>
+          <span className="test-summary-title">
+            {allPassed ? "Tests passed" : "Tests failed"} ({parsed.passed}/{parsed.total})
+            {extras.length > 0 && (
+              <span className="test-summary-extra"> · {extras.join(", ")}</span>
+            )}
+          </span>
+          {parsed.duration && <span className="test-duration">{parsed.duration}</span>}
+        </button>
+
+        {expanded && (
+          <ul className="test-list">
+            {parsed.cases.map((item) => {
+              const hasDetail = !!item.detail;
+              const detailOpen = hasDetail && openDetails.has(item.id);
+              return (
+                <li key={item.id} className={`test-item ${item.status}`}>
+                  {hasDetail ? (
+                    <button
+                      type="button"
+                      className="test-row expandable"
+                      aria-expanded={detailOpen}
+                      title={item.name}
+                      onClick={() => toggleCase(item.id)}
+                    >
+                      <span className="test-chevron" aria-hidden="true">
+                        {detailOpen ? "▾" : "▸"}
+                      </span>
+                      <span className={`test-icon ${item.status}`} aria-hidden="true">
+                        {testStatusIcon(item)}
+                      </span>
+                      <span className="test-name">{item.name}</span>
+                      {item.duration && <span className="test-duration">{item.duration}</span>}
+                    </button>
+                  ) : (
+                    <div className="test-row" title={item.name}>
+                      <span className="test-chevron-spacer" aria-hidden="true" />
+                      <span className={`test-icon ${item.status}`} aria-hidden="true">
+                        {testStatusIcon(item)}
+                      </span>
+                      <span className="test-name">{item.name}</span>
+                      {item.duration && <span className="test-duration">{item.duration}</span>}
+                    </div>
+                  )}
+                  {detailOpen && item.detail && <pre className="test-detail">{item.detail}</pre>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {parsed.consoleOutput && (
+        <div className="test-console">
+          <button
+            type="button"
+            className="test-console-toggle"
+            aria-expanded={consoleOpen}
+            onClick={() => setConsoleOpen((open) => !open)}
+          >
+            <span className="test-chevron" aria-hidden="true">
+              {consoleOpen ? "▾" : "▸"}
+            </span>
+            <span>Console output</span>
+          </button>
+          {consoleOpen && <pre className="test-console-body">{parsed.consoleOutput}</pre>}
+        </div>
+      )}
+    </div>
+  );
+}
 
 type OutputProps = {
   run: RunView;
@@ -136,7 +252,7 @@ type OutputProps = {
   onResize: (height: number) => void;
 };
 
-/** The bottom panel: the run's stdout, stderr in the error colour, then how it ended. */
+/** The bottom panel: structured collapsible test output, or streamed stdout/stderr. */
 export function Output({ run, log, shortcut, onStop, onClose, onResize }: OutputProps) {
   const body = useRef<HTMLPreElement>(null);
   /** The run's text, appended outside React (keyed by run, so each run starts empty). */
@@ -144,17 +260,39 @@ export function Output({ run, log, shortcut, onStop, onClose, onResize }: Output
   /** Follow new output while scrolled to the bottom. */
   const follow = useRef(true);
   const [copied, setCopied] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const running = !run.exit && !run.failed;
   const failed = !!run.failed || (!!run.exit && run.exit.code !== 0);
 
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
+  // Reset raw toggle when a new run starts.
+  useEffect(() => {
+    setShowRaw(false);
+  }, [run.id]);
+
+  // Parse structured bun:test output once a run finishes.
+  const parsedTests = useMemo<ParsedTestRun | undefined>(() => {
+    if (run.kind !== "run" || !run.exit || log.current.id !== run.id) return undefined;
+    let stdout = "";
+    let stderr = "";
+    for (const chunk of log.current.chunks) {
+      if (chunk.stream === "stdout") stdout += chunk.text;
+      else stderr += chunk.text;
+    }
+    return parseTestOutput(stdout, stderr);
+  }, [run.id, run.kind, run.exit, log]);
+
+  const showingTestUi = !!parsedTests && !showRaw;
+
   useLayoutEffect(() => {
+    if (showingTestUi) return;
     const scroller = body.current;
     const target = text.current;
     const current = log.current;
     if (!scroller || !target || current.id !== run.id) return;
+    target.textContent = "";
     follow.current = true;
     /** One scroll per frame, however many chunks arrived in it. */
     let frame = 0;
@@ -173,7 +311,7 @@ export function Output({ run, log, shortcut, onStop, onClose, onResize }: Output
       cancelAnimationFrame(frame);
       if (current.listener === append) current.listener = undefined;
     };
-  }, [run.id, log]);
+  }, [run.id, log, showingTestUi]);
 
   const copyOutput = async () => {
     const combined = log.current.chunks.map((chunk) => chunk.text).join("");
@@ -225,7 +363,23 @@ export function Output({ run, log, shortcut, onStop, onClose, onResize }: Output
         >
           {run.name}
         </span>
-        <span className={failed ? "output-status failed" : "output-status"}>{status(run)}</span>
+        <span
+          className={
+            failed ? "output-status failed" : parsedTests ? "output-status passed" : "output-status"
+          }
+        >
+          {status(run, parsedTests)}
+        </span>
+        {parsedTests && (
+          <button
+            type="button"
+            className="output-button"
+            title={showRaw ? "Show collapsible test results" : "Show raw output"}
+            onClick={() => setShowRaw((raw) => !raw)}
+          >
+            {showRaw ? "tests" : "raw"}
+          </button>
+        )}
         {run.hasOutput && (
           <button
             type="button"
@@ -251,17 +405,23 @@ export function Output({ run, log, shortcut, onStop, onClose, onResize }: Output
           ×
         </button>
       </header>
-      <pre
-        ref={body}
-        tabIndex={-1}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
-        }}
-      >
-        <span key={run.id} ref={text} />
-        {!running && !run.hasOutput && <span className="output-empty">(no output)</span>}
-      </pre>
+      {showingTestUi ? (
+        <div className="output-body" tabIndex={-1}>
+          <TestResultsView key={run.id} parsed={parsedTests} exitFailed={failed} />
+        </div>
+      ) : (
+        <pre
+          ref={body}
+          tabIndex={-1}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
+          }}
+        >
+          <span key={run.id} ref={text} />
+          {!running && !run.hasOutput && <span className="output-empty">(no output)</span>}
+        </pre>
+      )}
     </section>
   );
 }

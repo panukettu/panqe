@@ -44,6 +44,7 @@ export const FORMATTABLE_EXTENSIONS = [
   "jsx",
   "md",
   "markdown",
+  "mdx",
   "json",
   "jsonc",
   "css",

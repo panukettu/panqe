@@ -75,3 +75,29 @@ export const matchesShortcut = (shortcut: Shortcut, event: KeyEvent): boolean =>
   if (alt && /^[0-9]$/.test(key)) return event.code === `Digit${key}`;
   return false;
 };
+
+const DISPLAY_KEYS: Record<string, string> = {
+  Enter: "↩",
+  Escape: "Esc",
+  Tab: "⇥",
+  " ": "Space",
+  Backspace: "⌫",
+  Delete: "⌦",
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+};
+
+/** Format a config shortcut string (e.g. "opt+r", "Cmd+Shift+P") as compact macOS glyphs ("⌥R", "⇧⌘P"). */
+export const formatShortcutDisplay = (text: string): string => {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  try {
+    const { ctrl, alt, shift, cmd, key } = parseShortcut(trimmed);
+    const glyph = DISPLAY_KEYS[key] ?? (key.length === 1 ? key.toUpperCase() : key);
+    return `${ctrl ? "⌃" : ""}${alt ? "⌥" : ""}${shift ? "⇧" : ""}${cmd ? "⌘" : ""}${glyph}`;
+  } catch {
+    return trimmed;
+  }
+};

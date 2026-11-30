@@ -1,20 +1,50 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import {
+  copyLineDown,
+  copyLineUp,
+  cursorMatchingBracket,
   defaultKeymap,
+  deleteLine,
+  deleteTrailingWhitespace,
   history,
   historyKeymap,
+  indentLess,
+  indentMore,
   indentWithTab,
   invertedEffects,
   isolateHistory,
+  moveLineDown,
+  moveLineUp,
+  redo,
+  selectAll,
+  selectLine,
+  toggleBlockComment,
   toggleComment,
+  undo,
 } from "@codemirror/commands";
 import {
   bracketMatching,
+  codeFolding,
+  foldAll,
+  foldGutter,
+  foldKeymap,
   indentOnInput,
   indentUnit,
   syntaxHighlighting,
+  toggleFold,
+  unfoldAll,
 } from "@codemirror/language";
-import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import {
+  findNext,
+  findPrevious,
+  gotoLine,
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+  selectNextOccurrence,
+  selectSelectionMatches,
+} from "@codemirror/search";
 import {
   Compartment,
   EditorState,
@@ -59,6 +89,7 @@ const uiColors: Record<string, string> = {
   "--accent": "button.background",
   "--focus": "focusBorder",
   "--error": "errorForeground",
+  "--success": "charts.green",
 };
 
 /** A colour the theme doesn't set falls back to the :root value in index.css. */
@@ -303,9 +334,87 @@ const diff = (from: string, to: string) => {
   return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
 };
 
+export type EditorCommandDef = {
+  id: string;
+  label: string;
+  shortcut?: string;
+  run: (view: EditorView) => boolean;
+};
+
+/** CodeMirror editing, search, selection, and folding actions exposed in the Command Palette. */
+export const EDITOR_COMMANDS: readonly EditorCommandDef[] = [
+  { id: "cm:find", label: "editor: find & replace", shortcut: "⌘F", run: openSearchPanel },
+  { id: "cm:find-next", label: "editor: find next", shortcut: "⌘G", run: findNext },
+  { id: "cm:find-prev", label: "editor: find previous", shortcut: "⇧⌘G", run: findPrevious },
+  { id: "cm:goto-line", label: "editor: go to line", shortcut: "⌥⌘G", run: gotoLine },
+  {
+    id: "cm:select-next",
+    label: "editor: select next occurrence",
+    shortcut: "⌘D",
+    run: selectNextOccurrence,
+  },
+  {
+    id: "cm:select-matches",
+    label: "editor: select all occurrences",
+    shortcut: "⇧⌘L",
+    run: selectSelectionMatches,
+  },
+  {
+    id: "cm:toggle-comment",
+    label: "editor: toggle line comment",
+    shortcut: "⌘K ⌘C",
+    run: toggleComment,
+  },
+  {
+    id: "cm:toggle-block-comment",
+    label: "editor: toggle block comment",
+    shortcut: "⌥⇧A",
+    run: toggleBlockComment,
+  },
+  { id: "cm:toggle-fold", label: "editor: toggle fold", shortcut: "⌥⌘[", run: toggleFold },
+  { id: "cm:fold-all", label: "editor: fold all", shortcut: "⌃⌥[", run: foldAll },
+  { id: "cm:unfold-all", label: "editor: unfold all", shortcut: "⌃⌥]", run: unfoldAll },
+  { id: "cm:move-line-up", label: "editor: move line up", shortcut: "⌥↑", run: moveLineUp },
+  { id: "cm:move-line-down", label: "editor: move line down", shortcut: "⌥↓", run: moveLineDown },
+  {
+    id: "cm:copy-line-up",
+    label: "editor: duplicate line up",
+    shortcut: "⌥⇧↑",
+    run: copyLineUp,
+  },
+  {
+    id: "cm:copy-line-down",
+    label: "editor: duplicate line down",
+    shortcut: "⌥⇧↓",
+    run: copyLineDown,
+  },
+  { id: "cm:delete-line", label: "editor: delete line", run: deleteLine },
+  { id: "cm:indent", label: "editor: indent line", shortcut: "⇥", run: indentMore },
+  { id: "cm:outdent", label: "editor: outdent line", shortcut: "⇧⇥", run: indentLess },
+  {
+    id: "cm:matching-bracket",
+    label: "editor: jump to matching bracket",
+    shortcut: "⌃M",
+    run: cursorMatchingBracket,
+  },
+  {
+    id: "cm:trim-whitespace",
+    label: "editor: delete trailing whitespace",
+    run: deleteTrailingWhitespace,
+  },
+  { id: "cm:select-line", label: "editor: select line", shortcut: "⌘L", run: selectLine },
+  { id: "cm:select-all", label: "editor: select all", shortcut: "⌘A", run: selectAll },
+  { id: "cm:undo", label: "editor: undo", shortcut: "⌘Z", run: undo },
+  { id: "cm:redo", label: "editor: redo", shortcut: "⇧⌘Z", run: redo },
+];
+
+const EDITOR_COMMAND_MAP = new Map(EDITOR_COMMANDS.map((cmd) => [cmd.id, cmd.run]));
+
 export type ScratchEditor = {
   /** Show another file; one it showed before keeps its unsaved text and undo history. */
   open: (path: string, content: string) => void;
+  /** Re-key the currently open document after a rename, preserving text, undo history, and scroll. */
+  rename: (oldPath: string, newPath: string) => void;
   /** New text for the shown file from elsewhere: one undoable edit, cursor and scroll kept. */
   replace: (content: string) => void;
   /** The shown file's text, unsaved edits included. */
@@ -322,6 +431,10 @@ export type ScratchEditor = {
   formatJson: () => { ok: true } | { ok: false; error: string };
   /** Replace the current selection range with `text` as a single undoable format edit. */
   replaceSelection: (text: string) => void;
+  /** Move cursor to a 1-based line number and scroll it into view. */
+  gotoLine: (line: number) => void;
+  /** Execute a registered CodeMirror command by id. */
+  runCommand: (id: string) => boolean;
   focus: () => void;
   source: () => TextSource;
   /** Forget the other files' unsaved text and history, except these paths. */
@@ -376,6 +489,7 @@ export const createEditor = async (
   const optionSlot = new Compartment();
   const lockSlot = new Compartment();
   const languageSlot = new Compartment();
+  const placeholderSlot = new Compartment();
 
   const runFormatJson = () => {
     const result = formatJsonInView(view, options.insertSpaces ? options.tabSize : "\t");
@@ -421,6 +535,11 @@ export const createEditor = async (
     EditorState.allowMultipleSelections.of(true),
     indentOnInput(),
     bracketMatching(),
+    codeFolding(),
+    foldGutter({
+      openText: "▾",
+      closedText: "▸",
+    }),
     rectangularSelection(),
     crosshairCursor(),
     highlightSelectionMatches(),
@@ -429,6 +548,7 @@ export const createEditor = async (
       ...defaultKeymap.filter((binding) => binding.key !== "Mod-/"),
       ...searchKeymap,
       ...historyKeymap,
+      ...foldKeymap,
       indentWithTab,
     ]),
     EditorView.updateListener.of((update) => {
@@ -437,13 +557,16 @@ export const createEditor = async (
     }),
   ];
 
+  const placeholderExt = (lang: ReturnType<typeof languageForPath>): Extension =>
+    lang === "markdown" || lang === "plaintext" ? placeholderHighlight : [];
+
   /** The extensions for a file's state, from the current settings. */
   const extensionsFor = (filePath: string): Extension => {
     const lang = languageForPath(filePath);
     return [
       base,
       languageSlot.of(support(lang)),
-      lang === "markdown" || lang === "plaintext" ? placeholderHighlight : [],
+      placeholderSlot.of(placeholderExt(lang)),
       themeSlot.of(themeExtension(theme)),
       optionSlot.of(optionExtensions(options)),
       lockSlot.of(lockExtension(locked)),
@@ -452,7 +575,7 @@ export const createEditor = async (
 
   /** Files shown before, with their text and history; the shown one's state is the view's. */
   const states = new Map<string, EditorState>();
-  const sources = new Map<string, TextSource>();
+  const sources = new Map<string, { ref: { path: string }; source: TextSource }>();
   const stateOf = (filePath: string) => {
     const state = filePath === path ? view.state : states.get(filePath);
     if (!state) throw new Error(`${filePath} isn't open in the editor`);
@@ -461,13 +584,17 @@ export const createEditor = async (
   const sourceFor = (filePath: string): TextSource => {
     let found = sources.get(filePath);
     if (!found) {
+      const ref = { path: filePath };
       found = {
-        text: () => stateOf(filePath).doc.toString(),
-        version: () => stateOf(filePath).field(versions),
+        ref,
+        source: {
+          text: () => stateOf(ref.path).doc.toString(),
+          version: () => stateOf(ref.path).field(versions),
+        },
       };
       sources.set(filePath, found);
     }
-    return found;
+    return found.source;
   };
   const source = () => sourceFor(path);
 
@@ -534,10 +661,45 @@ export const createEditor = async (
     });
   };
 
+  const rename = (oldPath: string, newPath: string) => {
+    if (oldPath === newPath) return;
+    const savedSource = sources.get(oldPath);
+    if (savedSource) {
+      savedSource.ref.path = newPath;
+      sources.delete(oldPath);
+      sources.set(newPath, savedSource);
+    }
+    if (path === oldPath) {
+      path = newPath;
+      const oldLang = languageForPath(oldPath);
+      const newLang = languageForPath(newPath);
+      if (oldLang !== newLang) {
+        view.dispatch({
+          effects: [
+            languageSlot.reconfigure(support(newLang)),
+            placeholderSlot.reconfigure(placeholderExt(newLang)),
+          ],
+        });
+      }
+      return;
+    }
+    const savedState = states.get(oldPath);
+    if (savedState) {
+      states.delete(oldPath);
+      states.set(newPath, savedState);
+    }
+    const savedScroll = scrolls.get(oldPath);
+    if (savedScroll) {
+      scrolls.delete(oldPath);
+      scrolls.set(newPath, savedScroll);
+    }
+  };
+
   view.focus();
 
   return {
     open,
+    rename,
     replace,
     text: () => view.state.doc.toString(),
     cursorOffset: () => view.state.selection.main.head,
@@ -556,6 +718,22 @@ export const createEditor = async (
         annotations: isolateHistory.of("full"),
         userEvent: "input.format",
       });
+    },
+    gotoLine: (lineNumber) => {
+      const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+      const line = view.state.doc.line(clamped);
+      view.dispatch({
+        selection: { anchor: line.from },
+        effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+        userEvent: "select",
+      });
+      view.focus();
+    },
+    runCommand: (id) => {
+      const cmd = EDITOR_COMMAND_MAP.get(id);
+      if (!cmd) return false;
+      view.focus();
+      return cmd(view);
     },
     focus: () => view.focus(),
     source,

@@ -143,4 +143,27 @@ describe("cloudflare r2", () => {
     );
     await expect(r2.download("panqe/s.md")).rejects.toThrow("Cloudflare R2: Bad key");
   });
+
+  test("rename checks destination, copies content, and deletes old key", async () => {
+    const { r2, calls } = setup((call) => {
+      if (call.method === "HEAD") return new Response(null, { status: 404 });
+      if (call.method === "GET") return new Response("body", { status: 200 });
+      return new Response(null, { status: 200 });
+    });
+    const renamed = await r2.rename?.(
+      { id: "panqe/old.md", mimeType: "text/plain", path: "/cloud/r2/panqe/old.md" },
+      "new.md",
+    );
+    expect(renamed).toEqual({
+      id: "panqe/new.md",
+      mimeType: "text/plain",
+      path: "/cloud/r2/panqe/new.md",
+    });
+    expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+      "HEAD /my-bucket/panqe/new.md",
+      "GET /my-bucket/panqe/old.md",
+      "PUT /my-bucket/panqe/new.md",
+      "DELETE /my-bucket/panqe/old.md",
+    ]);
+  });
 });

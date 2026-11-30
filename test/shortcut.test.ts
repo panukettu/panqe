@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { matchesShortcut, parseShortcut } from "../src/shared/shortcut";
+import { formatShortcutDisplay, matchesShortcut, parseShortcut } from "../src/shared/shortcut";
 
 const key = (
   key: string,
@@ -50,5 +50,14 @@ describe("matchesShortcut", () => {
   test("with Alt, letters match by key position (macOS types ® for Alt+R)", () => {
     expect(matchesShortcut(parseShortcut("Alt+R"), key("®", { alt: true }, "KeyR"))).toBe(true);
     expect(matchesShortcut(parseShortcut("Alt+R"), key("®", { alt: true }, "KeyT"))).toBe(false);
+  });
+});
+
+describe("formatShortcutDisplay", () => {
+  test("formats modifier + key shortcuts as compact macOS glyphs", () => {
+    expect(formatShortcutDisplay("opt+r")).toBe("⌥R");
+    expect(formatShortcutDisplay("Cmd+Shift+P")).toBe("⇧⌘P");
+    expect(formatShortcutDisplay("Cmd+Enter")).toBe("⌘↩");
+    expect(formatShortcutDisplay("")).toBe("");
   });
 });

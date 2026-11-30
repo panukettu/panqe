@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isValidFilename } from "../shared/cloud";
 import defaults from "../shared/default-settings.json";
@@ -387,4 +387,18 @@ export const openDoc = async (path: string): Promise<Doc> => {
   const file = Bun.file(path);
   if (!(await file.exists())) await Bun.write(path, "");
   return { kind: "local", path, content: await file.text() };
+};
+
+/** Rename a local scratch file in place without overwriting an existing different file. */
+export const renameLocalFile = async (oldPath: string, newFilename: string): Promise<Doc> => {
+  const cleanName = plainFilename(newFilename, "filename");
+  const newPath = join(dirname(oldPath), cleanName);
+  if (newPath === oldPath) {
+    return { kind: "local", path: oldPath, content: await Bun.file(oldPath).text() };
+  }
+  if (await Bun.file(newPath).exists()) {
+    throw new Error(`"${cleanName}" already exists in this folder.`);
+  }
+  await rename(oldPath, newPath);
+  return { kind: "local", path: newPath, content: await Bun.file(newPath).text() };
 };

@@ -86,5 +86,21 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
       entry.base = md5;
       delete entry.sent;
     },
+
+    /** Rename an open cloud file to `newName` in the same folder. */
+    rename: (path: string, newName: string) =>
+      serial(async (): Promise<Doc> => {
+        const entry = entries.get(path);
+        if (!entry) throw new Error(`Not an open cloud file: ${path}`);
+        if (!drive.rename) throw new Error("Renaming isn't supported for this cloud provider.");
+        const renamed = await drive.rename(
+          { id: entry.id, mimeType: entry.mimeType, path: entry.path },
+          newName,
+        );
+        const content = await drive.download(renamed.id);
+        entries.delete(path);
+        entries.set(renamed.path, { ...entry, ...renamed });
+        return { kind: "cloud", path: renamed.path, content };
+      }),
   };
 };

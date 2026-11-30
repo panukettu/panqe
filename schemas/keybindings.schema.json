@@ -134,6 +134,16 @@
       "type": "string",
       "default": "Opt+Shift+S",
       "description": "Sort selected lines (or entire document) ascending."
+    },
+    "todos.open": {
+      "type": "string",
+      "default": "Opt+T",
+      "description": "Open the Todos switcher (browse or create todo lists)."
+    },
+    "todos.newTask": {
+      "type": "string",
+      "default": "Opt+Shift+T",
+      "description": "Create a new task inside the currently open todo list."
     }
   }
 }

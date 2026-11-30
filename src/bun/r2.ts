@@ -260,5 +260,107 @@ export const createR2 = (
       await checked("DELETE", objectUrl(file.id));
       return { id: newKey, mimeType: file.mimeType, path: newPath };
     },
+
+    listTree: async (workingDirectory: string, subDir: string): Promise<string[]> => {
+      const rootFolders = cloudFolders(workingDirectory);
+      const rootPrefix = rootFolders.length ? `${rootFolders.join("/")}/` : "";
+      const subFolders = cloudFolders(subDir);
+      const prefix = `${rootPrefix}${subFolders.join("/")}/`;
+      const all: string[] = [];
+      let token: string | undefined;
+      do {
+        const url = new URL(`${base}${bucketPath}`);
+        url.searchParams.set("list-type", "2");
+        url.searchParams.set("prefix", prefix);
+        if (token) url.searchParams.set("continuation-token", token);
+        const xml = await (await checked("GET", url)).text();
+        const page = parseListXml(xml);
+        for (const item of page.items) {
+          if (item.key.endsWith("/")) continue;
+          const rel =
+            rootPrefix && item.key.startsWith(rootPrefix)
+              ? item.key.slice(rootPrefix.length)
+              : item.key;
+          if (rel) all.push(rel);
+        }
+        token = page.nextToken;
+      } while (token);
+      return all;
+    },
+
+    renamePrefix: async (
+      workingDirectory: string,
+      oldRelDir: string,
+      newRelDir: string,
+      primaryFileRename?: { oldName: string; newName: string },
+    ): Promise<void> => {
+      const rootFolders = cloudFolders(workingDirectory);
+      const rootPrefix = rootFolders.length ? `${rootFolders.join("/")}/` : "";
+      const oldPrefix = `${rootPrefix}${cloudFolders(oldRelDir).join("/")}/`;
+      const newPrefix = `${rootPrefix}${cloudFolders(newRelDir).join("/")}/`;
+      if (oldPrefix === newPrefix) return;
+
+      const listKeys = async (prefix: string) => {
+        const keys: string[] = [];
+        let token: string | undefined;
+        do {
+          const url = new URL(`${base}${bucketPath}`);
+          url.searchParams.set("list-type", "2");
+          url.searchParams.set("prefix", prefix);
+          if (token) url.searchParams.set("continuation-token", token);
+          const xml = await (await checked("GET", url)).text();
+          const page = parseListXml(xml);
+          for (const item of page.items) {
+            if (!item.key.endsWith("/")) keys.push(item.key);
+          }
+          token = page.nextToken;
+        } while (token);
+        return keys;
+      };
+
+      const existingTarget = await listKeys(newPrefix);
+      if (existingTarget.length > 0) {
+        throw new Error(`"${fileName(newRelDir)}" already exists in Cloudflare R2.`);
+      }
+      const sourceKeys = await listKeys(oldPrefix);
+      for (const oldKey of sourceKeys) {
+        let suffix = oldKey.slice(oldPrefix.length);
+        if (primaryFileRename && suffix === primaryFileRename.oldName) {
+          suffix = primaryFileRename.newName;
+        }
+        const newKey = `${newPrefix}${suffix}`;
+        const content = await (await checked("GET", objectUrl(oldKey))).text();
+        await checked("PUT", objectUrl(newKey), { "content-type": NEW_FILE_TYPE }, content);
+        await checked("DELETE", objectUrl(oldKey));
+      }
+    },
+
+    deletePath: async (
+      workingDirectory: string,
+      relPath: string,
+      recursive: boolean,
+    ): Promise<void> => {
+      const rootFolders = cloudFolders(workingDirectory);
+      const rootPrefix = rootFolders.length ? `${rootFolders.join("/")}/` : "";
+      const relKey = `${rootPrefix}${cloudFolders(relPath).join("/")}`;
+      if (!recursive) {
+        await checked("DELETE", objectUrl(relKey));
+        return;
+      }
+      const prefix = `${relKey}/`;
+      let token: string | undefined;
+      do {
+        const url = new URL(`${base}${bucketPath}`);
+        url.searchParams.set("list-type", "2");
+        url.searchParams.set("prefix", prefix);
+        if (token) url.searchParams.set("continuation-token", token);
+        const xml = await (await checked("GET", url)).text();
+        const page = parseListXml(xml);
+        for (const item of page.items) {
+          await checked("DELETE", objectUrl(item.key));
+        }
+        token = page.nextToken;
+      } while (token);
+    },
   };
 };

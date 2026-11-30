@@ -16,4 +16,16 @@ export const dialogs = {
     });
     return response === 0 ? "save" : response === 1 ? "discard" : "cancel";
   },
+  confirmDelete: async (label: string, detail?: string): Promise<boolean> => {
+    const { response } = await Utils.showMessageBox({
+      type: "warning",
+      title: `Delete ${label}?`,
+      message: `Delete ${label}?`,
+      ...(detail && { detail }),
+      buttons: ["Delete", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    return response === 0;
+  },
 };

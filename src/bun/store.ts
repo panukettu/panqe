@@ -3,6 +3,15 @@ import { mkdir, readdir, rename, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isValidFilename } from "../shared/cloud";
 import defaults from "../shared/default-settings.json";
+import {
+  applyKeybindingsText,
+  DEFAULT_KEYBINDINGS,
+  KEYBINDINGS_SCHEMA_URL,
+  parseKeybindings,
+  seedKeybindings,
+  type Keybindings,
+  type KeybindingsState,
+} from "../shared/keybindings";
 import { isPlainObject, mergeDeep, type PlainObject } from "../shared/objects";
 import { parseShortcut } from "../shared/shortcut";
 import { THEME_IDS } from "../shared/themes";
@@ -16,6 +25,14 @@ import type {
   SettingsState,
   ThemeId,
 } from "../shared/types";
+
+export {
+  applyKeybindingsText,
+  DEFAULT_KEYBINDINGS,
+  KEYBINDINGS_SCHEMA_URL,
+  parseKeybindings,
+  seedKeybindings,
+};
 
 export const SETTINGS_SCHEMA_URL =
   "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/settings.schema.json";
@@ -53,6 +70,10 @@ export const settingsPath = (
   );
   return exists(config) ? config : join(userData, "settings.json");
 };
+
+/** `keybindings.json` always lives alongside `settings.json`. */
+export const keybindingsPath = (settingsFile: string): string =>
+  join(dirname(settingsFile), "keybindings.json");
 
 /** `value` trimmed; throws when it is missing or blank. */
 const required = (value: string | undefined, name: string): string => {
@@ -320,6 +341,41 @@ export const openSettingsFile = async (file: string, settings: Settings): Promis
   await mkdir(dirname(file), { recursive: true });
   await Bun.write(file, content);
   return { kind: "settings", path: file, content };
+};
+
+/** Deprecated settings.json shortcut keys carried forward when non-default. */
+export const legacyShortcutFallback = (settings: Settings) => ({
+  ...(settings.runShortcut !== DEFAULT_SETTINGS.runShortcut && {
+    runShortcut: settings.runShortcut,
+  }),
+  ...(settings.toggleShortcut !== DEFAULT_SETTINGS.toggleShortcut && {
+    toggleShortcut: settings.toggleShortcut,
+  }),
+});
+
+/** Keybindings at launch: missing gives defaults (+ legacy settings fallback), broken gives defaults plus why. */
+export const readKeybindings = async (
+  file: string,
+  settings?: Settings,
+): Promise<KeybindingsState> => {
+  const fallback = settings ? legacyShortcutFallback(settings) : undefined;
+  const saved = Bun.file(file);
+  if (!(await saved.exists())) {
+    return applyKeybindingsText("", DEFAULT_KEYBINDINGS, fallback);
+  }
+  return applyKeybindingsText(await saved.text(), DEFAULT_KEYBINDINGS, fallback);
+};
+
+/** Create keybindings.json next to settings.json when missing, then read it. */
+export const openKeybindingsFile = async (file: string, keybindings: Keybindings): Promise<Doc> => {
+  const saved = Bun.file(file);
+  if (await saved.exists()) {
+    return { kind: "keybindings", path: file, content: await saved.text() };
+  }
+  const content = seedKeybindings(keybindings);
+  await mkdir(dirname(file), { recursive: true });
+  await Bun.write(file, content);
+  return { kind: "keybindings", path: file, content };
 };
 
 /** Persist a new `theme` value into settings.json and return the applied SettingsState. */

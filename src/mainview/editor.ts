@@ -73,13 +73,19 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
+import type { JumpDirection } from "../shared/jump";
 import { languageForPath } from "../shared/languages";
+import { deduplicateLinesText, sortLinesText } from "../shared/lines";
+import { toCodeMirrorKey } from "../shared/shortcut";
 import { findAdjacentPlaceholder, PLACEHOLDER_RE } from "../shared/templates";
-import type { EditorOptions, ThemeId } from "../shared/types";
+import type { EditorOptions, Keybindings, ThemeId } from "../shared/types";
+import { jumpMotion, startJumpMotion, type JumpStatus } from "./jump-motion";
 import { jsonLanguage, shellLanguage, support } from "./languages";
 import type { TextSource } from "./saver";
 import { THEMES } from "./themes";
 import { codemirrorTheme } from "./themes/codemirror";
+
+export type { JumpStatus };
 
 /** CSS variables for the app chrome, taken from the theme so the UI follows it. */
 const uiColors: Record<string, string> = {
@@ -433,6 +439,12 @@ export type ScratchEditor = {
   wrapCodeBlock: () => void;
   /** Pretty-print selected JSON or the whole document. */
   formatJson: () => { ok: true } | { ok: false; error: string };
+  /** Sort selected lines (or entire document) ascending or descending. */
+  sortLines: (direction?: "asc" | "desc") => boolean;
+  /** Remove duplicate lines in selection (or entire document); returns count removed. */
+  deduplicateLines: () => number;
+  /** Start Vim `t`-style multi-char jump motion in `direction`. */
+  startJump: (direction: JumpDirection) => void;
   /** Replace the current selection range with `text` as a single undoable format edit. */
   replaceSelection: (text: string) => void;
   /** Move cursor to a 1-based line number and scroll it into view. */
@@ -447,6 +459,8 @@ export type ScratchEditor = {
   dispose: () => void;
   /** Apply new settings.json editor options. */
   setOptions: (options: EditorOptions) => Promise<void>;
+  /** Apply updated keybindings.json shortcuts. */
+  setKeybindings: (keybindings: Keybindings) => void;
   /** Switch the editor and app colours to another theme. */
   setTheme: (theme: ThemeId) => void;
 };
@@ -456,6 +470,7 @@ export type EditorEvents = {
   save: () => void;
   selection?: (selected: string) => void;
   formatError?: (message: string) => void;
+  jumpStatus?: (status: JumpStatus | null) => void;
 };
 
 /** The faces the editor draws with, at the set weight and bold; failures are ignored. */
@@ -475,11 +490,48 @@ declare global {
   }
 }
 
+/** Expand the main selection to full line bounds, or select the entire doc if collapsed. */
+const targetLineRange = (state: EditorState): { from: number; to: number } => {
+  const { from, to, empty } = state.selection.main;
+  if (empty) return { from: 0, to: state.doc.length };
+  const startLine = state.doc.lineAt(from);
+  const endPos = to > from && state.doc.lineAt(to).from === to ? to - 1 : to;
+  const endLine = state.doc.lineAt(endPos);
+  return { from: startLine.from, to: endLine.to };
+};
+
+export const sortLinesInView = (view: EditorView, direction: "asc" | "desc" = "asc"): boolean => {
+  const { from, to } = targetLineRange(view.state);
+  const raw = view.state.doc.sliceString(from, to);
+  const sorted = sortLinesText(raw, direction);
+  if (sorted === raw) return false;
+  view.dispatch({
+    changes: { from, to, insert: sorted },
+    annotations: isolateHistory.of("full"),
+    userEvent: "input.sort",
+  });
+  return true;
+};
+
+export const deduplicateLinesInView = (view: EditorView): number => {
+  const { from, to } = targetLineRange(view.state);
+  const raw = view.state.doc.sliceString(from, to);
+  const { text, removed } = deduplicateLinesText(raw);
+  if (removed === 0 || text === raw) return 0;
+  view.dispatch({
+    changes: { from, to, insert: text },
+    annotations: isolateHistory.of("full"),
+    userEvent: "input.dedupe",
+  });
+  return removed;
+};
+
 export const createEditor = async (
   el: HTMLElement,
   doc: { path: string; content: string },
   initialOptions: EditorOptions,
   initialTheme: ThemeId,
+  initialKeybindings: Keybindings,
   on: EditorEvents,
 ): Promise<ScratchEditor> => {
   let theme = initialTheme;
@@ -494,6 +546,7 @@ export const createEditor = async (
   const lockSlot = new Compartment();
   const languageSlot = new Compartment();
   const placeholderSlot = new Compartment();
+  const keymapSlot = new Compartment();
 
   const runFormatJson = () => {
     const result = formatJsonInView(view, options.insertSpaces ? options.tabSize : "\t");
@@ -501,27 +554,56 @@ export const createEditor = async (
     return result;
   };
 
-  const keys = Prec.highest(
-    keymap.of([
-      {
-        key: "Mod-s",
+  const buildKeymapExtension = (kb: Keybindings): Extension => {
+    const bindings: {
+      key: string;
+      scope?: string;
+      run: (view: EditorView) => boolean;
+    }[] = [];
+
+    const saveKey = toCodeMirrorKey(kb["file.save"]);
+    if (saveKey) {
+      bindings.push({
+        key: saveKey,
         scope: "editor search-panel",
         run: () => {
           on.save();
           return true;
         },
-      },
-      // Toggle line comment: Cmd+K Cmd+C or Cmd+K C, instead of Cmd+/.
-      { key: "Mod-k Mod-c", run: toggleComment },
-      { key: "Mod-k c", run: toggleComment },
-      // Prompt / template ergonomics: jump {{placeholders}}, wrap in fence.
-      { key: "Mod-Shift-]", run: (v) => jumpToPlaceholder(v, true) },
-      { key: "Mod-Shift-[", run: (v) => jumpToPlaceholder(v, false) },
+      });
+    }
+
+    const commentKey = toCodeMirrorKey(kb["edit.toggleComment"]);
+    if (commentKey) {
+      bindings.push({ key: commentKey, run: toggleComment });
+      if (commentKey === "Mod-k Mod-c") bindings.push({ key: "Mod-k c", run: toggleComment });
+    }
+
+    const nextPhKey = toCodeMirrorKey(kb["edit.nextPlaceholder"]);
+    if (nextPhKey) bindings.push({ key: nextPhKey, run: (v) => jumpToPlaceholder(v, true) });
+    const prevPhKey = toCodeMirrorKey(kb["edit.prevPlaceholder"]);
+    if (prevPhKey) bindings.push({ key: prevPhKey, run: (v) => jumpToPlaceholder(v, false) });
+    bindings.push(
       { key: "Alt-Tab", run: (v) => jumpToPlaceholder(v, true) },
       { key: "Alt-Shift-Tab", run: (v) => jumpToPlaceholder(v, false) },
-      { key: "Mod-Shift-e", run: wrapInCodeBlock },
-    ]),
-  );
+    );
+
+    const wrapKey = toCodeMirrorKey(kb["edit.wrapCodeBlock"]);
+    if (wrapKey) bindings.push({ key: wrapKey, run: wrapInCodeBlock });
+
+    const jumpFwdKey = toCodeMirrorKey(kb["edit.jumpForward"]);
+    if (jumpFwdKey) bindings.push({ key: jumpFwdKey, run: (v) => startJumpMotion(v, "forward") });
+
+    const jumpBwdKey = toCodeMirrorKey(kb["edit.jumpBackward"]);
+    if (jumpBwdKey) bindings.push({ key: jumpBwdKey, run: (v) => startJumpMotion(v, "backward") });
+
+    const sortKey = toCodeMirrorKey(kb["edit.sortLines"]);
+    if (sortKey) bindings.push({ key: sortKey, run: (v) => sortLinesInView(v, "asc") });
+
+    return Prec.highest(keymap.of(bindings));
+  };
+
+  let currentKeymapExt = buildKeymapExtension(initialKeybindings);
 
   const emitSelection = (state: EditorState) => {
     if (!on.selection) return;
@@ -530,7 +612,7 @@ export const createEditor = async (
   };
 
   const base: Extension = [
-    keys,
+    jumpMotion(on.jumpStatus),
     history(),
     versions,
     versionHistory,
@@ -569,6 +651,7 @@ export const createEditor = async (
     const lang = languageForPath(filePath);
     return [
       base,
+      keymapSlot.of(currentKeymapExt),
       languageSlot.of(support(lang)),
       placeholderSlot.of(placeholderExt(lang)),
       themeSlot.of(themeExtension(theme)),
@@ -614,6 +697,7 @@ export const createEditor = async (
   const withSettings = (state: EditorState) => {
     const effects = (
       [
+        [keymapSlot, currentKeymapExt],
         [themeSlot, themeExtension(theme)],
         [optionSlot, optionExtensions(options)],
         [lockSlot, lockExtension(locked)],
@@ -714,6 +798,12 @@ export const createEditor = async (
     jumpPlaceholder: (forward = true) => jumpToPlaceholder(view, forward),
     wrapCodeBlock: () => void wrapInCodeBlock(view),
     formatJson: runFormatJson,
+    sortLines: (direction = "asc") => sortLinesInView(view, direction),
+    deduplicateLines: () => deduplicateLinesInView(view),
+    startJump: (direction) => {
+      view.focus();
+      startJumpMotion(view, direction);
+    },
     replaceSelection: (text) => {
       const { from, to } = view.state.selection.main;
       if (view.state.doc.sliceString(from, to) === text) return;
@@ -763,6 +853,10 @@ export const createEditor = async (
       const extension = optionExtensions(next);
       if (optionSlot.get(view.state) === extension) return;
       view.dispatch({ effects: optionSlot.reconfigure(extension) });
+    },
+    setKeybindings: (next) => {
+      currentKeymapExt = buildKeymapExtension(next);
+      view.dispatch({ effects: keymapSlot.reconfigure(currentKeymapExt) });
     },
     setTheme: (next) => {
       if (next === theme) return;

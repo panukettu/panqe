@@ -3,6 +3,7 @@ import type {
   AppRPC,
   CloudChange,
   CloudState,
+  KeybindingsState,
   MenuAction,
   RunExit,
   RunOutput,
@@ -24,6 +25,7 @@ const channel = <T>() => {
 const toggleSettings = channel<void>();
 const menuAction = channel<MenuAction>();
 const settings = channel<SettingsState>();
+const keybindings = channel<KeybindingsState>();
 const cloud = channel<CloudState>();
 const cloudChanged = channel<CloudChange>();
 const runOutput = channel<RunOutput>();
@@ -35,6 +37,8 @@ export const onToggleSettings = toggleSettings.on;
 export const onMenuAction = menuAction.on;
 /** settings.json was saved: the settings now in effect, and the error if it was broken. */
 export const onSettings = settings.on;
+/** keybindings.json was saved: the keybindings now in effect, and the error if it was broken. */
+export const onKeybindings = keybindings.on;
 /** The cloud button's state changed (settings, sign-in, a lost sign-in). */
 export const onCloud = cloud.on;
 /** The open cloud file changed in the cloud. */
@@ -64,6 +68,7 @@ export const rpc = Electroview.defineRPC<AppRPC>({
       toggleSettings: () => toggleSettings.emit(),
       menuAction: ({ action }) => menuAction.emit(action),
       settings: (state) => settings.emit(state),
+      keybindings: (state) => keybindings.emit(state),
       cloud: (state) => cloud.emit(state),
       cloudChanged: (change) => cloudChanged.emit(change),
       runOutput: (chunk) => runOutput.emit(chunk),

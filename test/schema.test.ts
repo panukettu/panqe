@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import keybindingsSchema from "../schemas/keybindings.schema.json";
 import providersSchema from "../schemas/providers.schema.json";
 import settingsSchema from "../schemas/settings.schema.json";
-import { DEFAULT_SETTINGS, parseSettings, SETTINGS_SCHEMA_URL } from "../src/bun/store";
+import {
+  DEFAULT_KEYBINDINGS,
+  DEFAULT_SETTINGS,
+  KEYBINDINGS_SCHEMA_URL,
+  parseKeybindings,
+  parseSettings,
+  SETTINGS_SCHEMA_URL,
+} from "../src/bun/store";
 import { THEME_IDS } from "../src/shared/themes";
 
 describe("configuration JSON schemas", () => {
@@ -68,5 +76,20 @@ describe("configuration JSON schemas", () => {
       "access_key_id",
       "secret_access_key",
     ]);
+  });
+
+  test("keybindings.schema.json stays in sync with default-keybindings.json", () => {
+    expect(KEYBINDINGS_SCHEMA_URL).toBe(keybindingsSchema.$id);
+    const props = keybindingsSchema.properties;
+    const schemaKeys = Object.keys(props)
+      .filter((k) => k !== "$schema")
+      .sort();
+    expect(schemaKeys).toEqual(Object.keys(DEFAULT_KEYBINDINGS).sort());
+    for (const [id, value] of Object.entries(DEFAULT_KEYBINDINGS)) {
+      const prop = props[id as keyof typeof props];
+      expect("default" in prop ? prop.default : undefined).toBe(value);
+    }
+    const parsed = parseKeybindings(JSON.stringify({ $schema: keybindingsSchema.$id }));
+    expect(parsed).toEqual(DEFAULT_KEYBINDINGS);
   });
 });

@@ -1,0 +1,139 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/keybindings.schema.json",
+  "title": "panqe keybindings",
+  "description": "Keyboard shortcuts for panqe (keybindings.json, located next to settings.json). Set any keybinding to \"\" to disable it.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for editor validation and autocomplete."
+    },
+    "window.toggle": {
+      "type": "string",
+      "default": "Shift+Ctrl+Opt+Cmd+<",
+      "description": "Global macOS shortcut to show/hide panqe from any app. Empty string disables it."
+    },
+    "settings.open": {
+      "type": "string",
+      "default": "Cmd+,",
+      "description": "Toggle settings.json."
+    },
+    "settings.theme": {
+      "type": "string",
+      "default": "Cmd+Shift+T",
+      "description": "Open the live-preview theme switcher."
+    },
+    "file.save": {
+      "type": "string",
+      "default": "Cmd+S",
+      "description": "Save the current document."
+    },
+    "file.switch": {
+      "type": "string",
+      "default": "Cmd+P",
+      "description": "Open the quick file switcher."
+    },
+    "file.copyAll": {
+      "type": "string",
+      "default": "Cmd+Shift+C",
+      "description": "Copy the entire document to the clipboard without changing selection."
+    },
+    "palette.commands": {
+      "type": "string",
+      "default": "Cmd+Shift+P",
+      "description": "Open the unified command palette."
+    },
+    "palette.symbols": {
+      "type": "string",
+      "default": "Cmd+Shift+O",
+      "description": "Open Go to Symbol / Heading outline."
+    },
+    "workspace.toggleCloud": {
+      "type": "string",
+      "default": "Cmd+Shift+D",
+      "description": "Switch between local and cloud workspace."
+    },
+    "run.code": {
+      "type": "string",
+      "default": "Opt+R",
+      "description": "Run the open JS/TS file or Markdown fenced code block under the cursor."
+    },
+    "run.allBlocks": {
+      "type": "string",
+      "default": "Opt+Shift+R",
+      "description": "Run all runnable JS/TS code blocks in the open Markdown file sequentially."
+    },
+    "run.format": {
+      "type": "string",
+      "default": "Cmd+Shift+F",
+      "description": "Format the document or selection with bun fmt (or JSON pretty-printer)."
+    },
+    "run.check": {
+      "type": "string",
+      "default": "Cmd+Shift+K",
+      "description": "Type-check the open JS/TS file or Markdown code blocks with bun check."
+    },
+    "view.markdownPreview": {
+      "type": "string",
+      "default": "Cmd+Shift+V",
+      "description": "Toggle live Markdown preview for .md / .mdx files."
+    },
+    "view.toggleWordWrap": {
+      "type": "string",
+      "default": "Opt+Z",
+      "description": "Temporarily toggle word wrapping for the current session."
+    },
+    "view.zoomIn": {
+      "type": "string",
+      "default": "Cmd+=",
+      "description": "Increase editor font size."
+    },
+    "view.zoomOut": {
+      "type": "string",
+      "default": "Cmd+-",
+      "description": "Decrease editor font size."
+    },
+    "view.zoomReset": {
+      "type": "string",
+      "default": "Cmd+0",
+      "description": "Reset editor font size to settings.json."
+    },
+    "edit.toggleComment": {
+      "type": "string",
+      "default": "Cmd+K Cmd+C",
+      "description": "Toggle line comment (supports chords like \"Cmd+K Cmd+C\")."
+    },
+    "edit.wrapCodeBlock": {
+      "type": "string",
+      "default": "Cmd+Shift+E",
+      "description": "Wrap selection (or insert at cursor) in a fenced code block."
+    },
+    "edit.nextPlaceholder": {
+      "type": "string",
+      "default": "Cmd+Shift+]",
+      "description": "Jump to and select the next {{placeholder}} token."
+    },
+    "edit.prevPlaceholder": {
+      "type": "string",
+      "default": "Cmd+Shift+[",
+      "description": "Jump to and select the previous {{placeholder}} token."
+    },
+    "edit.jumpForward": {
+      "type": "string",
+      "default": "Cmd+J",
+      "description": "Start multi-char Vim t-style jump motion forward to the unique match."
+    },
+    "edit.jumpBackward": {
+      "type": "string",
+      "default": "Cmd+Shift+J",
+      "description": "Start multi-char Vim t-style jump motion backward to the unique match."
+    },
+    "edit.sortLines": {
+      "type": "string",
+      "default": "Opt+Shift+S",
+      "description": "Sort selected lines (or entire document) ascending."
+    }
+  }
+}

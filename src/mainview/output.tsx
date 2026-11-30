@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fileName } from "../shared/cloud";
 import { parseTestOutput, type ParsedTestRun, type TestCaseResult } from "../shared/test-output";
-import type { CheckResult, RunOutput, RunView } from "../shared/types";
+import type { CheckResult, RunnableBlockInput, RunOutput, RunView } from "../shared/types";
 import { copyText } from "./clipboard";
 import { errorMessage, onRunExit, onRunOutput, rpc } from "./rpc";
 
@@ -74,6 +74,21 @@ export const useRuns = () => {
     }
   };
 
+  /** Run all runnable fenced code blocks in a Markdown document sequentially. */
+  const startAll = async (path: string, blocks: readonly RunnableBlockInput[]) => {
+    const id = ++nextId.current;
+    runningRef.current = true;
+    log.current = emptyLog(id);
+    const label = `${fileName(path)} (${blocks.length} ${blocks.length === 1 ? "block" : "blocks"})`;
+    setRun({ id, kind: "run", path, name: label, hasOutput: false });
+    try {
+      await rpc.request.runAll({ id, path, blocks: [...blocks] });
+    } catch (error) {
+      if (log.current.id === id) runningRef.current = false;
+      setRun((shown) => (shown?.id === id ? { ...shown, failed: errorMessage(error) } : shown));
+    }
+  };
+
   /** Display a synchronous tool result (e.g. `bun check`) in the output panel. */
   const showCheck = (path: string, result: CheckResult) => {
     if (runningRef.current) stop();
@@ -104,7 +119,7 @@ export const useRuns = () => {
     setRun(undefined);
   };
 
-  return { run, log, start, showCheck, stop, close };
+  return { run, log, start, startAll, showCheck, stop, close };
 };
 
 /** Same stream as the last span: a new text node in it, so the text already there isn't rewritten. */

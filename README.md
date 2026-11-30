@@ -8,7 +8,7 @@ Electrobun 2 desktop app: Bun main process plus the system WebView (WKWebView on
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.1.2` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.2.0` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 
@@ -84,7 +84,7 @@ mkdir -p ~/.config/panqe
 mv ~/Library/Application\ Support/dev.pk.panqe/stable/settings.json ~/.config/panqe/
 ```
 
-JSON Schemas live in `schemas/settings.schema.json` and `schemas/providers.schema.json`. Add `"$schema"` at the top of `settings.json` (or `providers.json`) for editor validation and autocomplete:
+JSON Schemas live in `schemas/settings.schema.json`, `schemas/keybindings.schema.json`, and `schemas/providers.schema.json`. Add `"$schema"` at the top of `settings.json`, `keybindings.json`, or `providers.json` for editor validation and autocomplete:
 
 ```json
 {
@@ -108,11 +108,15 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 
 ## Scratchbook & prompt templating
 
-- **Quick file switcher & Command Palette (`Cmd+P` / `Cmd+Shift+P`):** `Cmd+P` switches between or creates files in the active workspace (`local`, `r2`, or `gdrive`). Typing `>` (or pressing `Cmd+Shift+P`) opens the unified command palette with all panqe actionables (`settings`, `run`, `file: create`, `file: rename`, `workspace: local/r2/gdrive`, `view: markdown preview`, …) and CodeMirror editor actions, with keybindings shown alongside active indicators.
+- **Keybindings (`keybindings.json`):** all app and custom editor shortcuts live in `keybindings.json` right next to `settings.json` (open via `settings: open keybindings` in `Cmd+Shift+P` or `panqe → Keybindings…`), backed by `schemas/keybindings.schema.json`. Set any action to `""` to disable it.
+- **Quick file switcher & Command Palette (`Cmd+P` / `Cmd+Shift+P`):** `Cmd+P` switches between or creates files in the active workspace (`local`, `r2`, or `gdrive`). Typing `>` (or pressing `Cmd+Shift+P`) opens the unified command palette with all panqe actionables (`settings`, `run`, `file: create`, `file: rename`, `workspace: local/r2/gdrive`, `view: markdown preview`, …) and CodeMirror editor actions, with live keybindings shown alongside active indicators.
+- **Run single or all Markdown blocks (`Opt+R` / `Opt+Shift+R`):** `run: code` runs the active file or Markdown fence under the cursor; `run: all code blocks` (`Opt+Shift+R`) runs every runnable JS/TS code block in a `.md` / `.mdx` file sequentially (aggregating `bun:test` suites into one collapsible panel).
+- **Multi-char Vim `t`-style jump motion (`Cmd+J` / `Cmd+Shift+J`):** press `Cmd+J` (forward) or `Cmd+Shift+J` (backward) and keep typing characters—candidates highlight live across the visible viewport and the cursor jumps automatically to the start of the match the moment only one match remains (`Tab` cycles, `Enter` jumps early, `Esc` cancels).
 - **Go to Symbol / Outline (`Cmd+Shift+O` or `@` in palette):** jump to Markdown headings & code blocks, JS/TS functions/classes/types/tests, or JSON keys.
 - **Markdown preview (`Cmd+Shift+V`):** live split or full-width preview for `.md` / `.mdx` files with GFM tables, task lists, `{{placeholder}}` pills, and inline **Run** buttons on runnable JS/TS fences.
 - **Collapsible test output:** `bun:test` runs render a green/red collapsible summary panel (e.g. `2/2`) with single-line test items that expand to show failure diffs and stack excerpts (plus a `raw` toggle).
 - **Code folding (`Opt+Cmd+[` / `Opt+Cmd+]`):** collapse and expand functions, JSON objects, and Markdown sections via subtle hover-revealed fold gutter chevrons or Command Palette fold actions.
+- **Word wrap toggle & line sorting (`Opt+Z` / `Opt+Shift+S`):** toggle soft word wrap on the fly without editing `settings.json`, and sort lines ascending/descending or remove duplicate lines in the current selection (or entire file).
 - **Theme switcher (`Cmd+Shift+T`):** search and live-preview all 24 Overload themes; `Enter` persists to `settings.json`, `Esc` reverts.
 - **Format & type-check (`Cmd+Shift+F` / `Cmd+Shift+K`):** `Cmd+Shift+F` formats `.md`/`.mdx` (including embedded code blocks), `.ts`/`.js`/`.tsx`/`.jsx`, `.json`/`.jsonc`, `.css`, `.html`, `.yaml` via `bun fmt` (and pretty-prints JSON selections); `Cmd+Shift+K` runs `bun check` on JS/TS files and embedded Markdown code blocks with line numbers mapped back to the `.md` file.
 - **Font size zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`):** temporarily scale editor font size and line height proportionally, or reset to `settings.json`.

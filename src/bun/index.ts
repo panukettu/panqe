@@ -8,11 +8,14 @@ import {
   cloudProviderFromPath,
   fileName,
 } from "../shared/cloud";
+import { toMenuAccelerator } from "../shared/shortcut";
 import type {
   AppRPC,
   CloudProvider,
   CloudState,
   Doc,
+  Keybindings,
+  KeybindingsState,
   MenuAction,
   Opened,
   Settings,
@@ -33,11 +36,17 @@ import { providersPath, readProviders } from "./providers";
 import { createR2 } from "./r2";
 import { createRunner } from "./runner";
 import {
+  applyKeybindingsText,
   applySettingsText,
+  DEFAULT_KEYBINDINGS,
+  keybindingsPath,
+  legacyShortcutFallback,
   listLocalFiles,
   openDoc,
+  openKeybindingsFile,
   openSettingsFile,
   plainFilename,
+  readKeybindings,
   readSettings,
   renameLocalFile,
   scratchPath,
@@ -48,6 +57,7 @@ import { loadWindowFrame, saveWindowFrame } from "./window-state";
 
 const home = Utils.paths.home;
 const settingsFile = settingsPath(process.env, home, Utils.paths.userData);
+const keybindingsFile = keybindingsPath(settingsFile);
 const providersFile = providersPath(process.env, home, Utils.paths.userData);
 const windowStateFile = join(Utils.paths.userData, "window-state.json");
 /** What settings.json's "editor" section takes: the README's list. */
@@ -57,6 +67,7 @@ const CLOUD_POLL_MS = 60_000;
 /** Window focus checks too, but not more often than this. */
 const CLOUD_CHECK_MIN_MS = 10_000;
 let state: SettingsState | undefined;
+let keybindingsState: KeybindingsState | undefined;
 let current: Pick<Doc, "path" | "kind"> | undefined;
 const openedDocuments = new Map<string, Pick<Doc, "path" | "kind">>();
 /** Path of each workspace's file last opened in this session. */
@@ -67,6 +78,13 @@ let alwaysOnTop = false;
 let allWorkspaces = false;
 
 const loadState = async () => (state ??= await readSettings(settingsFile, home));
+const loadKeybindings = async () => {
+  if (!keybindingsState) {
+    const { settings } = await loadState();
+    keybindingsState = await readKeybindings(keybindingsFile, settings);
+  }
+  return keybindingsState;
+};
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -304,6 +322,7 @@ const resolveCloudLocation = (settings: Settings, providerOverride?: CloudProvid
 
 const openCloud = async (
   now: SettingsState,
+  kb: KeybindingsState,
   keep: boolean,
   filename?: string,
   providerOverride?: CloudProvider,
@@ -358,6 +377,8 @@ const openCloud = async (
     ...now,
     doc,
     cloud: await cloudState(undefined, activeProvider),
+    keybindings: kb.keybindings,
+    ...(kb.error && { keybindingsError: kb.error }),
     notice,
     ...(cloudChange && { cloudChange }),
   };
@@ -387,7 +408,9 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       renameFile: async ({ path, newFilename }) => {
         const doc = openedDocuments.get(path);
         if (!doc) throw new Error(`Not an open document: ${path}`);
-        if (doc.kind === "settings") throw new Error("settings.json cannot be renamed.");
+        if (doc.kind === "settings" || doc.kind === "keybindings") {
+          throw new Error(`${fileName(path)} cannot be renamed.`);
+        }
         const cleanName = plainFilename(newFilename, "filename");
         let renamed: Doc;
         if (doc.kind === "cloud") {
@@ -401,7 +424,11 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         openedDocuments.delete(path);
         openedDocuments.set(renamed.path, { path: renamed.path, kind: renamed.kind });
         if (current?.path === path) current = { path: renamed.path, kind: renamed.kind };
-        if (renamed.kind !== "settings" && last[renamed.kind] === path) {
+        if (
+          renamed.kind !== "settings" &&
+          renamed.kind !== "keybindings" &&
+          last[renamed.kind] === path
+        ) {
           last[renamed.kind] = renamed.path;
         }
         setTitle();
@@ -409,6 +436,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       },
       open: async ({ kind, keep, filename, provider }) => {
         const now = await loadState();
+        const kb = await loadKeybindings();
         // The first open comes from the loaded page, so the WKWebView exists by now.
         applyFrameRate(now.settings.fullFrameRate);
         applyWindowOptions(now.settings);
@@ -418,9 +446,19 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             ...now,
             doc: await openSettingsFile(settingsFile, now.settings),
             cloud: await cloudState(),
+            keybindings: kb.keybindings,
+            ...(kb.error && { keybindingsError: kb.error }),
+          };
+        } else if (kind === "keybindings") {
+          opened = {
+            ...now,
+            doc: await openKeybindingsFile(keybindingsFile, kb.keybindings),
+            cloud: await cloudState(),
+            keybindings: kb.keybindings,
+            ...(kb.error && { keybindingsError: kb.error }),
           };
         } else if (kind === "cloud") {
-          opened = await openCloud(now, !!keep, filename, provider);
+          opened = await openCloud(now, kb, !!keep, filename, provider);
         } else {
           const configured = scratchPath(now.settings, home);
           const configuredChanged =
@@ -440,11 +478,18 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             path = configured;
           }
           lastDefault.local = configured;
-          opened = { ...now, doc: await openDoc(path), cloud: await cloudState(), notice };
+          opened = {
+            ...now,
+            doc: await openDoc(path),
+            cloud: await cloudState(),
+            keybindings: kb.keybindings,
+            ...(kb.error && { keybindingsError: kb.error }),
+            notice,
+          };
         }
         current = { path: opened.doc.path, kind: opened.doc.kind };
         openedDocuments.set(current.path, current);
-        if (current.kind !== "settings") last[current.kind] = current.path;
+        if (current.kind === "local" || current.kind === "cloud") last[current.kind] = current.path;
         setTitle();
         return opened;
       },
@@ -463,11 +508,26 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           // A broken edit keeps the last good settings in effect.
           state = applySettingsText(content, (await loadState()).settings, home);
           applyFrameRate(state.settings.fullFrameRate);
-          applyToggleShortcut(state.settings.toggleShortcut);
           applyWindowOptions(state.settings);
           rpc.send.settings(state);
+          // Re-evaluate keybindings in case legacy settings shortcuts changed and keybindings.json doesn't override them.
+          keybindingsState = await readKeybindings(keybindingsFile, state.settings);
+          applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
+          applyApplicationMenu(keybindingsState.keybindings);
+          rpc.send.keybindings(keybindingsState);
           // Adding or removing `cloud` shows or hides the cloud button.
           await sendCloud();
+        } else if (doc.kind === "keybindings") {
+          const currentSettings = (await loadState()).settings;
+          const previousKb = (await loadKeybindings()).keybindings;
+          keybindingsState = applyKeybindingsText(
+            content,
+            previousKb,
+            legacyShortcutFallback(currentSettings),
+          );
+          applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
+          applyApplicationMenu(keybindingsState.keybindings);
+          rpc.send.keybindings(keybindingsState);
         }
         return { saved: true };
       },
@@ -489,6 +549,11 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         const doc = current;
         if (path !== doc?.path) throw new Error(`Not the open document: ${path}`);
         await runner.run(id, path, content, doc.kind === "local", ext);
+      },
+      runAll: async ({ id, path, blocks }) => {
+        const doc = current;
+        if (path !== doc?.path) throw new Error(`Not the open document: ${path}`);
+        await runner.runAll(id, path, blocks, doc.kind === "local");
       },
     },
     messages: {
@@ -530,8 +595,12 @@ const MENU_ACTIONS = new Set<MenuAction>([
   "open-commands",
   "open-symbols",
   "open-themes",
+  "open-keybindings",
   "toggle-cloud",
   "toggle-preview",
+  "toggle-word-wrap",
+  "run-code",
+  "run-all-blocks",
   "copy-all",
   "format",
   "check-code",
@@ -542,68 +611,81 @@ const MENU_ACTIONS = new Set<MenuAction>([
   "zoom-reset",
 ]);
 
-ApplicationMenu.setApplicationMenu([
-  {
-    label: "panqe",
-    submenu: [
-      { role: "about", label: "About panqe" },
-      { type: "separator" },
-      { label: "Settings…", action: "open-settings", accelerator: "," },
-      { label: "Disconnect Google Drive", action: "disconnect-cloud" },
-      { type: "separator" },
-      { role: "hide", label: "Hide panqe" },
-      { role: "hideOthers", label: "Hide Others" },
-      { role: "showAll", label: "Show All" },
-      { type: "separator" },
-      { role: "quit", label: "Quit panqe" },
-    ],
-  },
-  {
-    label: "File",
-    submenu: [
-      { label: "Switch File…", action: "open-palette", accelerator: "p" },
-      { label: "Command Palette…", action: "open-commands", accelerator: "Shift+p" },
-      { label: "Go to Symbol…", action: "open-symbols", accelerator: "Shift+o" },
-      { type: "separator" },
-      { label: "Switch Local / Cloud", action: "toggle-cloud", accelerator: "Shift+d" },
-    ],
-  },
-  {
-    label: "Edit",
-    submenu: [
-      { role: "undo", label: "Undo" },
-      { role: "redo", label: "Redo" },
-      { type: "separator" },
-      { role: "cut", label: "Cut" },
-      { role: "copy", label: "Copy" },
-      { role: "paste", label: "Paste" },
-      { role: "selectAll", label: "Select All" },
-      { type: "separator" },
-      { label: "Copy All", action: "copy-all", accelerator: "Shift+c" },
-      { label: "Wrap in Code Block", action: "wrap-fence", accelerator: "Shift+e" },
-      { label: "Format Document", action: "format", accelerator: "Shift+f" },
-      { label: "Check Code", action: "check-code", accelerator: "Shift+k" },
-      { label: "Next Template Placeholder", action: "next-placeholder", accelerator: "Shift+]" },
-    ],
-  },
-  {
-    label: "Window",
-    submenu: [
-      { label: "Toggle Markdown Preview", action: "toggle-preview", accelerator: "Shift+v" },
-      { label: "Switch Theme…", action: "open-themes", accelerator: "Shift+t" },
-      { type: "separator" },
-      { label: "Zoom In", action: "zoom-in", accelerator: "=" },
-      { label: "Zoom Out", action: "zoom-out", accelerator: "-" },
-      { label: "Reset Zoom", action: "zoom-reset", accelerator: "0" },
-      { type: "separator" },
-      { label: "Toggle Float on Top", action: "toggle-float" },
-      { type: "separator" },
-      { role: "minimize", label: "Minimize" },
-      { role: "zoom", label: "Zoom" },
-      { role: "close", label: "Close" },
-    ],
-  },
-]);
+const menuItem = (label: string, action: string, shortcut?: string) => {
+  const accelerator = shortcut ? toMenuAccelerator(shortcut) : undefined;
+  return accelerator ? { label, action, accelerator } : { label, action };
+};
+
+const applyApplicationMenu = (kb: Keybindings) => {
+  ApplicationMenu.setApplicationMenu([
+    {
+      label: "panqe",
+      submenu: [
+        { role: "about", label: "About panqe" },
+        { type: "separator" },
+        menuItem("Settings…", "open-settings", kb["settings.open"]),
+        menuItem("Keybindings…", "open-keybindings"),
+        { label: "Disconnect Google Drive", action: "disconnect-cloud" },
+        { type: "separator" },
+        { role: "hide", label: "Hide panqe" },
+        { role: "hideOthers", label: "Hide Others" },
+        { role: "showAll", label: "Show All" },
+        { type: "separator" },
+        { role: "quit", label: "Quit panqe" },
+      ],
+    },
+    {
+      label: "File",
+      submenu: [
+        menuItem("Switch File…", "open-palette", kb["file.switch"]),
+        menuItem("Command Palette…", "open-commands", kb["palette.commands"]),
+        menuItem("Go to Symbol…", "open-symbols", kb["palette.symbols"]),
+        { type: "separator" },
+        menuItem("Switch Local / Cloud", "toggle-cloud", kb["workspace.toggleCloud"]),
+      ],
+    },
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo", label: "Undo" },
+        { role: "redo", label: "Redo" },
+        { type: "separator" },
+        { role: "cut", label: "Cut" },
+        { role: "copy", label: "Copy" },
+        { role: "paste", label: "Paste" },
+        { role: "selectAll", label: "Select All" },
+        { type: "separator" },
+        menuItem("Copy All", "copy-all", kb["file.copyAll"]),
+        menuItem("Wrap in Code Block", "wrap-fence", kb["edit.wrapCodeBlock"]),
+        menuItem("Format Document", "format", kb["run.format"]),
+        menuItem("Check Code", "check-code", kb["run.check"]),
+        menuItem("Run Code", "run-code", kb["run.code"]),
+        menuItem("Run All Code Blocks", "run-all-blocks", kb["run.allBlocks"]),
+        menuItem("Next Template Placeholder", "next-placeholder", kb["edit.nextPlaceholder"]),
+      ],
+    },
+    {
+      label: "Window",
+      submenu: [
+        menuItem("Toggle Markdown Preview", "toggle-preview", kb["view.markdownPreview"]),
+        menuItem("Toggle Word Wrap", "toggle-word-wrap", kb["view.toggleWordWrap"]),
+        menuItem("Switch Theme…", "open-themes", kb["settings.theme"]),
+        { type: "separator" },
+        menuItem("Zoom In", "zoom-in", kb["view.zoomIn"]),
+        menuItem("Zoom Out", "zoom-out", kb["view.zoomOut"]),
+        menuItem("Reset Zoom", "zoom-reset", kb["view.zoomReset"]),
+        { type: "separator" },
+        { label: "Toggle Float on Top", action: "toggle-float" },
+        { type: "separator" },
+        { role: "minimize", label: "Minimize" },
+        { role: "zoom", label: "Zoom" },
+        { role: "close", label: "Close" },
+      ],
+    },
+  ]);
+};
+
+applyApplicationMenu(DEFAULT_KEYBINDINGS);
 
 ApplicationMenu.on("application-menu-clicked", (event) => {
   const { action } = (event as { data: { action: string } }).data;
@@ -676,5 +758,8 @@ Electrobun.events.on("will-close", (event: CloseEvent) => {
   if (event.data.id === win.id) event.response = { allow: closeGuard.request() };
 });
 
-// Register toggleShortcut at launch, not only once the page has asked for settings.
-void loadState().then(({ settings }) => applyToggleShortcut(settings.toggleShortcut));
+// Register window.toggle hotkey & menu accelerators from keybindings.json at launch.
+void loadKeybindings().then(({ keybindings }) => {
+  applyToggleShortcut(keybindings["window.toggle"]);
+  applyApplicationMenu(keybindings);
+});

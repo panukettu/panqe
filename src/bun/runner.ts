@@ -4,7 +4,7 @@ import { basename, dirname, extname, join } from "node:path";
 import type { Subprocess } from "bun";
 import { isRunnable, RUNNABLE_EXTENSIONS } from "../shared/languages";
 import { usesBunTest } from "../shared/test-output";
-import type { RunOutput, RunSink } from "../shared/types";
+import type { RunnableBlockInput, RunOutput, RunSink } from "../shared/types";
 
 export { usesBunTest };
 
@@ -172,9 +172,144 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
     return { done };
   };
 
+  const launchAll = async (
+    id: number,
+    path: string,
+    blocks: readonly RunnableBlockInput[],
+    local: boolean,
+  ) => {
+    if (!blocks.length) {
+      throw new Error("No runnable code blocks in this Markdown file.");
+    }
+    for (const block of blocks) {
+      const ext = block.ext.toLowerCase();
+      if (!RUNNABLE_EXTENSIONS.includes(ext)) {
+        throw new Error(
+          `Unsupported code block extension .${ext}: only .${RUNNABLE_EXTENSIONS.join(", .")} blocks run.`,
+        );
+      }
+    }
+    stop();
+    const token = generation;
+    const started = performance.now();
+    const allBunTest = blocks.every((block) => usesBunTest(block.code));
+
+    let pending: RunOutput | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sent = 0;
+    const flush = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      if (pending) sink.output(pending);
+      pending = undefined;
+    };
+    const emit = (stream: RunOutput["stream"], text: string) => {
+      if (sent >= MAX_OUTPUT_CHARS) return;
+      text = text.slice(0, MAX_OUTPUT_CHARS - sent);
+      sent += text.length;
+      if (sent >= MAX_OUTPUT_CHARS) text += "\n[panqe: output past 2 MB not shown]\n";
+      if (pending && pending.stream !== stream) flush();
+      pending = pending ? { ...pending, text: pending.text + text } : { id, stream, text };
+      timer ??= setTimeout(flush, FLUSH_MS);
+    };
+    const pump = async (stream: ReadableStream<Uint8Array>, name: RunOutput["stream"]) => {
+      const decoder = new TextDecoder();
+      for await (const chunk of stream) emit(name, decoder.decode(chunk, { stream: true }));
+      const rest = decoder.decode();
+      if (rest) emit(name, rest);
+    };
+
+    const done = (async () => {
+      let exitCode: number | null = 0;
+      let exitSignal: string | null = null;
+      try {
+        for (let i = 0; i < blocks.length; i++) {
+          if (token !== generation) {
+            exitCode = null;
+            exitSignal = "SIGTERM";
+            break;
+          }
+          const block = blocks[i]!;
+          const ext = block.ext.toLowerCase();
+          if (!allBunTest && blocks.length > 1) {
+            const prefix = i > 0 ? "\n" : "";
+            emit(
+              "stdout",
+              `${prefix}── [${i + 1}/${blocks.length}] ${block.lang} (line ${block.startLine}) ──\n`,
+            );
+          }
+          const { script, cwd, temp } = await prepare(id, path, block.code, local, ext);
+          if (token !== generation) {
+            if (temp) await rm(temp, { force: true });
+            exitCode = null;
+            exitSignal = "SIGTERM";
+            break;
+          }
+          let child: Subprocess<"ignore", "pipe", "pipe">;
+          const args = usesBunTest(block.code) ? [bun, "test", script] : [bun, script];
+          try {
+            child = Bun.spawn(args, {
+              cwd,
+              detached: process.platform !== "win32",
+              stdin: "ignore",
+              stdout: "pipe",
+              stderr: "pipe",
+              env: { ...process.env, NO_COLOR: "1" },
+            });
+          } catch (error) {
+            if (temp) await rm(temp, { force: true });
+            throw error;
+          }
+          children.add(child);
+          try {
+            await Promise.all([pump(child.stdout, "stdout"), pump(child.stderr, "stderr")]);
+            await child.exited;
+            if (child.signalCode) {
+              exitCode = null;
+              exitSignal = child.signalCode;
+              break;
+            }
+            if (child.exitCode && exitCode === 0) exitCode = child.exitCode;
+          } finally {
+            children.delete(child);
+            clearTimeout(terminating.get(child));
+            terminating.delete(child);
+            if (temp) await rm(temp, { force: true });
+          }
+        }
+      } finally {
+        flush();
+        sink.exit({
+          id,
+          code: exitSignal ? null : exitCode,
+          signal: exitSignal,
+          ms: Math.round(performance.now() - started),
+        });
+      }
+    })();
+
+    completions.add(done);
+    void done
+      .catch((error: unknown) => console.error("runAll cleanup:", error))
+      .finally(() => completions.delete(done));
+    return { done };
+  };
+
   const run = (id: number, path: string, content: string, local: boolean, ext?: string) => {
     if (shuttingDown) return Promise.reject(new Error("The runner is shutting down."));
     const pending = launch(id, path, content, local, ext);
+    launches.add(pending);
+    void pending.catch(() => {}).finally(() => launches.delete(pending));
+    return pending;
+  };
+  const runAll = (
+    id: number,
+    path: string,
+    blocks: readonly RunnableBlockInput[],
+    local: boolean,
+  ) => {
+    if (shuttingDown) return Promise.reject(new Error("The runner is shutting down."));
+    const pending = launchAll(id, path, blocks, local);
     launches.add(pending);
     void pending.catch(() => {}).finally(() => launches.delete(pending));
     return pending;
@@ -185,5 +320,5 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
     await Promise.allSettled(launches);
     await Promise.allSettled(completions);
   };
-  return { run, stop, shutdown };
+  return { run, runAll, stop, shutdown };
 };

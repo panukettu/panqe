@@ -84,6 +84,7 @@ export const parseTestOutput = (stdout: string, stderr: string): ParsedTestRun |
   const cases: TestCaseResult[] = [];
   let detailBuffer: string[] = [];
   let summaryDuration: string | undefined;
+  let summaryCount = 0;
   let expectCalls: number | undefined;
   let inSummary = false;
 
@@ -91,16 +92,17 @@ export const parseTestOutput = (stdout: string, stderr: string): ParsedTestRun |
     if (inSummary) {
       const ranMatch = RAN_SUMMARY_RE.exec(rawLine);
       if (ranMatch) {
-        summaryDuration = ranMatch[1];
+        summaryCount++;
+        summaryDuration = summaryCount === 1 ? ranMatch[1] : undefined;
         continue;
       }
       const expMatch = EXPECT_CALLS_RE.exec(rawLine);
       if (expMatch) {
-        expectCalls = Number(expMatch[1]);
+        expectCalls = (expectCalls ?? 0) + Number(expMatch[1]);
         continue;
       }
       if (SUMMARY_COUNT_RE.test(rawLine) || rawLine.trim() === "") continue;
-      // More tests from a second file could follow.
+      // More tests from a second file or block follow.
       inSummary = false;
     }
 
@@ -126,7 +128,10 @@ export const parseTestOutput = (stdout: string, stderr: string): ParsedTestRun |
     if (cases.length > 0 && (SUMMARY_COUNT_RE.test(rawLine) || RAN_SUMMARY_RE.test(rawLine))) {
       inSummary = true;
       const ranMatch = RAN_SUMMARY_RE.exec(rawLine);
-      if (ranMatch) summaryDuration = ranMatch[1];
+      if (ranMatch) {
+        summaryCount++;
+        summaryDuration = summaryCount === 1 ? ranMatch[1] : undefined;
+      }
       detailBuffer = [];
       continue;
     }

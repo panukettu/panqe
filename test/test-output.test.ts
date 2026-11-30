@@ -90,4 +90,32 @@ describe("parseTestOutput", () => {
     expect(parseTestOutput("hello world\n", "")).toBeUndefined();
     expect(parseTestOutput("", "SyntaxError: Unexpected token\n")).toBeUndefined();
   });
+
+  test("aggregates test cases across multiple sequential bun:test blocks", () => {
+    const stdout = "bun test v1.4.4 (38afee6c8)\nbun test v1.4.4 (38afee6c8)\n";
+    const stderr = [
+      ".notes.panqe-run-1.ts:",
+      "(pass) block one [0.10ms]",
+      "",
+      " 1 pass",
+      " 0 fail",
+      " 1 expect() calls",
+      "Ran 1 test across 1 file. [1.00ms]",
+      "",
+      ".notes.panqe-run-2.ts:",
+      "(pass) block two [0.20ms]",
+      "",
+      " 1 pass",
+      " 0 fail",
+      " 2 expect() calls",
+      "Ran 1 test across 1 file. [1.50ms]",
+    ].join("\n");
+
+    const parsed = parseTestOutput(stdout, stderr);
+    expect(parsed).toBeDefined();
+    expect(parsed!.passed).toBe(2);
+    expect(parsed!.total).toBe(2);
+    expect(parsed!.expectCalls).toBe(3);
+    expect(parsed!.cases.map((c) => c.name)).toEqual(["block one", "block two"]);
+  });
 });

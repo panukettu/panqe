@@ -1,5 +1,8 @@
 import type { RPCSchema } from "electrobun";
+import type { Keybindings, KeybindingsState } from "./keybindings";
 import type { THEME_IDS } from "./themes";
+
+export type { Keybindings, KeybindingsState };
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
@@ -140,8 +143,8 @@ export type SettingsState = { settings: Settings; error?: string };
 /** Where the scratch file is: on disk (`settings.local`) or in the cloud (`settings.cloud`). */
 export type Workspace = "local" | "cloud";
 
-/** A workspace's scratch file, or settings.json. */
-export type DocKind = Workspace | "settings";
+/** A workspace's scratch file, settings.json, or keybindings.json. */
+export type DocKind = Workspace | "settings" | "keybindings";
 
 /** The file currently open in the editor. */
 export type Doc = {
@@ -167,6 +170,8 @@ export type CloudState = { status: CloudStatus; provider?: CloudProvider; error?
 export type Opened = SettingsState & {
   doc: Doc;
   cloud: CloudState;
+  keybindings: Keybindings;
+  keybindingsError?: string;
   notice?: string;
   /** Present when reopening a dirty cloud file whose remote copy moved on. */
   cloudChange?: CloudChange;
@@ -191,8 +196,12 @@ export type MenuAction =
   | "open-commands"
   | "open-symbols"
   | "open-themes"
+  | "open-keybindings"
   | "toggle-cloud"
   | "toggle-preview"
+  | "toggle-word-wrap"
+  | "run-code"
+  | "run-all-blocks"
   | "copy-all"
   | "format"
   | "check-code"
@@ -201,6 +210,13 @@ export type MenuAction =
   | "zoom-in"
   | "zoom-out"
   | "zoom-reset";
+
+export type RunnableBlockInput = {
+  code: string;
+  ext: string;
+  lang: string;
+  startLine: number;
+};
 
 export type AppRPC = {
   bun: RPCSchema<{
@@ -258,6 +274,11 @@ export type AppRPC = {
        * Output and exit come as messages.
        */
       run: { params: { id: number; path: string; content: string; ext?: string }; response: void };
+      /** Run multiple fenced Markdown blocks sequentially under one run id. */
+      runAll: {
+        params: { id: number; path: string; blocks: RunnableBlockInput[] };
+        response: void;
+      };
     };
     messages: {
       /** Webview console errors, printed by the main process. */
@@ -291,6 +312,8 @@ export type AppRPC = {
       menuAction: { action: MenuAction };
       /** Sent after each save of settings.json. */
       settings: SettingsState;
+      /** Sent after each save of keybindings.json. */
+      keybindings: KeybindingsState;
       /** The cloud button's state changed. */
       cloud: CloudState;
       /** See `CloudChange`: reload it if there are no unsaved edits, else say so. */

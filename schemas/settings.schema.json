@@ -102,12 +102,14 @@
       "type": "string",
       "minLength": 1,
       "default": "opt+r",
-      "description": "Shortcut to run the open .ts/.mts/.js/.mjs/.tsx/.jsx file or Markdown code fence, e.g. \"Cmd+Enter\" or \"opt+r\"."
+      "deprecated": true,
+      "description": "Deprecated: configure \"run.code\" in keybindings.json instead. Still honored as a fallback if keybindings.json does not override it."
     },
     "toggleShortcut": {
       "type": "string",
       "default": "Shift+Ctrl+Opt+Cmd+<",
-      "description": "Global macOS shortcut to show/hide panqe from any app. Empty string disables it."
+      "deprecated": true,
+      "description": "Deprecated: configure \"window.toggle\" in keybindings.json instead. Still honored as a fallback if keybindings.json does not override it."
     },
     "runOnSave": {
       "description": "Run runnable files automatically after each save.",

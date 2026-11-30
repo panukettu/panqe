@@ -532,6 +532,50 @@ body {
   color: var(--accent);
 }
 
+/* Vim `t`-style multi-char jump motion highlights and status pill. */
+.cm-jump-match {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.cm-jump-match-primary {
+  background: color-mix(in srgb, var(--accent) 42%, transparent);
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    inset 0 -1px 0 var(--accent);
+}
+.jump-pill {
+  position: fixed;
+  left: 8px;
+  bottom: calc(var(--output-h, 0px) + 8px);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--focus);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 11px;
+  pointer-events: none;
+}
+.jump-dir {
+  color: var(--accent);
+  font-weight: 600;
+}
+.jump-query {
+  color: var(--fg);
+}
+.jump-count {
+  color: var(--muted);
+  font-size: 10px;
+}
+.jump-count.none {
+  color: var(--error);
+}
+
 /* Top right, while settings.json has `cloud`: faint until signed in, then
    blue in the local workspace and green in the cloud one. */
 .cloud {

@@ -142,6 +142,60 @@ describe("runner", () => {
     expect(exits[0]?.code).toBe(1);
     expect(text("stderr")).toContain("(fail) fails");
   });
+
+  test("runAll executes all Markdown code blocks sequentially and cleans up temp files", async () => {
+    const md = join(dir, "notebook.md");
+    await Bun.write(md, "# Notebook\n");
+    const { runner, exits, text } = setup();
+    await (
+      await runner.runAll(
+        9,
+        md,
+        [
+          { code: 'console.log("block 1");', ext: "ts", lang: "ts", startLine: 3 },
+          { code: 'console.log("block 2");', ext: "js", lang: "js", startLine: 8 },
+        ],
+        true,
+      )
+    ).done;
+    expect(exits[0]?.code).toBe(0);
+    expect(text("stdout")).toContain("── [1/2] ts (line 3) ──");
+    expect(text("stdout")).toContain("block 1");
+    expect(text("stdout")).toContain("── [2/2] js (line 8) ──");
+    expect(text("stdout")).toContain("block 2");
+    expect(await readdir(dir)).toEqual(["notebook.md"]);
+  });
+
+  test("runAll executes all bun:test blocks and continues past failures", async () => {
+    const md = join(dir, "tests.md");
+    await Bun.write(md, "# Tests\n");
+    const { runner, exits, text } = setup();
+    await (
+      await runner.runAll(
+        10,
+        md,
+        [
+          {
+            code: 'import { it, expect } from "bun:test"; it("first fails", () => expect(1).toBe(2));',
+            ext: "ts",
+            lang: "ts",
+            startLine: 3,
+          },
+          {
+            code: 'import { it, expect } from "bun:test"; it("second passes", () => expect(2).toBe(2));',
+            ext: "ts",
+            lang: "ts",
+            startLine: 8,
+          },
+        ],
+        true,
+      )
+    ).done;
+    expect(exits[0]?.code).toBe(1);
+    expect(text("stderr")).toContain("(fail) first fails");
+    expect(text("stderr")).toContain("(pass) second passes");
+    expect(await readdir(dir)).toEqual(["tests.md"]);
+  });
 });
 
 test("only the latest concurrent start launches, and stop cancels preparation", async () => {

@@ -36,10 +36,13 @@ const NAMED_KEYS: Record<string, string> = {
   end: "End",
   pageup: "PageUp",
   pagedown: "PageDown",
+  plus: "+",
+  minus: "-",
+  comma: ",",
+  period: ".",
 };
 
-/** "Cmd+Enter" and the like; throws an Error saying what's wrong. */
-export const parseShortcut = (text: string): Shortcut => {
+const parseStroke = (text: string, allowBare: boolean): Shortcut => {
   const parts = text.split("+").map((part) => part.trim());
   const name = parts.pop() ?? "";
   const shortcut: Shortcut = { cmd: false, ctrl: false, alt: false, shift: false, key: "" };
@@ -57,10 +60,35 @@ export const parseShortcut = (text: string): Shortcut => {
       `"${name}" isn't a key: use one character, F1–F19, Enter, Space, Tab, an arrow…`,
     );
   }
-  if (!shortcut.cmd && !shortcut.ctrl && !shortcut.alt && !fKey) {
+  if (!allowBare && !shortcut.cmd && !shortcut.ctrl && !shortcut.alt && !fKey) {
     throw new Error("needs Cmd, Ctrl or Alt (or an F key), or typing it would run the file.");
   }
   return shortcut;
+};
+
+/** "Cmd+Enter" and the like; throws an Error saying what's wrong. */
+export const parseShortcut = (text: string): Shortcut => parseStroke(text, false);
+
+/** Parse a single shortcut or a two-stroke chord (e.g. "Cmd+K Cmd+C" or "Cmd+K C"). */
+export const parseChord = (text: string): Shortcut[] => {
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+  if (tokens.length > 2) throw new Error("chords can have at most two strokes.");
+  return tokens.map((token, index) => parseStroke(token, index > 0));
+};
+
+const SHIFT_EQUIVALENTS: Record<string, string> = {
+  "[": "{",
+  "]": "}",
+  "=": "+",
+  "-": "_",
+  ",": "<",
+  ".": ">",
+  ";": ":",
+  "'": '"',
+  "/": "?",
+  "\\": "|",
+  "`": "~",
 };
 
 type KeyEvent = Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "key" | "code">;
@@ -68,12 +96,73 @@ type KeyEvent = Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey
 export const matchesShortcut = (shortcut: Shortcut, event: KeyEvent): boolean => {
   const { cmd, ctrl, alt, shift, key } = shortcut;
   if (event.metaKey !== cmd || event.ctrlKey !== ctrl) return false;
-  if (event.altKey !== alt || event.shiftKey !== shift) return false;
+  if (event.altKey !== alt) return false;
+  if (event.shiftKey !== shift) {
+    // Allow Shift+= ("+") when binding is Cmd+= without Shift (common on US/ISO layouts).
+    if (key === "=" && !shift && event.shiftKey && event.key === "+") return true;
+    return false;
+  }
   if (event.key.toLowerCase() === key.toLowerCase()) return true;
+  if (shift && SHIFT_EQUIVALENTS[key] && event.key === SHIFT_EQUIVALENTS[key]) return true;
   // With Option, macOS turns letters and digits into other characters (Alt+R is "®").
   if (alt && /^[a-z]$/.test(key)) return event.code === `Key${key.toUpperCase()}`;
   if (alt && /^[0-9]$/.test(key)) return event.code === `Digit${key}`;
   return false;
+};
+
+/** Safely test an event against a configured single-stroke keybinding string ("" = disabled). */
+export const matchesKeybinding = (binding: string, event: KeyEvent): boolean => {
+  const trimmed = binding.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  try {
+    return matchesShortcut(parseShortcut(trimmed), event);
+  } catch {
+    return false;
+  }
+};
+
+const CM_KEY_NAMES: Record<string, string> = {
+  " ": "Space",
+};
+
+const strokeToCodeMirror = ({ cmd, ctrl, alt, shift, key }: Shortcut): string => {
+  const parts: string[] = [];
+  if (ctrl) parts.push("Ctrl");
+  if (alt) parts.push("Alt");
+  if (shift) parts.push("Shift");
+  if (cmd) parts.push("Mod");
+  parts.push(CM_KEY_NAMES[key] ?? key);
+  return parts.join("-");
+};
+
+/** Convert a keybinding string (single or chord) into CodeMirror's keymap format (e.g. "Mod-k Mod-c"). */
+export const toCodeMirrorKey = (text: string): string | undefined => {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  try {
+    const strokes = parseChord(trimmed);
+    if (!strokes.length) return undefined;
+    return strokes.map(strokeToCodeMirror).join(" ");
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Convert a keybinding string into an Electrobun macOS menu accelerator when it
+ * is a simple Cmd-based single-stroke shortcut (menu items always imply Cmd).
+ */
+export const toMenuAccelerator = (text: string): string | undefined => {
+  const trimmed = text.trim();
+  if (!trimmed || /\s/.test(trimmed)) return undefined;
+  try {
+    const { cmd, ctrl, alt, shift, key } = parseShortcut(trimmed);
+    if (!cmd || ctrl || alt) return undefined;
+    if (key.length !== 1) return undefined;
+    return shift ? `Shift+${key}` : key;
+  } catch {
+    return undefined;
+  }
 };
 
 const DISPLAY_KEYS: Record<string, string> = {
@@ -89,14 +178,18 @@ const DISPLAY_KEYS: Record<string, string> = {
   ArrowRight: "→",
 };
 
-/** Format a config shortcut string (e.g. "opt+r", "Cmd+Shift+P") as compact macOS glyphs ("⌥R", "⇧⌘P"). */
+const formatStroke = ({ ctrl, alt, shift, cmd, key }: Shortcut): string => {
+  const glyph = DISPLAY_KEYS[key] ?? (key.length === 1 ? key.toUpperCase() : key);
+  return `${ctrl ? "⌃" : ""}${alt ? "⌥" : ""}${shift ? "⇧" : ""}${cmd ? "⌘" : ""}${glyph}`;
+};
+
+/** Format a shortcut or chord string (e.g. "opt+r", "Cmd+K Cmd+C") as compact macOS glyphs ("⌥R", "⌘K ⌘C"). */
 export const formatShortcutDisplay = (text: string): string => {
   const trimmed = text.trim();
   if (!trimmed) return "";
   try {
-    const { ctrl, alt, shift, cmd, key } = parseShortcut(trimmed);
-    const glyph = DISPLAY_KEYS[key] ?? (key.length === 1 ? key.toUpperCase() : key);
-    return `${ctrl ? "⌃" : ""}${alt ? "⌥" : ""}${shift ? "⇧" : ""}${cmd ? "⌘" : ""}${glyph}`;
+    const strokes = parseChord(trimmed);
+    return strokes.map(formatStroke).join(" ");
   } catch {
     return trimmed;
   }

@@ -7,9 +7,10 @@ import {
   cloudProviderFromPath,
   fileName,
 } from "../shared/cloud";
-import { resolveRunnableTarget } from "../shared/fences";
+import { findRunnableFences, resolveRunnableTarget } from "../shared/fences";
+import { DEFAULT_KEYBINDINGS } from "../shared/keybindings";
 import { isFormattable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
-import { formatShortcutDisplay, matchesShortcut, parseShortcut } from "../shared/shortcut";
+import { formatShortcutDisplay, matchesKeybinding } from "../shared/shortcut";
 import { extractSymbols } from "../shared/symbols";
 import { formatStats } from "../shared/templates";
 import type {
@@ -19,6 +20,7 @@ import type {
   CloudStatus,
   DocKind,
   EditorOptions,
+  Keybindings,
   MenuAction,
   Opened,
   Settings,
@@ -26,7 +28,7 @@ import type {
   Workspace,
 } from "../shared/types";
 import { copyText } from "./clipboard";
-import { createEditor, EDITOR_COMMANDS, type ScratchEditor } from "./editor";
+import { createEditor, EDITOR_COMMANDS, type JumpStatus, type ScratchEditor } from "./editor";
 import { MarkdownPreview } from "./markdown-preview";
 import { Output, useRuns } from "./output";
 import { Palette, type PaletteCommand, type PaletteInitialMode } from "./palette";
@@ -34,6 +36,7 @@ import {
   errorMessage,
   onCloud,
   onCloudChanged,
+  onKeybindings,
   onMenuAction,
   onPrepareClose,
   onSettings,
@@ -105,8 +108,10 @@ const cloudButton = (
   workspace: Workspace,
   syncing: boolean,
   provider?: CloudProvider,
+  shortcut?: string,
 ) => {
   const name = cloudLabel(provider);
+  const suffix = shortcut ? ` (${shortcut})` : "";
   if (status === "connecting") {
     return {
       state: "connecting",
@@ -121,8 +126,8 @@ const cloudButton = (
     };
   }
   return workspace === "cloud"
-    ? { state: "cloud", label: "Back to the local file (⇧⌘D)" }
-    : { state: "local", label: `Open the ${name} file (⇧⌘D)` };
+    ? { state: "cloud", label: `Back to the local file${suffix}` }
+    : { state: "local", label: `Open the ${name} file${suffix}` };
 };
 
 function App() {
@@ -133,6 +138,8 @@ function App() {
   const shownPath = useRef<string>(undefined);
   const [shownFilePath, setShownFilePath] = useState<string>();
   const settingsRef = useRef<Settings>(undefined);
+  const keybindingsRef = useRef<Keybindings>(DEFAULT_KEYBINDINGS);
+  const [keybindings, setKeybindings] = useState<Keybindings>(DEFAULT_KEYBINDINGS);
   /** Where Cmd+, goes back to and what the cloud button switches away from. */
   const workspaceRef = useRef<Workspace>("local");
   /** Each workspace's file last shown, to keep it if it has unsaved edits. */
@@ -146,7 +153,9 @@ function App() {
   const closingRef = useRef(false);
   const [closing, setClosing] = useState(false);
   const settingsPath = useRef<string>(undefined);
+  const keybindingsFilePathRef = useRef<string>(undefined);
   const [settingsFilePath, setSettingsFilePath] = useState<string>();
+  const [keybindingsFilePath, setKeybindingsFilePath] = useState<string>();
   const [kind, setKind] = useState<DocKind>("local");
   const [workspace, setWorkspace] = useState<Workspace>("local");
   const [cloud, setCloud] = useState<CloudStatus>("off");
@@ -157,6 +166,7 @@ function App() {
   const [toast, setToast] = useState<string>();
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [selectionStats, setSelectionStats] = useState<string>();
+  const [jumpStatus, setJumpStatus] = useState<JumpStatus | null>(null);
   const [fatal, setFatal] = useState<string>();
   const [paletteMode, setPaletteMode] = useState<PaletteInitialMode | null>(null);
   const paletteModeRef = useRef<PaletteInitialMode | null>(null);
@@ -176,6 +186,8 @@ function App() {
     text: "",
   });
   const zoomDeltaRef = useRef(0);
+  const wordWrapOverrideRef = useRef<boolean | undefined>(undefined);
+  const [wordWrapActive, setWordWrapActive] = useState(true);
   const checkSeqRef = useRef(0);
   const themeSeqRef = useRef(0);
   /** Last Markdown fence index run per document, for runOnSave while output is open. */
@@ -200,8 +212,9 @@ function App() {
     previewTimerRef.current = setTimeout(() => setPreviewText(text), 60);
   };
 
-  const zoomedOptions = (base: EditorOptions): EditorOptions => {
-    if (!zoomDeltaRef.current) return base;
+  const effectiveOptions = (base: EditorOptions): EditorOptions => {
+    const wordWrap = wordWrapOverrideRef.current ?? base.wordWrap;
+    if (!zoomDeltaRef.current) return wordWrap === base.wordWrap ? base : { ...base, wordWrap };
     const min = Math.min(8, base.fontSize);
     const max = Math.max(48, base.fontSize);
     const fontSize = Math.max(
@@ -209,7 +222,18 @@ function App() {
       Math.min(max, Math.round((base.fontSize + zoomDeltaRef.current) * 10) / 10),
     );
     const lineHeight = Math.max(8, Math.round(base.lineHeight * (fontSize / base.fontSize)));
-    return { ...base, fontSize, lineHeight };
+    return { ...base, fontSize, lineHeight, wordWrap };
+  };
+
+  const toggleWordWrap = () => {
+    const base = settingsRef.current?.editor;
+    if (!base || !editor.current) return;
+    const current = wordWrapOverrideRef.current ?? base.wordWrap;
+    const nextWrap = !current;
+    wordWrapOverrideRef.current = nextWrap;
+    setWordWrapActive(nextWrap);
+    void editor.current.setOptions(effectiveOptions(base));
+    flash(nextWrap ? "Word wrap on" : "Word wrap off");
   };
 
   const applyZoom = (delta: number | "reset") => {
@@ -225,7 +249,7 @@ function App() {
             Math.min(max, Math.round((base.fontSize + zoomDeltaRef.current + delta) * 10) / 10),
           );
     zoomDeltaRef.current = Math.round((nextSize - base.fontSize) * 10) / 10;
-    const next = zoomedOptions(base);
+    const next = effectiveOptions(base);
     void editor.current.setOptions(next);
     flash(
       delta === "reset" ? `Font size reset (${next.fontSize} px)` : `Font size ${next.fontSize} px`,
@@ -243,7 +267,13 @@ function App() {
     ) {
       return;
     }
-    if (path !== shownPath.current || kindRef.current === "settings") return;
+    if (
+      path !== shownPath.current ||
+      kindRef.current === "settings" ||
+      kindRef.current === "keybindings"
+    ) {
+      return;
+    }
     const target = resolveRunnableTarget(
       path,
       content,
@@ -300,6 +330,7 @@ function App() {
     const paths = [
       shownPath.current,
       settingsPath.current,
+      keybindingsFilePathRef.current,
       ...Object.values(lastPath.current),
     ].filter((path): path is string => path !== undefined);
     const retained = saver.retain(paths);
@@ -311,17 +342,32 @@ function App() {
     rpc.send.retainDocuments({ paths: retained });
   };
 
-  const show = async ({ doc, settings, error, notice, cloud, cloudChange }: Opened) => {
+  const show = async ({
+    doc,
+    settings,
+    keybindings: nextKb,
+    keybindingsError,
+    error,
+    notice,
+    cloud,
+    cloudChange,
+  }: Opened) => {
     if (doc.kind === "settings") {
       settingsPath.current = doc.path;
       setSettingsFilePath(doc.path);
+    } else if (doc.kind === "keybindings") {
+      keybindingsFilePathRef.current = doc.path;
+      setKeybindingsFilePath(doc.path);
     }
     kindRef.current = doc.kind;
     setKind(doc.kind);
     shownPath.current = doc.path;
     setShownFilePath(doc.path);
     settingsRef.current = settings;
-    if (doc.kind !== "settings") {
+    keybindingsRef.current = nextKb;
+    setKeybindings(nextKb);
+    setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
+    if (doc.kind === "local" || doc.kind === "cloud") {
       workspaceRef.current = doc.kind;
       setWorkspace(doc.kind);
       lastPath.current[doc.kind] = doc.path;
@@ -330,19 +376,22 @@ function App() {
     setActiveCloudProvider(
       doc.kind === "cloud" ? (cloudProviderFromPath(doc.path) ?? cloud.provider) : cloud.provider,
     );
-    setError(notice ?? error ?? cloud.error);
+    setError(notice ?? error ?? keybindingsError ?? cloud.error);
     setPendingCloudChange(cloudChange);
     saver.configure(autoSaveFor(settings, doc.kind));
     // Unsaved text from before a switch wins over the file's.
     const content = saver.show(doc.path, doc.content);
-    if (editor.current) editor.current.open(doc.path, content);
-    else {
+    if (editor.current) {
+      editor.current.open(doc.path, content);
+      editor.current.setKeybindings(nextKb);
+    } else {
       if (!editorEl.current) return;
       editor.current = await createEditor(
         editorEl.current,
         { path: doc.path, content },
-        settings.editor,
+        effectiveOptions(settings.editor),
         settings.theme,
+        nextKb,
         {
           change: (changedPath, src) => {
             saver.change(changedPath, src);
@@ -357,6 +406,7 @@ function App() {
             setSelectionStats(selected ? formatStats(selected, true) : undefined);
           },
           formatError: (message) => setError(message),
+          jumpStatus: (status) => setJumpStatus(status),
         },
       );
     }
@@ -364,7 +414,7 @@ function App() {
     const latest = settingsRef.current;
     if (latest && latest !== settings) {
       editor.current.setTheme(latest.theme);
-      void editor.current.setOptions(zoomedOptions(latest.editor));
+      void editor.current.setOptions(effectiveOptions(latest.editor));
     }
     saver.track(doc.path, editor.current.source());
     if (previewOpenRef.current) {
@@ -373,7 +423,7 @@ function App() {
     retainDocuments();
   };
 
-  /** Open a workspace's file or settings.json; a failed switch stays put. */
+  /** Open a workspace's file, settings.json, or keybindings.json; a failed switch stays put. */
   const switchTo = (next: DocKind, filename?: string, provider?: CloudProvider): Promise<void> => {
     if (switching.current || closingRef.current) return switchPending.current;
     const task = async () => {
@@ -382,7 +432,8 @@ function App() {
         // Autosave on: land pending edits (and so settings changes) first.
         // Autosave off: nothing is written; unsaved edits stay in the editor.
         await saver.autoSaveNow();
-        const previous = next === "settings" ? undefined : lastPath.current[next];
+        const previous =
+          next === "settings" || next === "keybindings" ? undefined : lastPath.current[next];
         const keep = filename
           ? next === "cloud" &&
             saver
@@ -444,8 +495,8 @@ function App() {
     if (closingRef.current || switching.current || !editor.current) return;
     const oldPath = shownPath.current;
     if (!oldPath) return;
-    if (kindRef.current === "settings") {
-      setError("settings.json cannot be renamed.");
+    if (kindRef.current === "settings" || kindRef.current === "keybindings") {
+      setError(`${fileName(oldPath)} cannot be renamed.`);
       return;
     }
     const trimmed = newFilename.trim();
@@ -463,7 +514,7 @@ function App() {
       saver.rename(oldPath, doc.path, doc.content);
       shownPath.current = doc.path;
       setShownFilePath(doc.path);
-      if (doc.kind !== "settings") lastPath.current[doc.kind] = doc.path;
+      if (doc.kind === "local" || doc.kind === "cloud") lastPath.current[doc.kind] = doc.path;
       if (previewOpenRef.current) setPreviewText(editor.current.text());
       retainDocuments();
       setError(undefined);
@@ -480,7 +531,7 @@ function App() {
     if (closingRef.current) return;
     const path = shownPath.current;
     if (!path || !editor.current) return;
-    if (kindRef.current === "settings") {
+    if (kindRef.current === "settings" || kindRef.current === "keybindings") {
       setError(`${fileName(path)} doesn't run: only .${RUNNABLE_EXTENSIONS.join(", .")} files do.`);
       return;
     }
@@ -503,6 +554,36 @@ function App() {
       return;
     }
     setError(`${fileName(path)} doesn't run: only .${RUNNABLE_EXTENSIONS.join(", .")} files do.`);
+  };
+
+  /** Run every runnable JS/TS fenced code block in the open Markdown document sequentially. */
+  const runAllBlocksShown = () => {
+    if (closingRef.current) return;
+    const path = shownPath.current;
+    if (!path || !editor.current) return;
+    if (
+      kindRef.current === "settings" ||
+      kindRef.current === "keybindings" ||
+      languageForPath(path) !== "markdown"
+    ) {
+      setError("Run all code blocks is only available in Markdown (.md / .mdx) files.");
+      return;
+    }
+    const fences = findRunnableFences(editor.current.text());
+    if (!fences.length) {
+      setError("No runnable JS/TS code blocks in this Markdown file.");
+      return;
+    }
+    setError(undefined);
+    void runs.startAll(
+      path,
+      fences.map((fence) => ({
+        code: fence.code,
+        ext: fence.ext,
+        lang: fence.lang,
+        startLine: fence.startLine,
+      })),
+    );
   };
 
   const closeThemes = (revert = true) => {
@@ -578,7 +659,8 @@ function App() {
     const path = shownPath.current;
     const ed = settingsRef.current?.editor;
     if (!path || !ed) return;
-    const isJsonFile = kindRef.current === "settings" || /\.json$/i.test(path);
+    const isJsonFile =
+      kindRef.current === "settings" || kindRef.current === "keybindings" || /\.json$/i.test(path);
     const selected = editor.current.selectionText();
     if (selected) {
       if (isJsonFile || !isFormattable(path)) {
@@ -666,8 +748,8 @@ function App() {
     if (closingRef.current || !editor.current) return;
     const path = shownPath.current;
     if (!path) return;
-    if (kindRef.current === "settings") {
-      setError("settings.json is checked automatically on save.");
+    if (kindRef.current === "settings" || kindRef.current === "keybindings") {
+      setError(`${fileName(path)} is checked automatically on save.`);
       return;
     }
     const seq = ++checkSeqRef.current;
@@ -696,10 +778,21 @@ function App() {
     return switchTo(kindRef.current === "settings" ? workspaceRef.current : "settings");
   };
 
+  const toggleKeybindings = () => {
+    setPaletteMode(null);
+    closeThemes(true);
+    return switchTo(kindRef.current === "keybindings" ? workspaceRef.current : "keybindings");
+  };
+
   const togglePreview = () => {
     if (closingRef.current) return;
     const path = shownPath.current;
-    if (kindRef.current === "settings" || !path || languageForPath(path) !== "markdown") {
+    if (
+      kindRef.current === "settings" ||
+      kindRef.current === "keybindings" ||
+      !path ||
+      languageForPath(path) !== "markdown"
+    ) {
       flash("Markdown preview is available for .md / .mdx files");
       return;
     }
@@ -780,11 +873,23 @@ function App() {
       case "open-themes":
         openThemes();
         break;
+      case "open-keybindings":
+        void toggleKeybindings();
+        break;
       case "toggle-cloud":
         pressCloud();
         break;
       case "toggle-preview":
         togglePreview();
+        break;
+      case "toggle-word-wrap":
+        toggleWordWrap();
+        break;
+      case "run-code":
+        runShown();
+        break;
+      case "run-all-blocks":
+        runAllBlocksShown();
         break;
       case "copy-all":
         copyAll();
@@ -888,103 +993,40 @@ function App() {
     });
     switchPending.current = startup;
 
-    // App-level shortcuts caught before CodeMirror or WKWebView handles them.
+    // App-level shortcuts read dynamically from keybindings.json before CodeMirror or WKWebView handles them.
     const onKey = (e: KeyboardEvent) => {
       if (closingRef.current) return;
-      const lower = e.key.toLowerCase();
-      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === ",") {
+      const kb = keybindingsRef.current;
+      const hit = (action: () => void) => {
         e.preventDefault();
         e.stopPropagation();
-        void toggleSettings();
-        return;
+        action();
+      };
+      if (matchesKeybinding(kb["settings.open"], e)) return hit(() => void toggleSettings());
+      if (matchesKeybinding(kb["file.switch"], e)) return hit(() => openPalette("files"));
+      if (matchesKeybinding(kb["palette.commands"], e)) return hit(() => openPalette("commands"));
+      if (matchesKeybinding(kb["palette.symbols"], e)) return hit(() => openPalette("symbols"));
+      if (matchesKeybinding(kb["view.markdownPreview"], e)) return hit(() => togglePreview());
+      if (matchesKeybinding(kb["view.toggleWordWrap"], e)) return hit(() => toggleWordWrap());
+      if (matchesKeybinding(kb["workspace.toggleCloud"], e)) {
+        if (cloudRef.current !== "off") return hit(() => pressCloud());
       }
-      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lower === "p") {
-        e.preventDefault();
-        e.stopPropagation();
-        openPalette("files");
-        return;
-      }
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "p") {
-        e.preventDefault();
-        e.stopPropagation();
-        openPalette("commands");
-        return;
-      }
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "o") {
-        e.preventDefault();
-        e.stopPropagation();
-        openPalette("symbols");
-        return;
-      }
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "v") {
-        e.preventDefault();
-        e.stopPropagation();
-        togglePreview();
-        return;
-      }
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "d") {
-        if (cloudRef.current !== "off") {
-          e.preventDefault();
-          e.stopPropagation();
-          pressCloud();
-          return;
-        }
-      }
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "c") {
-        e.preventDefault();
-        e.stopPropagation();
-        copyAll();
-        return;
-      }
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "t") {
-        e.preventDefault();
-        e.stopPropagation();
-        openThemes();
-        return;
-      }
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "f") {
-        e.preventDefault();
-        e.stopPropagation();
-        void formatShown();
-        return;
-      }
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "k") {
-        e.preventDefault();
-        e.stopPropagation();
-        void checkShown();
-        return;
-      }
-      if (e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "=" || e.key === "+")) {
-        e.preventDefault();
-        e.stopPropagation();
-        applyZoom(1);
-        return;
-      }
-      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "-") {
-        e.preventDefault();
-        e.stopPropagation();
-        applyZoom(-1);
-        return;
-      }
-      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "0") {
-        e.preventDefault();
-        e.stopPropagation();
-        applyZoom("reset");
-        return;
-      }
+      if (matchesKeybinding(kb["file.copyAll"], e)) return hit(() => copyAll());
+      if (matchesKeybinding(kb["settings.theme"], e)) return hit(() => openThemes());
+      if (matchesKeybinding(kb["run.format"], e)) return hit(() => void formatShown());
+      if (matchesKeybinding(kb["run.check"], e)) return hit(() => void checkShown());
+      if (matchesKeybinding(kb["view.zoomIn"], e)) return hit(() => applyZoom(1));
+      if (matchesKeybinding(kb["view.zoomOut"], e)) return hit(() => applyZoom(-1));
+      if (matchesKeybinding(kb["view.zoomReset"], e)) return hit(() => applyZoom("reset"));
       if (paletteModeRef.current !== null || themeOpenRef.current) return;
-      // Before the editor sees it: Cmd+Enter would otherwise insert a line.
-      const run = settingsRef.current?.runShortcut;
-      if (run && matchesShortcut(parseShortcut(run), e)) {
-        e.preventDefault();
-        e.stopPropagation();
-        runShown();
-      }
+      // Before the editor sees it: Cmd+Enter or Opt+R would otherwise insert characters.
+      if (matchesKeybinding(kb["run.allBlocks"], e)) return hit(() => runAllBlocksShown());
+      if (matchesKeybinding(kb["run.code"], e)) return hit(() => runShown());
     };
     const autoSave = () => void saver.autoSaveNow();
     const onFocus = () => {
       if (kindRef.current === "cloud") rpc.send.checkCloud({});
-      // Summoning panqe with toggleShortcut should let the user type immediately.
+      // Summoning panqe with window.toggle should let the user type immediately.
       if (paletteModeRef.current !== null || themeOpenRef.current) return;
       const active = document.activeElement;
       if (
@@ -1004,10 +1046,21 @@ function App() {
       if (settingsRef.current?.editor.fontSize !== settings.editor.fontSize) {
         zoomDeltaRef.current = 0;
       }
+      if (settingsRef.current?.editor.wordWrap !== settings.editor.wordWrap) {
+        wordWrapOverrideRef.current = undefined;
+      }
       settingsRef.current = settings;
+      setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
       saver.configure(autoSaveFor(settings, kindRef.current));
       editor.current?.setTheme(settings.theme);
-      void editor.current?.setOptions(zoomedOptions(settings.editor));
+      void editor.current?.setOptions(effectiveOptions(settings.editor));
+    });
+    const stopKeybindings = onKeybindings(({ keybindings: nextKb, error }) => {
+      setError(error);
+      if (error) return;
+      keybindingsRef.current = nextKb;
+      setKeybindings(nextKb);
+      editor.current?.setKeybindings(nextKb);
     });
     const stopCloud = onCloud(({ status, provider, error }) => {
       setCloudStatus(status);
@@ -1056,6 +1109,7 @@ function App() {
       stopToggle();
       stopMenu();
       stopSettings();
+      stopKeybindings();
       stopCloud();
       stopCloudChanged();
       window.removeEventListener("keydown", onKey, true);
@@ -1066,11 +1120,25 @@ function App() {
   }, []);
 
   const inSettings = kind === "settings";
+  const inKeybindings = kind === "keybindings";
+  const inConfig = inSettings || inKeybindings;
+  const activeConfigPath = inSettings
+    ? settingsFilePath
+    : inKeybindings
+      ? keybindingsFilePath
+      : undefined;
   const isMarkdownFile =
-    !inSettings && !!shownFilePath && languageForPath(shownFilePath) === "markdown";
+    !inConfig && !!shownFilePath && languageForPath(shownFilePath) === "markdown";
   const isMdxFile = isMarkdownFile && !!shownFilePath && /\.mdx$/i.test(shownFilePath);
   const previewVisible = previewOpen && isMarkdownFile;
-  const cloudShown = cloudButton(cloud, workspace, cloudSyncing, cloudProvider);
+  const kbBadge = (id: keyof Keybindings) => formatShortcutDisplay(keybindings[id]) || undefined;
+  const cloudShown = cloudButton(
+    cloud,
+    workspace,
+    cloudSyncing,
+    cloudProvider,
+    kbBadge("workspace.toggleCloud"),
+  );
   const canReloadCloud =
     !!pendingCloudChange && pendingCloudChange.path === shownPath.current && !closing;
   const dirtyNames = new Set(
@@ -1081,7 +1149,9 @@ function App() {
           ? cloudProvider
             ? path.startsWith(`${CLOUD_ROOT}/${cloudProvider}/`)
             : path.startsWith(`${CLOUD_ROOT}/`)
-          : !path.startsWith(`${CLOUD_ROOT}/`) && path !== settingsPath.current,
+          : !path.startsWith(`${CLOUD_ROOT}/`) &&
+            path !== settingsPath.current &&
+            path !== keybindingsFilePathRef.current,
       )
       .map(fileName),
   );
@@ -1091,7 +1161,6 @@ function App() {
     [symbolSnapshot],
   );
 
-  const runShortcutDisplay = formatShortcutDisplay(settingsRef.current?.runShortcut ?? "opt+r");
   const isRunning = !!runs.run && !runs.run.exit && !runs.run.failed;
 
   const paletteCommands: PaletteCommand[] = [
@@ -1099,14 +1168,14 @@ function App() {
       id: "settings:theme",
       label: "settings: change theme",
       keywords: "theme color overload appearance",
-      shortcut: "⇧⌘T",
+      shortcut: kbBadge("settings.theme"),
       run: () => openThemes(),
     },
     {
       id: "settings:open",
       label: "settings: open",
       keywords: "config preferences json",
-      shortcut: "⌘,",
+      shortcut: kbBadge("settings.open"),
       current: inSettings,
       currentLabel: "open",
       run: () => {
@@ -1115,10 +1184,21 @@ function App() {
       },
     },
     {
+      id: "settings:keybindings",
+      label: "settings: open keybindings",
+      keywords: "shortcuts hotkeys keymap json",
+      current: inKeybindings,
+      currentLabel: "open",
+      run: () => {
+        setPaletteMode(null);
+        void toggleKeybindings();
+      },
+    },
+    {
       id: "run:code",
       label: "run: code",
       keywords: "execute bun script test",
-      shortcut: runShortcutDisplay || undefined,
+      shortcut: kbBadge("run.code"),
       run: () => {
         setPaletteMode(null);
         runShown();
@@ -1126,10 +1206,21 @@ function App() {
       },
     },
     {
+      id: "run:all-blocks",
+      label: "run: all code blocks",
+      keywords: "execute markdown md mdx embed fences test",
+      shortcut: kbBadge("run.allBlocks"),
+      run: () => {
+        setPaletteMode(null);
+        runAllBlocksShown();
+        editor.current?.focus();
+      },
+    },
+    {
       id: "run:format",
       label: "run: format",
       keywords: "bun fmt pretty print json markdown",
-      shortcut: "⇧⌘F",
+      shortcut: kbBadge("run.format"),
       run: () => {
         setPaletteMode(null);
         void formatShown();
@@ -1140,7 +1231,7 @@ function App() {
       id: "run:check",
       label: "run: check",
       keywords: "typecheck typescript diagnostics bun check",
-      shortcut: "⇧⌘K",
+      shortcut: kbBadge("run.check"),
       run: () => {
         setPaletteMode(null);
         void checkShown();
@@ -1181,14 +1272,14 @@ function App() {
       id: "file:switch",
       label: "file: switch",
       keywords: "open quick file",
-      shortcut: "⌘P",
+      shortcut: kbBadge("file.switch"),
       run: () => {},
     },
     {
       id: "file:save",
       label: "file: save",
       keywords: "write disk upload",
-      shortcut: "⌘S",
+      shortcut: kbBadge("file.save"),
       run: () => {
         setPaletteMode(null);
         if (!closingRef.current) void saver.save(true);
@@ -1199,7 +1290,7 @@ function App() {
       id: "file:copy-all",
       label: "file: copy all",
       keywords: "clipboard document",
-      shortcut: "⇧⌘C",
+      shortcut: kbBadge("file.copyAll"),
       run: () => {
         setPaletteMode(null);
         copyAll();
@@ -1210,7 +1301,7 @@ function App() {
       id: "workspace:local",
       label: "workspace: local",
       keywords: "disk folder scratch",
-      current: !inSettings && workspace === "local",
+      current: !inConfig && workspace === "local",
       currentLabel: "open",
       run: () => {
         setPaletteMode(null);
@@ -1221,7 +1312,7 @@ function App() {
       id: "workspace:r2",
       label: "workspace: r2",
       keywords: "cloudflare cloud s3 bucket",
-      current: !inSettings && workspace === "cloud" && cloudProvider === "r2",
+      current: !inConfig && workspace === "cloud" && cloudProvider === "r2",
       currentLabel: "open",
       run: () => switchCloudProvider("r2"),
     },
@@ -1229,7 +1320,7 @@ function App() {
       id: "workspace:gdrive",
       label: "workspace: gdrive",
       keywords: "google drive cloud",
-      current: !inSettings && workspace === "cloud" && cloudProvider === "gdrive",
+      current: !inConfig && workspace === "cloud" && cloudProvider === "gdrive",
       currentLabel: "open",
       run: () => switchCloudProvider("gdrive"),
     },
@@ -1239,7 +1330,7 @@ function App() {
             id: "workspace:toggle-cloud",
             label: "workspace: toggle local / cloud",
             keywords: "switch remote",
-            shortcut: "⇧⌘D",
+            shortcut: kbBadge("workspace.toggleCloud"),
             run: () => pressCloud(),
           } satisfies PaletteCommand,
         ]
@@ -1248,7 +1339,7 @@ function App() {
       id: "view:markdown-preview",
       label: "view: markdown preview",
       keywords: "render md mdx split preview",
-      shortcut: "⇧⌘V",
+      shortcut: kbBadge("view.markdownPreview"),
       current: previewVisible,
       currentLabel: "open",
       run: () => {
@@ -1258,17 +1349,50 @@ function App() {
       },
     },
     {
+      id: "view:toggle-word-wrap",
+      label: "view: toggle word wrap",
+      keywords: "line wrap soft wrap nowrap",
+      shortcut: kbBadge("view.toggleWordWrap"),
+      current: wordWrapActive,
+      currentLabel: "on",
+      run: () => {
+        setPaletteMode(null);
+        toggleWordWrap();
+        editor.current?.focus();
+      },
+    },
+    {
       id: "go:symbol",
       label: "go: symbol / outline",
       keywords: "heading function jump outline @",
-      shortcut: "⇧⌘O",
+      shortcut: kbBadge("palette.symbols"),
       run: () => {},
+    },
+    {
+      id: "editor:jump-forward",
+      label: "editor: jump to match (forward)",
+      keywords: "vim t motion sneak leap flash find",
+      shortcut: kbBadge("edit.jumpForward"),
+      run: () => {
+        setPaletteMode(null);
+        editor.current?.startJump("forward");
+      },
+    },
+    {
+      id: "editor:jump-backward",
+      label: "editor: jump to match (backward)",
+      keywords: "vim T motion sneak leap flash find",
+      shortcut: kbBadge("edit.jumpBackward"),
+      run: () => {
+        setPaletteMode(null);
+        editor.current?.startJump("backward");
+      },
     },
     {
       id: "view:zoom-in",
       label: "view: zoom in",
       keywords: "font size larger bigger",
-      shortcut: "⌘=",
+      shortcut: kbBadge("view.zoomIn"),
       run: () => {
         setPaletteMode(null);
         applyZoom(1);
@@ -1279,7 +1403,7 @@ function App() {
       id: "view:zoom-out",
       label: "view: zoom out",
       keywords: "font size smaller",
-      shortcut: "⌘-",
+      shortcut: kbBadge("view.zoomOut"),
       run: () => {
         setPaletteMode(null);
         applyZoom(-1);
@@ -1290,7 +1414,7 @@ function App() {
       id: "view:zoom-reset",
       label: "view: reset zoom",
       keywords: "font size default",
-      shortcut: "⌘0",
+      shortcut: kbBadge("view.zoomReset"),
       run: () => {
         setPaletteMode(null);
         applyZoom("reset");
@@ -1309,10 +1433,48 @@ function App() {
       },
     },
     {
+      id: "edit:sort-lines-asc",
+      label: "edit: sort lines ascending",
+      keywords: "order alphabetize a-z",
+      shortcut: kbBadge("edit.sortLines"),
+      run: () => {
+        setPaletteMode(null);
+        const changed = editor.current?.sortLines("asc");
+        flash(changed ? "Sorted lines (A→Z)" : "Lines already sorted");
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "edit:sort-lines-desc",
+      label: "edit: sort lines descending",
+      keywords: "order reverse z-a",
+      run: () => {
+        setPaletteMode(null);
+        const changed = editor.current?.sortLines("desc");
+        flash(changed ? "Sorted lines (Z→A)" : "Lines already sorted");
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "edit:dedupe-lines",
+      label: "edit: remove duplicate lines",
+      keywords: "unique deduplicate uniq",
+      run: () => {
+        setPaletteMode(null);
+        const removed = editor.current?.deduplicateLines() ?? 0;
+        flash(
+          removed > 0
+            ? `Removed ${removed} duplicate ${removed === 1 ? "line" : "lines"}`
+            : "No duplicate lines",
+        );
+        editor.current?.focus();
+      },
+    },
+    {
       id: "edit:wrap-fence",
       label: "edit: wrap in code block",
       keywords: "markdown fence backticks",
-      shortcut: "⇧⌘E",
+      shortcut: kbBadge("edit.wrapCodeBlock"),
       run: () => {
         setPaletteMode(null);
         editor.current?.wrapCodeBlock();
@@ -1323,7 +1485,7 @@ function App() {
       id: "edit:next-placeholder",
       label: "edit: next template placeholder",
       keywords: "template jump variable",
-      shortcut: "⇧⌘]",
+      shortcut: kbBadge("edit.nextPlaceholder"),
       run: () => {
         setPaletteMode(null);
         if (!editor.current?.jumpPlaceholder(true)) flash("No {{placeholders}} in file");
@@ -1334,7 +1496,7 @@ function App() {
       id: "edit:prev-placeholder",
       label: "edit: previous template placeholder",
       keywords: "template jump variable",
-      shortcut: "⇧⌘[",
+      shortcut: kbBadge("edit.prevPlaceholder"),
       run: () => {
         setPaletteMode(null);
         if (!editor.current?.jumpPlaceholder(false)) flash("No {{placeholders}} in file");
@@ -1345,7 +1507,7 @@ function App() {
       id: cmd.id,
       label: cmd.label,
       keywords: "codemirror",
-      shortcut: cmd.shortcut,
+      shortcut: cmd.id === "cm:toggle-comment" ? kbBadge("edit.toggleComment") : cmd.shortcut,
       run: () => {
         setPaletteMode(null);
         editor.current?.runCommand(cmd.id);
@@ -1367,10 +1529,10 @@ function App() {
     window.addEventListener("mouseup", up);
   };
 
-  const copySettingsPath = () => {
-    if (!settingsFilePath) return;
-    void copyText(settingsFilePath).then((ok) => {
-      if (ok) flash("Copied config path");
+  const copyConfigPath = () => {
+    if (!activeConfigPath) return;
+    void copyText(activeConfigPath).then((ok) => {
+      if (ok) flash(inKeybindings ? "Copied keybindings path" : "Copied config path");
     });
   };
 
@@ -1380,29 +1542,30 @@ function App() {
   } as CSSProperties;
 
   const currentDocName = kind === workspace && shownFilePath ? fileName(shownFilePath) : undefined;
+  const settingsShortcut = kbBadge("settings.open");
 
   return (
     <div
       className="app"
       data-output={runs.run ? "" : undefined}
-      data-header={inSettings && settingsFilePath ? "" : undefined}
+      data-header={inConfig && activeConfigPath ? "" : undefined}
       data-preview={previewVisible ? (previewFull ? "full" : "split") : undefined}
       style={appStyle}
     >
-      {inSettings && settingsFilePath && (
+      {inConfig && activeConfigPath && (
         <div
           className={cloud !== "off" ? "config-bar has-cloud" : "config-bar"}
           role="region"
           aria-label="Configuration file location"
         >
-          <span className="config-label">config</span>
+          <span className="config-label">{inKeybindings ? "keybindings" : "config"}</span>
           <button
             type="button"
             className="config-path"
-            title={`Click to copy config path: ${settingsFilePath}`}
-            onClick={copySettingsPath}
+            title={`Click to copy path: ${activeConfigPath}`}
+            onClick={copyConfigPath}
           >
-            {settingsFilePath}
+            {activeConfigPath}
           </button>
         </div>
       )}
@@ -1457,12 +1620,27 @@ function App() {
           </button>
         </div>
       )}
-      {!error && toast && (
+      {!error && jumpStatus && (
+        <p className="jump-pill" role="status">
+          <span className="jump-dir">{jumpStatus.direction === "forward" ? "t ›" : "T ‹"}</span>
+          <span className="jump-query">{jumpStatus.query || "type to jump…"}</span>
+          {jumpStatus.query && (
+            <span className={jumpStatus.count === 0 ? "jump-count none" : "jump-count"}>
+              {jumpStatus.count === 0
+                ? "no match"
+                : `${jumpStatus.activeIndex + 1}/${jumpStatus.count}`}
+            </span>
+          )}
+        </p>
+      )}
+      {!error && !jumpStatus && toast && (
         <p className="toast" role="status">
           {toast}
         </p>
       )}
-      {!error && !toast && selectionStats && <p className="stats">{selectionStats}</p>}
+      {!error && !jumpStatus && !toast && selectionStats && (
+        <p className="stats">{selectionStats}</p>
+      )}
       {cloud !== "off" && (
         <button
           disabled={closing}
@@ -1496,7 +1674,11 @@ function App() {
         className="icon-button cog"
         aria-label={inSettings ? "Back to file" : "Settings"}
         aria-pressed={inSettings}
-        title={inSettings ? "Back to file (⌘,)" : "Settings (⌘,)"}
+        title={
+          inSettings
+            ? `Back to file${settingsShortcut ? ` (${settingsShortcut})` : ""}`
+            : `Settings${settingsShortcut ? ` (${settingsShortcut})` : ""}`
+        }
         onClick={() => void toggleSettings()}
       >
         <CogIcon />
@@ -1550,7 +1732,7 @@ function App() {
         <Output
           run={runs.run}
           log={runs.log}
-          shortcut={settingsRef.current?.runShortcut ?? ""}
+          shortcut={keybindings["run.code"]}
           onStop={runs.stop}
           onClose={() => {
             runs.close();

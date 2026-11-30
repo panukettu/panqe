@@ -238,5 +238,27 @@ export const createR2 = (
         createHash("md5").update(content, "utf8").digest("hex")
       );
     },
+
+    rename: async (file: CloudFile, newName: string): Promise<CloudFile> => {
+      const slash = file.id.lastIndexOf("/");
+      const newKey = slash === -1 ? newName : `${file.id.slice(0, slash + 1)}${newName}`;
+      const pathSlash = file.path.lastIndexOf("/");
+      const newPath = pathSlash === -1 ? newName : `${file.path.slice(0, pathSlash + 1)}${newName}`;
+      if (newKey === file.id) return file;
+      const head = await send("HEAD", objectUrl(newKey));
+      if (head.ok) throw new Error(`"${newName}" already exists in Cloudflare R2.`);
+      if (head.status !== 404) throw new Error(`Cloudflare R2: ${await describe(head)}`);
+      const content = await (await checked("GET", objectUrl(file.id))).text();
+      const put = await send(
+        "PUT",
+        objectUrl(newKey),
+        { "content-type": file.mimeType, "if-none-match": "*" },
+        content,
+      );
+      if (put.status === 412) throw new Error(`"${newName}" already exists in Cloudflare R2.`);
+      if (!put.ok) throw new Error(`Cloudflare R2: ${await describe(put)}`);
+      await checked("DELETE", objectUrl(file.id));
+      return { id: newKey, mimeType: file.mimeType, path: newPath };
+    },
   };
 };

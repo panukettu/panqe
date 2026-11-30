@@ -137,5 +137,17 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
           },
         )
       ).md5Checksum ?? "",
+
+    rename: async (file: CloudFile, newName: string): Promise<CloudFile> => {
+      const pathSlash = file.path.lastIndexOf("/");
+      const newPath = pathSlash === -1 ? newName : `${file.path.slice(0, pathSlash + 1)}${newName}`;
+      if (newPath === file.path) return file;
+      await json<DriveFile>(`${FILES}/${file.id}?fields=${FIELDS}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: newName }),
+      });
+      return { ...file, path: newPath };
+    },
   };
 };

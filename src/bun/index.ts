@@ -39,6 +39,7 @@ import {
   openSettingsFile,
   plainFilename,
   readSettings,
+  renameLocalFile,
   scratchPath,
   settingsPath,
   updateThemeSetting,
@@ -195,11 +196,14 @@ process.on("exit", () => runner.stop());
 /** The browser sign-in in progress; a second click on the cloud starts over. */
 let signingIn: AbortController | undefined;
 
-const cloudState = async (error?: string): Promise<CloudState> => {
+const cloudState = async (
+  error?: string,
+  overrideProvider?: CloudProvider,
+): Promise<CloudState> => {
   const { settings } = await loadState();
-  if (!settings.cloud) return { status: "off" };
+  const provider = overrideProvider ?? settings.cloud?.provider;
+  if (!provider) return { status: "off" };
   await syncProviders();
-  const { provider } = settings.cloud;
   const status =
     provider === "r2"
       ? cloudStores.r2
@@ -214,7 +218,8 @@ const cloudState = async (error?: string): Promise<CloudState> => {
   return detail ? { status, provider, error: detail } : { status, provider };
 };
 
-const sendCloud = async (error?: string) => rpc.send.cloud(await cloudState(error));
+const sendCloud = async (error?: string, overrideProvider?: CloudProvider) =>
+  rpc.send.cloud(await cloudState(error, overrideProvider));
 
 /** A cloud call; a lost sign-in also turns the cloud button back to disconnected. */
 const withCloud = async <T>(task: () => Promise<T>): Promise<T> => {
@@ -223,24 +228,24 @@ const withCloud = async <T>(task: () => Promise<T>): Promise<T> => {
   } catch (error) {
     if (!(error instanceof SignedOutError)) throw error;
     const lost = `Google Drive sign-in expired or was revoked (${error.message}): click the cloud to sign in again.`;
-    await sendCloud(lost);
+    await sendCloud(lost, "gdrive");
     throw new Error(lost);
   }
 };
 
-const connectCloud = async () => {
+const connectCloud = async (requestedProvider?: CloudProvider) => {
   const { settings } = await loadState();
-  const provider = settings.cloud?.provider;
+  const provider = requestedProvider ?? settings.cloud?.provider;
   if (!provider) return;
   await syncProviders();
   if (provider === "r2") {
-    await sendCloud(cloudStores.r2 ? undefined : missingProviderMessage("r2"));
+    await sendCloud(cloudStores.r2 ? undefined : missingProviderMessage("r2"), "r2");
     return;
   }
   signingIn?.abort();
   const attempt = new AbortController();
   signingIn = attempt;
-  await sendCloud();
+  await sendCloud(undefined, "gdrive");
   let error: string | undefined;
   try {
     if (!auth) throw new Error(missingProviderMessage("gdrive"));
@@ -252,7 +257,7 @@ const connectCloud = async () => {
   // A newer click took over: it reports the outcome.
   if (signingIn !== attempt) return;
   signingIn = undefined;
-  await sendCloud(error);
+  await sendCloud(error, "gdrive");
 };
 
 let lastCheck = 0;
@@ -285,26 +290,49 @@ const applyWindowOptions = (settings: Settings) => {
   }
 };
 
-const openCloud = async (now: SettingsState, keep: boolean, filename?: string): Promise<Opened> => {
-  const location = now.settings.cloud;
+const resolveCloudLocation = (settings: Settings, providerOverride?: CloudProvider) => {
+  if (settings.cloud) {
+    return providerOverride ? { ...settings.cloud, provider: providerOverride } : settings.cloud;
+  }
+  if (!providerOverride) return undefined;
+  return {
+    provider: providerOverride,
+    workingDirectory: ".panqe",
+    defaultFilename: settings.local.defaultFilename,
+  };
+};
+
+const openCloud = async (
+  now: SettingsState,
+  keep: boolean,
+  filename?: string,
+  providerOverride?: CloudProvider,
+): Promise<Opened> => {
+  const location = resolveCloudLocation(now.settings, providerOverride);
   if (!location) throw new Error("Cloud storage isn't set up: add cloud to settings.json.");
   await syncProviders();
   const store = cloudFilesFor(location.provider);
   if (!store) throw new Error(missingProviderMessage(location.provider));
+  if (location.provider === "gdrive" && !(await auth?.connected().catch(() => false))) {
+    throw new Error("Google Drive isn't signed in yet: sign in first.");
+  }
   const configured = cloudPath(location);
   const configuredChanged = lastDefault.cloud !== undefined && lastDefault.cloud !== configured;
   const targetLocation = filename
     ? { ...location, defaultFilename: plainFilename(filename, "filename") }
     : location;
   const targetPath = cloudPath(targetLocation);
-  const sameDir = last.cloud !== undefined && dirname(last.cloud) === dirname(configured);
+  const lastProvider = last.cloud ? cloudProviderFromPath(last.cloud) : undefined;
+  const sameProvider = !providerOverride || lastProvider === location.provider;
+  const sameDir =
+    sameProvider && last.cloud !== undefined && dirname(last.cloud) === dirname(configured);
   let keepPath: string | undefined;
   let noticePath: string | undefined;
   if (filename) {
     keepPath = keep ? targetPath : undefined;
   } else if (!configuredChanged && last.cloud && sameDir) {
     keepPath = last.cloud;
-  } else if (keep && last.cloud) {
+  } else if (keep && last.cloud && sameProvider) {
     keepPath = last.cloud;
     noticePath = configured;
   }
@@ -324,7 +352,13 @@ const openCloud = async (now: SettingsState, keep: boolean, filename?: string): 
         ? cloudChangedNotice(doc.path)
         : undefined;
   const cloudChange = changed ? { path: doc.path, md5, content: doc.content } : undefined;
-  return { ...now, doc, cloud: await cloudState(), notice, ...(cloudChange && { cloudChange }) };
+  return {
+    ...now,
+    doc,
+    cloud: await cloudState(undefined, activeProvider),
+    notice,
+    ...(cloudChange && { cloudChange }),
+  };
 };
 
 const rpc = BrowserView.defineRPC<AppRPC>({
@@ -332,10 +366,14 @@ const rpc = BrowserView.defineRPC<AppRPC>({
   handlers: {
     requests: {
       confirmClose: ({ paths }) => dialogs.confirmClose(paths),
-      listFiles: async ({ kind }) => {
+      listFiles: async ({ kind, provider }) => {
         const now = await loadState();
         if (kind === "cloud") {
-          const location = now.settings.cloud;
+          const activeProvider =
+            provider ??
+            (last.cloud ? cloudProviderFromPath(last.cloud) : undefined) ??
+            now.settings.cloud?.provider;
+          const location = resolveCloudLocation(now.settings, activeProvider);
           if (!location) return { files: [] };
           await syncProviders();
           const store = cloudFilesFor(location.provider);
@@ -344,7 +382,30 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         }
         return { files: await listLocalFiles(now.settings.local.workingDirectory, home) };
       },
-      open: async ({ kind, keep, filename }) => {
+      renameFile: async ({ path, newFilename }) => {
+        const doc = openedDocuments.get(path);
+        if (!doc) throw new Error(`Not an open document: ${path}`);
+        if (doc.kind === "settings") throw new Error("settings.json cannot be renamed.");
+        const cleanName = plainFilename(newFilename, "filename");
+        let renamed: Doc;
+        if (doc.kind === "cloud") {
+          const provider = cloudProviderFromPath(path);
+          const store = cloudFilesFor(provider);
+          if (!store) throw new Error(`${cloudLabel(provider)} isn't available`);
+          renamed = await withCloud(() => store.rename(path, cleanName));
+        } else {
+          renamed = await renameLocalFile(path, cleanName);
+        }
+        openedDocuments.delete(path);
+        openedDocuments.set(renamed.path, { path: renamed.path, kind: renamed.kind });
+        if (current?.path === path) current = { path: renamed.path, kind: renamed.kind };
+        if (renamed.kind !== "settings" && last[renamed.kind] === path) {
+          last[renamed.kind] = renamed.path;
+        }
+        setTitle();
+        return { doc: renamed };
+      },
+      open: async ({ kind, keep, filename, provider }) => {
         const now = await loadState();
         // The first open comes from the loaded page, so the WKWebView exists by now.
         applyFrameRate(now.settings.fullFrameRate);
@@ -357,7 +418,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             cloud: await cloudState(),
           };
         } else if (kind === "cloud") {
-          opened = await openCloud(now, !!keep, filename);
+          opened = await openCloud(now, !!keep, filename, provider);
         } else {
           const configured = scratchPath(now.settings, home);
           const configuredChanged =
@@ -444,7 +505,15 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           console.error(`could not open ${EDITOR_OPTIONS_URL}`);
         }
       },
-      connectCloud: () => void connectCloud(),
+      openExternal: ({ url }) => {
+        if (!/^https?:\/\//i.test(url)) return;
+        if (!Utils.openExternal(url)) console.error(`could not open ${url}`);
+      },
+      toggleFloat: () => {
+        alwaysOnTop = !alwaysOnTop;
+        win.setAlwaysOnTop(alwaysOnTop);
+      },
+      connectCloud: ({ provider }) => void connectCloud(provider),
       checkCloud: () => void checkCloud(),
       cloudLoaded: ({ path, md5 }) => cloudFilesFor(cloudProviderFromPath(path))?.loaded(path, md5),
       stopRun: () => runner.stop(),
@@ -456,8 +525,11 @@ setInterval(() => void checkCloud(), CLOUD_POLL_MS);
 
 const MENU_ACTIONS = new Set<MenuAction>([
   "open-palette",
+  "open-commands",
+  "open-symbols",
   "open-themes",
   "toggle-cloud",
+  "toggle-preview",
   "copy-all",
   "format",
   "check-code",
@@ -488,6 +560,9 @@ ApplicationMenu.setApplicationMenu([
     label: "File",
     submenu: [
       { label: "Switch File…", action: "open-palette", accelerator: "p" },
+      { label: "Command Palette…", action: "open-commands", accelerator: "Shift+p" },
+      { label: "Go to Symbol…", action: "open-symbols", accelerator: "Shift+o" },
+      { type: "separator" },
       { label: "Switch Local / Cloud", action: "toggle-cloud", accelerator: "Shift+d" },
     ],
   },
@@ -512,6 +587,7 @@ ApplicationMenu.setApplicationMenu([
   {
     label: "Window",
     submenu: [
+      { label: "Toggle Markdown Preview", action: "toggle-preview", accelerator: "Shift+v" },
       { label: "Switch Theme…", action: "open-themes", accelerator: "Shift+t" },
       { type: "separator" },
       { label: "Zoom In", action: "zoom-in", accelerator: "=" },

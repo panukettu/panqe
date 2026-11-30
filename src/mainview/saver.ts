@@ -165,6 +165,21 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
       report();
       schedule();
     },
+    /** Re-key a tracked document after a rename, preserving its dirty/saved version state. */
+    rename: (oldPath: string, newPath: string, diskContent?: string) => {
+      const file = files.get(oldPath);
+      if (!file) return;
+      files.delete(oldPath);
+      if (diskContent !== undefined && !isDirty(oldPath)) file.saved = diskContent;
+      files.set(newPath, file);
+      if (shown === oldPath) shown = newPath;
+      const pending = pendingAuto.get(oldPath);
+      if (pending) {
+        pendingAuto.delete(oldPath);
+        pendingAuto.set(newPath, pending);
+      }
+      report(true);
+    },
     /** Release obsolete clean files, keeping unsaved or in-flight documents alive. */
     retain: (paths: Iterable<string>) => {
       const keep = new Set(paths);

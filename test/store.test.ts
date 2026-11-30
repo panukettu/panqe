@@ -11,6 +11,7 @@ import {
   openSettingsFile,
   parseSettings,
   readSettings,
+  renameLocalFile,
   scratchPath,
   SETTINGS_SCHEMA_URL,
   settingsPath,
@@ -345,6 +346,19 @@ describe("openDoc", () => {
     await utimes(newer, 2000, 2000);
     expect(await listLocalFiles("~/notes", home)).toEqual(["newer.ts", "older.md"]);
     expect(await listLocalFiles("~/missing", home)).toEqual([]);
+  });
+  test("renameLocalFile renames in place and refuses to overwrite an existing file", async () => {
+    const dir = join(home, "ren");
+    await mkdir(dir, { recursive: true });
+    const oldPath = join(dir, "a.md");
+    const existing = join(dir, "taken.md");
+    await Bun.write(oldPath, "hello");
+    await Bun.write(existing, "keep");
+    await expect(renameLocalFile(oldPath, "taken.md")).rejects.toThrow("already exists");
+    const renamed = await renameLocalFile(oldPath, "b.mdx");
+    expect(renamed).toEqual({ kind: "local", path: join(dir, "b.mdx"), content: "hello" });
+    expect(await Bun.file(oldPath).exists()).toBe(false);
+    expect(await Bun.file(renamed.path).text()).toBe("hello");
   });
 });
 

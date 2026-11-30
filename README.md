@@ -8,7 +8,7 @@ Electrobun 2 desktop app: Bun main process plus the system WebView (WKWebView on
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.1.1` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.1.2` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 
@@ -108,13 +108,17 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 
 ## Scratchbook & prompt templating
 
-- **Quick file switcher (`Cmd+P`):** switch between files in the active workspace's `workingDirectory` (local or cloud) or type a new filename to create one on the spot.
+- **Quick file switcher & Command Palette (`Cmd+P` / `Cmd+Shift+P`):** `Cmd+P` switches between or creates files in the active workspace (`local`, `r2`, or `gdrive`). Typing `>` (or pressing `Cmd+Shift+P`) opens the unified command palette with all panqe actionables (`settings`, `run`, `file: create`, `file: rename`, `workspace: local/r2/gdrive`, `view: markdown preview`, …) and CodeMirror editor actions, with keybindings shown alongside active indicators.
+- **Go to Symbol / Outline (`Cmd+Shift+O` or `@` in palette):** jump to Markdown headings & code blocks, JS/TS functions/classes/types/tests, or JSON keys.
+- **Markdown preview (`Cmd+Shift+V`):** live split or full-width preview for `.md` / `.mdx` files with GFM tables, task lists, `{{placeholder}}` pills, and inline **Run** buttons on runnable JS/TS fences.
+- **Collapsible test output:** `bun:test` runs render a green/red collapsible summary panel (e.g. `2/2`) with single-line test items that expand to show failure diffs and stack excerpts (plus a `raw` toggle).
+- **Code folding (`Opt+Cmd+[` / `Opt+Cmd+]`):** collapse and expand functions, JSON objects, and Markdown sections via subtle hover-revealed fold gutter chevrons or Command Palette fold actions.
 - **Theme switcher (`Cmd+Shift+T`):** search and live-preview all 24 Overload themes; `Enter` persists to `settings.json`, `Esc` reverts.
-- **Format & type-check (`Cmd+Shift+F` / `Cmd+Shift+K`):** `Cmd+Shift+F` formats `.md` (including embedded code blocks), `.ts`/`.js`/`.tsx`/`.jsx`, `.json`/`.jsonc`, `.css`, `.html`, `.yaml` via `bun fmt` (and pretty-prints JSON selections); `Cmd+Shift+K` runs `bun check` on JS/TS files and embedded Markdown code blocks with line numbers mapped back to the `.md` file.
+- **Format & type-check (`Cmd+Shift+F` / `Cmd+Shift+K`):** `Cmd+Shift+F` formats `.md`/`.mdx` (including embedded code blocks), `.ts`/`.js`/`.tsx`/`.jsx`, `.json`/`.jsonc`, `.css`, `.html`, `.yaml` via `bun fmt` (and pretty-prints JSON selections); `Cmd+Shift+K` runs `bun check` on JS/TS files and embedded Markdown code blocks with line numbers mapped back to the `.md` file.
 - **Font size zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`):** temporarily scale editor font size and line height proportionally, or reset to `settings.json`.
 - **Template placeholders (`{{name}}`):** subtly highlighted in Markdown and plaintext; press `Cmd+Shift+]` / `Cmd+Shift+[` (or `Alt+Tab` / `Alt+Shift+Tab`) to jump to and select the next/previous placeholder.
 - **Prompt helpers:** `Cmd+Shift+C` copies the whole document without changing your selection (with word/char stats); `Cmd+Shift+E` wraps the selection in a fenced code block; selecting text in Markdown and typing `` ` `` wraps it in inline code.
-- **Window behavior:** window position and size persist across launches. Optional top-level settings `alwaysOnTop` (also in `Window → Toggle Float on Top`) and `allWorkspaces` let panqe float above other windows and follow you across macOS Spaces.
+- **Window behavior:** window position and size persist across launches. Optional top-level settings `alwaysOnTop` (also in `Window → Toggle Float on Top`) and `allWorkspaces` let panqe float above other windows and follow you across macOS Spaces. Editing `settings.json` displays its active path on disk at the top (click to copy).
 
 ## Cloud storage (`gdrive` / `r2`)
 

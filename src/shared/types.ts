@@ -188,8 +188,11 @@ export type CheckResult = {
 /** App-menu actions handled in the webview. */
 export type MenuAction =
   | "open-palette"
+  | "open-commands"
+  | "open-symbols"
   | "open-themes"
   | "toggle-cloud"
+  | "toggle-preview"
   | "copy-all"
   | "format"
   | "check-code"
@@ -206,12 +209,24 @@ export type AppRPC = {
       /**
        * Open a workspace's scratch file or settings.json, creating either one if
        * missing. `filename` picks a specific file inside that workspace's folder.
+       * `provider` picks a specific cloud provider ("r2" or "gdrive") when `kind` is "cloud".
        * `keep`: that workspace's last file has unsaved edits, so reopen it even
        * if settings now name a different default file.
        */
-      open: { params: { kind: DocKind; keep?: boolean; filename?: string }; response: Opened };
+      open: {
+        params: { kind: DocKind; keep?: boolean; filename?: string; provider?: CloudProvider };
+        response: Opened;
+      };
       /** List plain files inside the given workspace's working directory, newest first. */
-      listFiles: { params: { kind: Workspace }; response: { files: string[] } };
+      listFiles: {
+        params: { kind: Workspace; provider?: CloudProvider };
+        response: { files: string[] };
+      };
+      /** Rename the currently open local or cloud file to `newFilename` in the same folder. */
+      renameFile: {
+        params: { path: string; newFilename: string };
+        response: { doc: Doc };
+      };
       /**
        * Write `content` to a previously opened, retained document. A cloud file
        * reports a detected remote change with `saved: false` and `cloudChanged`,
@@ -253,8 +268,12 @@ export type AppRPC = {
       dirty: { dirty: boolean };
       /** The ? button in settings.json: open the README's editor options in the browser. */
       openOptionsReference: {};
-      /** The cloud button while disconnected: sign in through the browser. */
-      connectCloud: {};
+      /** Open an external http(s) URL in the system browser (e.g. from Markdown preview). */
+      openExternal: { url: string };
+      /** Toggle window float-on-top state from the command palette. */
+      toggleFloat: {};
+      /** The cloud button while disconnected: sign in through the browser (or connect a specific provider). */
+      connectCloud: { provider?: CloudProvider };
       /** The window got focus: look for cloud changes to the open file now. */
       checkCloud: {};
       /** The editor now shows the cloud text from `cloudChanged` (it had no unsaved edits). */
@@ -339,6 +358,8 @@ export type Drive = {
   open: (location: CloudLocation) => Promise<CloudFile>;
   /** Plain file names inside `workingDirectory`, most recently modified first. */
   list?: (workingDirectory: string) => Promise<string[]>;
+  /** Rename an open file to `newName` in the same folder; returns the updated CloudFile. */
+  rename?: (file: CloudFile, newName: string) => Promise<CloudFile>;
   /** The content's md5, "" for an empty file without one. Throws when the file is in the trash. */
   md5: (id: string) => Promise<string>;
   download: (id: string) => Promise<string>;

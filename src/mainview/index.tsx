@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CLOUD_ROOT,
@@ -9,7 +9,8 @@ import {
 } from "../shared/cloud";
 import { resolveRunnableTarget } from "../shared/fences";
 import { isFormattable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
-import { matchesShortcut, parseShortcut } from "../shared/shortcut";
+import { formatShortcutDisplay, matchesShortcut, parseShortcut } from "../shared/shortcut";
+import { extractSymbols } from "../shared/symbols";
 import { formatStats } from "../shared/templates";
 import type {
   AutoSave,
@@ -25,9 +26,10 @@ import type {
   Workspace,
 } from "../shared/types";
 import { copyText } from "./clipboard";
-import { createEditor, type ScratchEditor } from "./editor";
+import { createEditor, EDITOR_COMMANDS, type ScratchEditor } from "./editor";
+import { MarkdownPreview } from "./markdown-preview";
 import { Output, useRuns } from "./output";
-import { Palette } from "./palette";
+import { Palette, type PaletteCommand, type PaletteInitialMode } from "./palette";
 import {
   errorMessage,
   onCloud,
@@ -126,22 +128,25 @@ const cloudButton = (
 function App() {
   const editorEl = useRef<HTMLDivElement>(null);
   const editor = useRef<ScratchEditor | null>(null);
-  // The open document's kind and path, for handlers; `kind` mirrors it for rendering.
+  // The open document's kind and path, for handlers; `kind` and `shownFilePath` mirror them for rendering.
   const kindRef = useRef<DocKind>("local");
   const shownPath = useRef<string>(undefined);
+  const [shownFilePath, setShownFilePath] = useState<string>();
   const settingsRef = useRef<Settings>(undefined);
   /** Where Cmd+, goes back to and what the cloud button switches away from. */
   const workspaceRef = useRef<Workspace>("local");
   /** Each workspace's file last shown, to keep it if it has unsaved edits. */
   const lastPath = useRef<Partial<Record<Workspace, string>>>({});
   const cloudRef = useRef<CloudStatus>("off");
-  /** The cloud was clicked while disconnected: open it once signed in. */
-  const openCloudWhenConnected = useRef(false);
+  const cloudProviderRef = useRef<CloudProvider | undefined>(undefined);
+  /** The cloud was clicked (or chosen in palette) while disconnected: open it once signed in. */
+  const openCloudWhenConnected = useRef<CloudProvider | boolean>(false);
   const switching = useRef(false);
   const switchPending = useRef<Promise<void>>(Promise.resolve());
   const closingRef = useRef(false);
   const [closing, setClosing] = useState(false);
   const settingsPath = useRef<string>(undefined);
+  const [settingsFilePath, setSettingsFilePath] = useState<string>();
   const [kind, setKind] = useState<DocKind>("local");
   const [workspace, setWorkspace] = useState<Workspace>("local");
   const [cloud, setCloud] = useState<CloudStatus>("off");
@@ -153,12 +158,23 @@ function App() {
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [selectionStats, setSelectionStats] = useState<string>();
   const [fatal, setFatal] = useState<string>();
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const paletteOpenRef = useRef(false);
-  paletteOpenRef.current = paletteOpen;
+  const [paletteMode, setPaletteMode] = useState<PaletteInitialMode | null>(null);
+  const paletteModeRef = useRef<PaletteInitialMode | null>(null);
+  paletteModeRef.current = paletteMode;
   const [themeOpen, setThemeOpen] = useState(false);
   const themeOpenRef = useRef(false);
   themeOpenRef.current = themeOpen;
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const previewOpenRef = useRef(false);
+  previewOpenRef.current = previewOpen;
+  const [previewFull, setPreviewFull] = useState(false);
+  const [previewWidthPct, setPreviewWidthPct] = useState(50);
+  const [previewText, setPreviewText] = useState("");
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [symbolSnapshot, setSymbolSnapshot] = useState<{ path: string; text: string }>({
+    path: "",
+    text: "",
+  });
   const zoomDeltaRef = useRef(0);
   const checkSeqRef = useRef(0);
   const themeSeqRef = useRef(0);
@@ -176,6 +192,12 @@ function App() {
     setToast(message);
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(undefined), 1600);
+  };
+
+  const syncPreviewSoon = (text: string) => {
+    if (!previewOpenRef.current) return;
+    clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = setTimeout(() => setPreviewText(text), 60);
   };
 
   const zoomedOptions = (base: EditorOptions): EditorOptions => {
@@ -269,6 +291,11 @@ function App() {
     setCloud(status);
   };
 
+  const setActiveCloudProvider = (provider?: CloudProvider) => {
+    cloudProviderRef.current = provider;
+    setCloudProvider(provider);
+  };
+
   const retainDocuments = () => {
     const paths = [
       shownPath.current,
@@ -285,10 +312,14 @@ function App() {
   };
 
   const show = async ({ doc, settings, error, notice, cloud, cloudChange }: Opened) => {
-    if (doc.kind === "settings") settingsPath.current = doc.path;
+    if (doc.kind === "settings") {
+      settingsPath.current = doc.path;
+      setSettingsFilePath(doc.path);
+    }
     kindRef.current = doc.kind;
     setKind(doc.kind);
     shownPath.current = doc.path;
+    setShownFilePath(doc.path);
     settingsRef.current = settings;
     if (doc.kind !== "settings") {
       workspaceRef.current = doc.kind;
@@ -296,7 +327,9 @@ function App() {
       lastPath.current[doc.kind] = doc.path;
     }
     setCloudStatus(cloud.status);
-    setCloudProvider(cloud.provider);
+    setActiveCloudProvider(
+      doc.kind === "cloud" ? (cloudProviderFromPath(doc.path) ?? cloud.provider) : cloud.provider,
+    );
     setError(notice ?? error ?? cloud.error);
     setPendingCloudChange(cloudChange);
     saver.configure(autoSaveFor(settings, doc.kind));
@@ -311,7 +344,12 @@ function App() {
         settings.editor,
         settings.theme,
         {
-          change: saver.change,
+          change: (changedPath, src) => {
+            saver.change(changedPath, src);
+            if (previewOpenRef.current && changedPath === shownPath.current) {
+              syncPreviewSoon(src.text());
+            }
+          },
           save: () => {
             if (!closingRef.current) void saver.save(true);
           },
@@ -326,14 +364,17 @@ function App() {
     const latest = settingsRef.current;
     if (latest && latest !== settings) {
       editor.current.setTheme(latest.theme);
-      void editor.current.setOptions(latest.editor);
+      void editor.current.setOptions(zoomedOptions(latest.editor));
     }
     saver.track(doc.path, editor.current.source());
+    if (previewOpenRef.current) {
+      setPreviewText(editor.current.text());
+    }
     retainDocuments();
   };
 
   /** Open a workspace's file or settings.json; a failed switch stays put. */
-  const switchTo = (next: DocKind, filename?: string): Promise<void> => {
+  const switchTo = (next: DocKind, filename?: string, provider?: CloudProvider): Promise<void> => {
     if (switching.current || closingRef.current) return switchPending.current;
     const task = async () => {
       switching.current = true;
@@ -353,6 +394,7 @@ function App() {
             kind: next,
             keep,
             ...(filename && { filename }),
+            ...(provider && { provider }),
           }),
         );
       } catch (err) {
@@ -364,6 +406,60 @@ function App() {
     };
     switchPending.current = task();
     return switchPending.current;
+  };
+
+  const switchCloudProvider = (provider: CloudProvider) => {
+    if (closingRef.current) return;
+    setPaletteMode(null);
+    closeThemes(true);
+    if (
+      provider === "gdrive" &&
+      (cloudProviderRef.current !== "gdrive" || cloudRef.current !== "connected")
+    ) {
+      // Attempt opening first (succeeds immediately if already signed in to gdrive); if not signed in, trigger auth.
+      void rpc.request
+        .open({ kind: "cloud", provider: "gdrive" })
+        .then(show)
+        .catch((err: unknown) => {
+          const msg = errorMessage(err);
+          if (msg.includes("isn't signed in")) {
+            openCloudWhenConnected.current = "gdrive";
+            rpc.send.connectCloud({ provider: "gdrive" });
+          } else {
+            setError(msg);
+          }
+        })
+        .finally(() => editor.current?.focus());
+      return;
+    }
+    void switchTo("cloud", undefined, provider);
+  };
+
+  const renameShown = async (newFilename: string) => {
+    if (closingRef.current || !editor.current) return;
+    const oldPath = shownPath.current;
+    if (!oldPath) return;
+    if (kindRef.current === "settings") {
+      setError("settings.json cannot be renamed.");
+      return;
+    }
+    try {
+      const { doc } = await rpc.request.renameFile({ path: oldPath, newFilename });
+      if (closingRef.current) return;
+      editor.current.rename(oldPath, doc.path);
+      saver.rename(oldPath, doc.path, doc.content);
+      shownPath.current = doc.path;
+      setShownFilePath(doc.path);
+      if (doc.kind !== "settings") lastPath.current[doc.kind] = doc.path;
+      if (previewOpenRef.current) setPreviewText(editor.current.text());
+      retainDocuments();
+      setError(undefined);
+      flash(`Renamed to ${fileName(doc.path)}`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      editor.current?.focus();
+    }
   };
 
   /** The run shortcut: run the shown file's text, or a Markdown fenced TS/JS block at cursor. */
@@ -404,7 +500,7 @@ function App() {
 
   const openThemes = () => {
     if (closingRef.current) return;
-    setPaletteOpen(false);
+    setPaletteMode(null);
     if (themeOpenRef.current) {
       closeThemes(true);
       editor.current?.focus();
@@ -582,14 +678,28 @@ function App() {
   };
 
   const toggleSettings = () => {
-    setPaletteOpen(false);
+    setPaletteMode(null);
     closeThemes(true);
     return switchTo(kindRef.current === "settings" ? workspaceRef.current : "settings");
   };
 
+  const togglePreview = () => {
+    if (closingRef.current) return;
+    const path = shownPath.current;
+    if (kindRef.current === "settings" || !path || languageForPath(path) !== "markdown") {
+      flash("Markdown preview is available for .md / .mdx files");
+      return;
+    }
+    setPreviewOpen((open) => {
+      const next = !open;
+      if (next && editor.current) setPreviewText(editor.current.text());
+      return next;
+    });
+  };
+
   const pressCloud = () => {
     if (closingRef.current) return;
-    setPaletteOpen(false);
+    setPaletteMode(null);
     closeThemes(true);
     if (cloudRef.current === "connected") {
       void switchTo(workspaceRef.current === "cloud" ? "local" : "cloud");
@@ -600,19 +710,23 @@ function App() {
     rpc.send.connectCloud({});
   };
 
-  const openPalette = () => {
+  const openPalette = (mode: PaletteInitialMode = "files") => {
     if (closingRef.current) return;
     closeThemes(true);
-    if (paletteOpenRef.current) {
-      setPaletteOpen(false);
+    if (paletteModeRef.current === mode) {
+      setPaletteMode(null);
       editor.current?.focus();
       return;
     }
+    if (editor.current && shownPath.current) {
+      setSymbolSnapshot({ path: shownPath.current, text: editor.current.text() });
+    }
     const target = workspaceRef.current;
-    setPaletteOpen(true);
+    const activeProvider = target === "cloud" ? cloudProviderRef.current : undefined;
+    setPaletteMode(mode);
     setPaletteLoading(true);
     void rpc.request
-      .listFiles({ kind: target })
+      .listFiles({ kind: target, ...(activeProvider && { provider: activeProvider }) })
       .then(({ files }) => {
         const currentName =
           kindRef.current === target && shownPath.current ? fileName(shownPath.current) : undefined;
@@ -621,8 +735,10 @@ function App() {
         setPaletteFiles(merged);
       })
       .catch((err: unknown) => {
-        setPaletteOpen(false);
-        setError(errorMessage(err));
+        if (mode === "files") {
+          setPaletteMode(null);
+          setError(errorMessage(err));
+        }
       })
       .finally(() => setPaletteLoading(false));
   };
@@ -640,13 +756,22 @@ function App() {
     if (closingRef.current) return;
     switch (action) {
       case "open-palette":
-        openPalette();
+        openPalette("files");
+        break;
+      case "open-commands":
+        openPalette("commands");
+        break;
+      case "open-symbols":
+        openPalette("symbols");
         break;
       case "open-themes":
         openThemes();
         break;
       case "toggle-cloud":
         pressCloud();
+        break;
+      case "toggle-preview":
+        togglePreview();
         break;
       case "copy-all":
         copyAll();
@@ -695,7 +820,7 @@ function App() {
     const stopClose = onPrepareClose(async () => {
       closingRef.current = true;
       setClosing(true);
-      setPaletteOpen(false);
+      setPaletteMode(null);
       closeThemes(true);
       saver.pause(true);
       let allow = false;
@@ -763,7 +888,25 @@ function App() {
       if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lower === "p") {
         e.preventDefault();
         e.stopPropagation();
-        openPalette();
+        openPalette("files");
+        return;
+      }
+      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "p") {
+        e.preventDefault();
+        e.stopPropagation();
+        openPalette("commands");
+        return;
+      }
+      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "o") {
+        e.preventDefault();
+        e.stopPropagation();
+        openPalette("symbols");
+        return;
+      }
+      if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "v") {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePreview();
         return;
       }
       if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && lower === "d") {
@@ -816,7 +959,7 @@ function App() {
         applyZoom("reset");
         return;
       }
-      if (paletteOpenRef.current || themeOpenRef.current) return;
+      if (paletteModeRef.current !== null || themeOpenRef.current) return;
       // Before the editor sees it: Cmd+Enter would otherwise insert a line.
       const run = settingsRef.current?.runShortcut;
       if (run && matchesShortcut(parseShortcut(run), e)) {
@@ -829,12 +972,12 @@ function App() {
     const onFocus = () => {
       if (kindRef.current === "cloud") rpc.send.checkCloud({});
       // Summoning panqe with toggleShortcut should let the user type immediately.
-      if (paletteOpenRef.current || themeOpenRef.current) return;
+      if (paletteModeRef.current !== null || themeOpenRef.current) return;
       const active = document.activeElement;
       if (
         !active ||
         active === document.body ||
-        !active.closest(".editor, .palette, .cm-panels, .output")
+        !active.closest(".editor, .palette, .cm-panels, .output, .preview, .config-bar")
       ) {
         editor.current?.focus();
       }
@@ -855,13 +998,15 @@ function App() {
     });
     const stopCloud = onCloud(({ status, provider, error }) => {
       setCloudStatus(status);
-      setCloudProvider(provider);
+      setActiveCloudProvider(provider);
       if (error) setError(error);
       if (status === "connecting") return;
-      const open = openCloudWhenConnected.current && status === "connected";
+      const requested = openCloudWhenConnected.current;
+      const open = !!requested && status === "connected";
       openCloudWhenConnected.current = false;
-      if (open) void switchTo("cloud");
-      else if (status !== "connected" && workspaceRef.current === "cloud") {
+      if (open) {
+        void switchTo("cloud", undefined, typeof requested === "string" ? requested : undefined);
+      } else if (status !== "connected" && workspaceRef.current === "cloud") {
         // Cloud turned off or signed out: back to the local file.
         workspaceRef.current = "local";
         setWorkspace("local");
@@ -879,6 +1024,7 @@ function App() {
       saver.show(path, content);
       editor.current?.replace(content);
       if (editor.current) saver.track(path, editor.current.source());
+      if (previewOpenRef.current) setPreviewText(content);
       setPendingCloudChange(undefined);
       rpc.send.cloudLoaded({ path, md5 });
     });
@@ -889,6 +1035,7 @@ function App() {
     return () => {
       mounted = false;
       clearTimeout(toastTimer.current);
+      clearTimeout(previewTimerRef.current);
       stopClose();
       saver.dispose();
       editor.current?.dispose();
@@ -906,6 +1053,10 @@ function App() {
   }, []);
 
   const inSettings = kind === "settings";
+  const isMarkdownFile =
+    !inSettings && !!shownFilePath && languageForPath(shownFilePath) === "markdown";
+  const isMdxFile = isMarkdownFile && !!shownFilePath && /\.mdx$/i.test(shownFilePath);
+  const previewVisible = previewOpen && isMarkdownFile;
   const cloudShown = cloudButton(cloud, workspace, cloudSyncing, cloudProvider);
   const canReloadCloud =
     !!pendingCloudChange && pendingCloudChange.path === shownPath.current && !closing;
@@ -919,12 +1070,359 @@ function App() {
       )
       .map(fileName),
   );
-  const appStyle =
-    runs.run && outputHeight ? ({ "--output-h": `${outputHeight}px` } as CSSProperties) : undefined;
+
+  const symbols = useMemo(
+    () => (symbolSnapshot.path ? extractSymbols(symbolSnapshot.path, symbolSnapshot.text) : []),
+    [symbolSnapshot],
+  );
+
+  const runShortcutDisplay = formatShortcutDisplay(settingsRef.current?.runShortcut ?? "opt+r");
+  const isRunning = !!runs.run && !runs.run.exit && !runs.run.failed;
+
+  const paletteCommands: PaletteCommand[] = [
+    {
+      id: "settings:theme",
+      label: "settings: change theme",
+      keywords: "theme color overload appearance",
+      shortcut: "⇧⌘T",
+      run: () => openThemes(),
+    },
+    {
+      id: "settings:open",
+      label: "settings: open",
+      keywords: "config preferences json",
+      shortcut: "⌘,",
+      current: inSettings,
+      currentLabel: "open",
+      run: () => {
+        setPaletteMode(null);
+        void toggleSettings();
+      },
+    },
+    {
+      id: "run:code",
+      label: "run: code",
+      keywords: "execute bun script test",
+      shortcut: runShortcutDisplay || undefined,
+      run: () => {
+        setPaletteMode(null);
+        runShown();
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "run:format",
+      label: "run: format",
+      keywords: "bun fmt pretty print json markdown",
+      shortcut: "⇧⌘F",
+      run: () => {
+        setPaletteMode(null);
+        void formatShown();
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "run:check",
+      label: "run: check",
+      keywords: "typecheck typescript diagnostics bun check",
+      shortcut: "⇧⌘K",
+      run: () => {
+        setPaletteMode(null);
+        void checkShown();
+        editor.current?.focus();
+      },
+    },
+    ...(isRunning
+      ? [
+          {
+            id: "run:stop",
+            label: "run: stop",
+            keywords: "kill cancel script",
+            run: () => {
+              setPaletteMode(null);
+              runs.stop();
+              editor.current?.focus();
+            },
+          } satisfies PaletteCommand,
+        ]
+      : []),
+    {
+      id: "file:create",
+      label: "file: create",
+      keywords: "new scratch file",
+      run: () => {},
+    },
+    {
+      id: "file:rename",
+      label: "file: rename",
+      keywords: "move filename",
+      run: () => {
+        setPaletteMode(null);
+        setError("Open a local or cloud file to rename it.");
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "file:switch",
+      label: "file: switch",
+      keywords: "open quick file",
+      shortcut: "⌘P",
+      run: () => {},
+    },
+    {
+      id: "file:save",
+      label: "file: save",
+      keywords: "write disk upload",
+      shortcut: "⌘S",
+      run: () => {
+        setPaletteMode(null);
+        if (!closingRef.current) void saver.save(true);
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "file:copy-all",
+      label: "file: copy all",
+      keywords: "clipboard document",
+      shortcut: "⇧⌘C",
+      run: () => {
+        setPaletteMode(null);
+        copyAll();
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "workspace:local",
+      label: "workspace: local",
+      keywords: "disk folder scratch",
+      current: !inSettings && workspace === "local",
+      currentLabel: "open",
+      run: () => {
+        setPaletteMode(null);
+        void switchTo("local");
+      },
+    },
+    {
+      id: "workspace:r2",
+      label: "workspace: r2",
+      keywords: "cloudflare cloud s3 bucket",
+      current: !inSettings && workspace === "cloud" && cloudProvider === "r2",
+      currentLabel: "open",
+      run: () => switchCloudProvider("r2"),
+    },
+    {
+      id: "workspace:gdrive",
+      label: "workspace: gdrive",
+      keywords: "google drive cloud",
+      current: !inSettings && workspace === "cloud" && cloudProvider === "gdrive",
+      currentLabel: "open",
+      run: () => switchCloudProvider("gdrive"),
+    },
+    ...(cloud !== "off"
+      ? [
+          {
+            id: "workspace:toggle-cloud",
+            label: "workspace: toggle local / cloud",
+            keywords: "switch remote",
+            shortcut: "⇧⌘D",
+            run: () => pressCloud(),
+          } satisfies PaletteCommand,
+        ]
+      : []),
+    {
+      id: "view:markdown-preview",
+      label: "view: markdown preview",
+      keywords: "render md mdx split preview",
+      shortcut: "⇧⌘V",
+      current: previewVisible,
+      currentLabel: "open",
+      run: () => {
+        setPaletteMode(null);
+        togglePreview();
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "go:symbol",
+      label: "go: symbol / outline",
+      keywords: "heading function jump outline @",
+      shortcut: "⇧⌘O",
+      run: () => {},
+    },
+    {
+      id: "view:zoom-in",
+      label: "view: zoom in",
+      keywords: "font size larger bigger",
+      shortcut: "⌘=",
+      run: () => {
+        setPaletteMode(null);
+        applyZoom(1);
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "view:zoom-out",
+      label: "view: zoom out",
+      keywords: "font size smaller",
+      shortcut: "⌘-",
+      run: () => {
+        setPaletteMode(null);
+        applyZoom(-1);
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "view:zoom-reset",
+      label: "view: reset zoom",
+      keywords: "font size default",
+      shortcut: "⌘0",
+      run: () => {
+        setPaletteMode(null);
+        applyZoom("reset");
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "view:toggle-float",
+      label: "view: toggle float on top",
+      keywords: "always on top pin window",
+      run: () => {
+        setPaletteMode(null);
+        rpc.send.toggleFloat({});
+        flash("Toggled float on top");
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "edit:wrap-fence",
+      label: "edit: wrap in code block",
+      keywords: "markdown fence backticks",
+      shortcut: "⇧⌘E",
+      run: () => {
+        setPaletteMode(null);
+        editor.current?.wrapCodeBlock();
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "edit:next-placeholder",
+      label: "edit: next template placeholder",
+      keywords: "template jump variable",
+      shortcut: "⇧⌘]",
+      run: () => {
+        setPaletteMode(null);
+        if (!editor.current?.jumpPlaceholder(true)) flash("No {{placeholders}} in file");
+        editor.current?.focus();
+      },
+    },
+    {
+      id: "edit:prev-placeholder",
+      label: "edit: previous template placeholder",
+      keywords: "template jump variable",
+      shortcut: "⇧⌘[",
+      run: () => {
+        setPaletteMode(null);
+        if (!editor.current?.jumpPlaceholder(false)) flash("No {{placeholders}} in file");
+        editor.current?.focus();
+      },
+    },
+    ...EDITOR_COMMANDS.map<PaletteCommand>((cmd) => ({
+      id: cmd.id,
+      label: cmd.label,
+      keywords: "codemirror",
+      shortcut: cmd.shortcut,
+      run: () => {
+        setPaletteMode(null);
+        editor.current?.runCommand(cmd.id);
+      },
+    })),
+  ];
+
+  const startPreviewResize = (event: React.MouseEvent) => {
+    event.preventDefault();
+    const move = (e: MouseEvent) => {
+      const pct = ((window.innerWidth - e.clientX) / window.innerWidth) * 100;
+      setPreviewWidthPct(Math.max(20, Math.min(80, pct)));
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  const copySettingsPath = () => {
+    if (!settingsFilePath) return;
+    void copyText(settingsFilePath).then((ok) => {
+      if (ok) flash("Copied config path");
+    });
+  };
+
+  const appStyle = {
+    ...(runs.run && outputHeight ? { "--output-h": `${outputHeight}px` } : {}),
+    ...(previewVisible && !previewFull ? { "--preview-w": `${previewWidthPct}%` } : {}),
+  } as CSSProperties;
+
+  const currentDocName = kind === workspace && shownFilePath ? fileName(shownFilePath) : undefined;
 
   return (
-    <div className="app" data-output={runs.run ? "" : undefined} style={appStyle}>
+    <div
+      className="app"
+      data-output={runs.run ? "" : undefined}
+      data-header={inSettings && settingsFilePath ? "" : undefined}
+      data-preview={previewVisible ? (previewFull ? "full" : "split") : undefined}
+      style={appStyle}
+    >
+      {inSettings && settingsFilePath && (
+        <div
+          className={cloud !== "off" ? "config-bar has-cloud" : "config-bar"}
+          role="region"
+          aria-label="Configuration file location"
+        >
+          <span className="config-label">config</span>
+          <button
+            type="button"
+            className="config-path"
+            title={`Click to copy config path: ${settingsFilePath}`}
+            onClick={copySettingsPath}
+          >
+            {settingsFilePath}
+          </button>
+        </div>
+      )}
       <div ref={editorEl} className="editor" />
+      {previewVisible && !previewFull && (
+        <div
+          className="preview-resize"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize markdown preview"
+          onMouseDown={startPreviewResize}
+        />
+      )}
+      {previewVisible && shownFilePath && (
+        <MarkdownPreview
+          filename={fileName(shownFilePath)}
+          content={previewText}
+          isMdx={isMdxFile}
+          full={previewFull}
+          onToggleFull={() => setPreviewFull((f) => !f)}
+          onClose={() => {
+            setPreviewOpen(false);
+            editor.current?.focus();
+          }}
+          onOpenLink={(url) => rpc.send.openExternal({ url })}
+          onRunCode={(code, ext, lang) => {
+            if (!shownPath.current) return;
+            setError(undefined);
+            void runs.start(shownPath.current, code, {
+              ext,
+              name: `${fileName(shownPath.current)} (${lang})`,
+            });
+          }}
+        />
+      )}
       {fatal && <p className="fatal">{fatal}</p>}
       {error && (
         <div className="notice" role="status" title={error}>
@@ -988,22 +1486,32 @@ function App() {
       >
         <CogIcon />
       </button>
-      {paletteOpen && (
+      {paletteMode !== null && (
         <Palette
+          key={paletteMode}
+          initialMode={paletteMode}
           workspace={workspace}
           cloudProvider={cloudProvider}
           files={paletteFiles}
           loading={paletteLoading}
-          currentName={
-            kind === workspace && shownPath.current ? fileName(shownPath.current) : undefined
-          }
+          currentName={currentDocName}
           dirtyNames={dirtyNames}
-          onSelect={(filename) => {
-            setPaletteOpen(false);
+          commands={paletteCommands}
+          symbols={symbols}
+          onSelectFile={(filename) => {
+            setPaletteMode(null);
             void switchTo(workspace, filename);
           }}
+          onRenameFile={(newFilename) => {
+            setPaletteMode(null);
+            void renameShown(newFilename);
+          }}
+          onSelectSymbol={(line) => {
+            setPaletteMode(null);
+            editor.current?.gotoLine(line);
+          }}
           onClose={() => {
-            setPaletteOpen(false);
+            setPaletteMode(null);
             editor.current?.focus();
           }}
         />

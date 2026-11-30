@@ -26,5 +26,7 @@
   "edit.jumpBackward": "Cmd+Shift+J",
   "edit.sortLines": "Opt+Shift+S",
   "todos.open": "Opt+T",
-  "todos.newTask": "Opt+Shift+T"
+  "todos.newTask": "Opt+Shift+T",
+  "todos.toggleDone": "Opt+D",
+  "todos.toggleSidebar": "Opt+B"
 }

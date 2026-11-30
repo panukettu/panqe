@@ -7,6 +7,9 @@ type TodoBarProps = {
   activeRelPath: string;
   dirtyRelPaths: ReadonlySet<string>;
   hasCloud: boolean;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
+  onToggleTaskDone: (task: TodoTask) => void;
   onOpenRelPath: (relPath: string) => void;
   onOpenTodoSwitcher: () => void;
   onNewTask: () => void;
@@ -18,7 +21,7 @@ type TodoBarProps = {
 
 /**
  * Compact two-row bar shown at the top of the editor when a file under `todos/<list>/` is open:
- * - Row 1: active todo list + numbered task pills (`Cmd+1`..`Cmd+9`) + quick add/switch controls.
+ * - Row 1: sidebar toggle, active todo list + progress, numbered checkable task pills (`Cmd+1`..`Cmd+9`).
  * - Row 2: file tab bar for the active task (or list root) so sibling files (e.g. JSON/TS) are one click away.
  */
 export function TodoBar({
@@ -27,6 +30,9 @@ export function TodoBar({
   activeRelPath,
   dirtyRelPaths,
   hasCloud,
+  sidebarOpen,
+  onToggleSidebar,
+  onToggleTaskDone,
   onOpenRelPath,
   onOpenTodoSwitcher,
   onNewTask,
@@ -40,6 +46,9 @@ export function TodoBar({
   const shownFiles = scopeFiles.includes(activeRelPath)
     ? scopeFiles
     : [activeRelPath, ...scopeFiles];
+  const doneCount = list.tasks.filter((t) => t.done).length;
+  const totalCount = list.tasks.length;
+  const allDone = totalCount > 0 && doneCount === totalCount;
 
   return (
     <div
@@ -50,11 +59,27 @@ export function TodoBar({
       <div className="todo-tasks-row">
         <button
           type="button"
+          className={sidebarOpen ? "todo-icon-action active" : "todo-icon-action"}
+          aria-pressed={sidebarOpen}
+          aria-label="Toggle todo checklist sidebar"
+          title="Toggle todo checklist sidebar (⌥B)"
+          onClick={onToggleSidebar}
+        >
+          ☰
+        </button>
+
+        <button
+          type="button"
           className={!activeTask ? "todo-list-btn active" : "todo-list-btn"}
           title={`Open ${fileName(list.mainFile)} (list notes)`}
           onClick={() => onOpenRelPath(list.mainFile)}
         >
-          {list.name}
+          <span>{list.name}</span>
+          {totalCount > 0 && (
+            <span className={allDone ? "todo-progress done" : "todo-progress"}>
+              {doneCount}/{totalCount}
+            </span>
+          )}
         </button>
 
         <span className="todo-sep" aria-hidden="true" />
@@ -64,8 +89,25 @@ export function TodoBar({
             const active = activeTask?.name === task.name;
             const shortcutNum = idx < 9 ? idx + 1 : undefined;
             const extraCount = task.files.length > 1 ? task.files.length : 0;
+            const pillClass = ["todo-task-pill", active ? "active" : "", task.done ? "done" : ""]
+              .filter(Boolean)
+              .join(" ");
             return (
-              <div key={task.name} className={active ? "todo-task-pill active" : "todo-task-pill"}>
+              <div key={task.name} className={pillClass}>
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={task.done}
+                  aria-label={`Mark ${task.name} ${task.done ? "not done" : "done"}`}
+                  className={task.done ? "todo-checkbox mini checked" : "todo-checkbox mini"}
+                  title={task.done ? "Mark undone" : "Mark done"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleTaskDone(task);
+                  }}
+                >
+                  {task.done ? "✓" : ""}
+                </button>
                 <button
                   type="button"
                   role="tab"

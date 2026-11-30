@@ -11,8 +11,18 @@ import {
   listLocalTodos,
   renameLocalTodoList,
   renameLocalTodoTask,
+  toggleLocalTodoDone,
 } from "../src/bun/store";
-import { isValidRelativePath, parseTodoContext, parseTodoTree } from "../src/shared/todos";
+import {
+  addTodoCheckboxInMarkdown,
+  isValidRelativePath,
+  parseTodoChecklist,
+  parseTodoContext,
+  parseTodoTree,
+  removeTodoCheckboxInMarkdown,
+  renameTodoCheckboxInMarkdown,
+  toggleTodoCheckboxInMarkdown,
+} from "../src/shared/todos";
 
 let home: string;
 beforeEach(async () => {
@@ -23,7 +33,7 @@ afterEach(async () => {
 });
 
 describe("todo tree & path helpers", () => {
-  test("parseTodoTree builds nested todo lists, tasks, and sibling files with primary .md pinned first", () => {
+  test("parseTodoTree builds nested todo lists, tasks, done states, and sibling files with primary .md pinned first", () => {
     const paths = [
       "todos/sprint-a-todos/sprint-a-doc.txt",
       "todos/sprint-a-todos/sprint-a-todos.md",
@@ -35,8 +45,9 @@ describe("todo tree & path helpers", () => {
       "todos/my-personal-todos/pay-bills/pay-bills.md",
       "scratch.md",
     ];
+    const doneByList = new Map([["sprint-a-todos", new Map([["do-task-a", true]])]]);
 
-    const lists = parseTodoTree(paths);
+    const lists = parseTodoTree(paths, [], [], doneByList);
     expect(lists).toEqual([
       {
         name: "my-personal-todos",
@@ -48,6 +59,7 @@ describe("todo tree & path helpers", () => {
         tasks: [
           {
             name: "pay-bills",
+            done: false,
             mainFile: "todos/my-personal-todos/pay-bills/pay-bills.md",
             files: ["todos/my-personal-todos/pay-bills/pay-bills.md"],
           },
@@ -60,11 +72,13 @@ describe("todo tree & path helpers", () => {
         tasks: [
           {
             name: "do-task-a",
+            done: true,
             mainFile: "todos/sprint-a-todos/do-task-a/do-task-a.md",
             files: ["todos/sprint-a-todos/do-task-a/do-task-a.md"],
           },
           {
             name: "do-task-b",
+            done: false,
             mainFile: "todos/sprint-a-todos/do-task-b/do-task-b.md",
             files: [
               "todos/sprint-a-todos/do-task-b/do-task-b.md",
@@ -74,6 +88,28 @@ describe("todo tree & path helpers", () => {
         ],
       },
     ]);
+  });
+
+  test("parseTodoChecklist and markdown checkbox mutations stay clean and preserve notes", () => {
+    const initial = "# sprint-a\n\nSome context.\n\n- [ ] do-task-a\n- [x] `do-task-b` — notes\n";
+    const parsed = parseTodoChecklist(initial);
+    expect(parsed.get("do-task-a")).toBe(false);
+    expect(parsed.get("do-task-b")).toBe(true);
+
+    const toggled = toggleTodoCheckboxInMarkdown(initial, "do-task-a");
+    expect(toggled.done).toBe(true);
+    expect(toggled.content).toContain("- [x] do-task-a");
+    expect(toggled.content).toContain("Some context.");
+
+    const added = addTodoCheckboxInMarkdown(toggled.content, "do-task-c");
+    expect(added).toContain("- [ ] do-task-c");
+
+    const renamed = renameTodoCheckboxInMarkdown(added, "do-task-a", "ship-a");
+    expect(renamed).toContain("- [x] ship-a");
+    expect(renamed).not.toContain("do-task-a");
+
+    const removed = removeTodoCheckboxInMarkdown(renamed, "do-task-c");
+    expect(removed).not.toContain("do-task-c");
   });
 
   test("parseTodoContext detects active list and task for both local and cloud paths", () => {
@@ -103,7 +139,7 @@ describe("todo tree & path helpers", () => {
 });
 
 describe("local todo CRUD", () => {
-  test("creates, lists, renames, and deletes lists, tasks, and sibling files", async () => {
+  test("creates, lists, toggles done in <list>.md, renames, and deletes lists, tasks, and sibling files", async () => {
     const dir = join(home, "ws");
     const listRel = await createLocalTodoList(dir, home, "sprint-a-todos");
     expect(listRel).toBe("todos/sprint-a-todos/sprint-a-todos.md");
@@ -120,6 +156,16 @@ describe("local todo CRUD", () => {
       "do-task-b",
     );
 
+    // Checkboxes were synced into sprint-a-todos.md.
+    const listMd = await Bun.file(join(dir, listRel)).text();
+    expect(listMd).toContain("- [ ] do-task-a");
+    expect(listMd).toContain("- [ ] do-task-b");
+
+    // Toggle do-task-a done and verify listLocalTodos reflects it.
+    const toggled = await toggleLocalTodoDone(dir, home, "sprint-a-todos", "do-task-a");
+    expect(toggled.done).toBe(true);
+    expect(toggled.content).toContain("- [x] do-task-a");
+
     // Duplicate creation fails cleanly.
     await expect(createLocalTodoList(dir, home, "sprint-a-todos")).rejects.toThrow(
       "already exists",
@@ -130,13 +176,16 @@ describe("local todo CRUD", () => {
 
     const listed = await listLocalTodos(dir, home);
     expect(listed).toHaveLength(1);
-    expect(listed[0]!.tasks.map((t) => t.name)).toEqual(["do-task-a", "do-task-b"]);
+    expect(listed[0]!.tasks.map((t) => [t.name, t.done])).toEqual([
+      ["do-task-a", true],
+      ["do-task-b", false],
+    ]);
     expect(listed[0]!.tasks[1]!.files).toEqual([
       "todos/sprint-a-todos/do-task-b/do-task-b.md",
       "todos/sprint-a-todos/do-task-b/do-task-b-instructions.json",
     ]);
 
-    // Rename task and list (including their primary .md files).
+    // Rename task and list (preserving done state in <list>.md).
     const renamedTaskMain = await renameLocalTodoTask(
       dir,
       home,
@@ -155,9 +204,12 @@ describe("local todo CRUD", () => {
       "todos/sprint-b/sprint-b.md",
       "todos/sprint-b/sprint-a-doc.txt",
     ]);
-    expect(afterRename[0]!.tasks.map((t) => t.name)).toEqual(["do-task-b", "ship-a"]);
+    expect(afterRename[0]!.tasks.map((t) => [t.name, t.done])).toEqual([
+      ["do-task-b", false],
+      ["ship-a", true],
+    ]);
 
-    // Delete sibling file, task, and refuse deleting outside todos/.
+    // Delete sibling file, task (removes checkbox from sprint-b.md), and refuse deleting outside todos/.
     await deleteLocalTodoPath(
       dir,
       home,
@@ -165,6 +217,7 @@ describe("local todo CRUD", () => {
       false,
     );
     await deleteLocalTodoPath(dir, home, "todos/sprint-b/ship-a", true);
+    expect(await Bun.file(join(dir, renamedListMain)).text()).not.toContain("ship-a");
     await expect(deleteLocalTodoPath(dir, home, "scratch.md", false)).rejects.toThrow(
       "Refusing to delete outside todos/",
     );
@@ -173,6 +226,7 @@ describe("local todo CRUD", () => {
     expect(afterDeletes[0]!.tasks).toEqual([
       {
         name: "do-task-b",
+        done: false,
         mainFile: "todos/sprint-b/do-task-b/do-task-b.md",
         files: ["todos/sprint-b/do-task-b/do-task-b.md"],
       },

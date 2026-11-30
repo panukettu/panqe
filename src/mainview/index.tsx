@@ -450,6 +450,7 @@ function App() {
       setWorkspaceRoot(nextRoot);
     }
     settingsRef.current = settings;
+    document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
     keybindingsRef.current = nextKb;
     setKeybindings(nextKb);
     setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
@@ -1733,6 +1734,7 @@ function App() {
         wordWrapOverrideRef.current = undefined;
       }
       settingsRef.current = settings;
+      document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
       setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
       saver.configure(autoSaveFor(settings, kindRef.current));
       editor.current?.setTheme(settings.theme);

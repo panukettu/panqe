@@ -178,8 +178,16 @@ const validateEditor = (editor: EditorOptions) => {
 export const validateSettings = (input: Settings, home: string): Settings => {
   const local = validateLocal(input.local, home);
   const cloud = input.cloud && validateCloud(input.cloud);
-  const { autoSave, autoSaveDelay, theme, fullFrameRate, alwaysOnTop, allWorkspaces, editor } =
-    input;
+  const {
+    autoSave,
+    autoSaveDelay,
+    theme,
+    uiFontSize,
+    fullFrameRate,
+    alwaysOnTop,
+    allWorkspaces,
+    editor,
+  } = input;
   const { runOnSave } = input;
   if (runOnSave !== undefined && typeof runOnSave !== "boolean" && runOnSave !== "outputOpen") {
     throw new Error('runOnSave must be true, false or "outputOpen".');
@@ -201,12 +209,16 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     throw new Error("autoSaveDelay must be 0 or more milliseconds.");
   }
   if (!THEME_IDS.includes(theme)) throw new Error(`theme must be one of: ${THEME_IDS.join(", ")}.`);
+  if (!Number.isFinite(uiFontSize) || uiFontSize < 8 || uiFontSize > 32) {
+    throw new Error("uiFontSize must be between 8 and 32 pixels.");
+  }
   return {
     local,
     ...(cloud && { cloud }),
     autoSave,
     autoSaveDelay,
     theme,
+    uiFontSize,
     runShortcut,
     toggleShortcut,
     ...(runOnSave !== undefined && { runOnSave }),
@@ -253,6 +265,7 @@ const SETTINGS_SHAPE: Shape = {
   autoSave: "boolean",
   autoSaveDelay: "number",
   theme: "string",
+  uiFontSize: "number",
   runShortcut: "string",
   toggleShortcut: "string",
   fullFrameRate: "boolean",
@@ -335,14 +348,23 @@ export const readSettings = async (file: string, home: string): Promise<Settings
 
 /** settings.json as first created: the app keys, and an empty editor section to fill in. */
 export const seedSettings = (settings: Settings): string => {
-  const { local, autoSave, autoSaveDelay, theme, runShortcut, toggleShortcut, fullFrameRate } =
-    settings;
+  const {
+    local,
+    autoSave,
+    autoSaveDelay,
+    theme,
+    uiFontSize,
+    runShortcut,
+    toggleShortcut,
+    fullFrameRate,
+  } = settings;
   const seed = {
     $schema: SETTINGS_SCHEMA_URL,
     local,
     autoSave,
     autoSaveDelay,
     theme,
+    uiFontSize,
     runShortcut,
     toggleShortcut,
     fullFrameRate,

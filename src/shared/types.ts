@@ -1,8 +1,9 @@
 import type { RPCSchema } from "electrobun";
 import type { Keybindings, KeybindingsState } from "./keybindings";
 import type { THEME_IDS } from "./themes";
+import type { TodoList } from "./todos";
 
-export type { Keybindings, KeybindingsState };
+export type { Keybindings, KeybindingsState, TodoList };
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
@@ -174,6 +175,8 @@ export type CloudState = { status: CloudStatus; provider?: CloudProvider; error?
 /** `notice` says why `doc` isn't the file that was asked for, or that it changed meanwhile. */
 export type Opened = SettingsState & {
   doc: Doc;
+  /** Resolved root directory of the opened workspace (absolute local path or `/cloud/<provider>/<dir>`). */
+  workspaceRoot?: string;
   cloud: CloudState;
   keybindings: Keybindings;
   keybindingsError?: string;
@@ -202,6 +205,7 @@ export type MenuAction =
   | "open-symbols"
   | "open-themes"
   | "open-keybindings"
+  | "open-todos"
   | "toggle-cloud"
   | "toggle-preview"
   | "toggle-word-wrap"
@@ -235,13 +239,73 @@ export type AppRPC = {
        * if settings now name a different default file.
        */
       open: {
-        params: { kind: DocKind; keep?: boolean; filename?: string; provider?: CloudProvider };
+        params: {
+          kind: DocKind;
+          keep?: boolean;
+          filename?: string;
+          /** Optional workspace-relative path (e.g. `todos/sprint-a/do-task-a/do-task-a.md`). */
+          relativePath?: string;
+          provider?: CloudProvider;
+        };
         response: Opened;
       };
       /** List plain files inside the given workspace's working directory, newest first. */
       listFiles: {
         params: { kind: Workspace; provider?: CloudProvider };
         response: { files: string[] };
+      };
+      /** List all todo lists, tasks, and sibling files under `<workspace>/todos/`. */
+      listTodos: {
+        params: { kind: Workspace; provider?: CloudProvider };
+        response: { lists: TodoList[] };
+      };
+      /** Create a new todo list (`todos/<name>/<name>.md`) and return its relative path. */
+      createTodoList: {
+        params: { kind: Workspace; provider?: CloudProvider; name: string };
+        response: { relativePath: string };
+      };
+      /** Create a new task inside a todo list (`todos/<list>/<task>/<task>.md`). */
+      createTodoTask: {
+        params: { kind: Workspace; provider?: CloudProvider; listName: string; taskName: string };
+        response: { relativePath: string };
+      };
+      /** Create a sibling file inside a todo list or task folder. */
+      createTodoFile: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          listName: string;
+          taskName?: string;
+          filename: string;
+        };
+        response: { relativePath: string };
+      };
+      /** Rename a todo list folder and its primary `<list>.md` file. */
+      renameTodoList: {
+        params: { kind: Workspace; provider?: CloudProvider; oldName: string; newName: string };
+        response: { mainFile: string };
+      };
+      /** Rename a todo task folder and its primary `<task>.md` file. */
+      renameTodoTask: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          listName: string;
+          oldName: string;
+          newName: string;
+        };
+        response: { mainFile: string };
+      };
+      /** Delete a todo list, task, or file under `todos/` (with native confirmation). */
+      deleteTodoPath: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          relativePath: string;
+          recursive: boolean;
+          label: string;
+        };
+        response: { deleted: boolean };
       };
       /** Rename the currently open local or cloud file to `newFilename` in the same folder. */
       renameFile: {
@@ -388,6 +452,17 @@ export type Drive = {
   list?: (workingDirectory: string) => Promise<string[]>;
   /** Rename an open file to `newName` in the same folder; returns the updated CloudFile. */
   rename?: (file: CloudFile, newName: string) => Promise<CloudFile>;
+  /** Recursively list relative paths under `<workingDirectory>/<subDir>/`. */
+  listTree?: (workingDirectory: string, subDir: string) => Promise<string[]>;
+  /** Rename a folder/prefix under `workingDirectory`, optionally renaming its primary file. */
+  renamePrefix?: (
+    workingDirectory: string,
+    oldRelDir: string,
+    newRelDir: string,
+    primaryFileRename?: { oldName: string; newName: string },
+  ) => Promise<void>;
+  /** Delete a file or folder/prefix at `relPath` under `workingDirectory`. */
+  deletePath?: (workingDirectory: string, relPath: string, recursive: boolean) => Promise<void>;
   /** The content's md5, "" for an empty file without one. Throws when the file is in the trash. */
   md5: (id: string) => Promise<string>;
   download: (id: string) => Promise<string>;

@@ -1,14 +1,25 @@
 import { stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join, resolve } from "node:path";
 import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Utils } from "electrobun/main";
 import {
+  CLOUD_ROOT,
   cloudChangedNotice,
+  cloudFolders,
   cloudLabel,
   cloudPath,
   cloudProviderFromPath,
   fileName,
 } from "../shared/cloud";
 import { toMenuAccelerator } from "../shared/shortcut";
+import {
+  isValidRelativePath,
+  isValidTodoSegment,
+  parseTodoTree,
+  todoFileRelPath,
+  todoListMainRelPath,
+  TODOS_DIR,
+  todoTaskMainRelPath,
+} from "../shared/todos";
 import type {
   AppRPC,
   CloudProvider,
@@ -38,10 +49,17 @@ import { createRunner } from "./runner";
 import {
   applyKeybindingsText,
   applySettingsText,
+  createLocalTodoFile,
+  createLocalTodoList,
+  createLocalTodoTask,
   DEFAULT_KEYBINDINGS,
+  deleteLocalTodoPath,
+  expandHome,
   keybindingsPath,
   legacyShortcutFallback,
   listLocalFiles,
+  listLocalTodos,
+  localRelativePath,
   openDoc,
   openKeybindingsFile,
   openSettingsFile,
@@ -49,6 +67,8 @@ import {
   readKeybindings,
   readSettings,
   renameLocalFile,
+  renameLocalTodoList,
+  renameLocalTodoTask,
   scratchPath,
   settingsPath,
   updateThemeSetting,
@@ -320,15 +340,31 @@ const resolveCloudLocation = (settings: Settings, providerOverride?: CloudProvid
   };
 };
 
+const cloudWorkspaceRoot = (provider: CloudProvider, workingDirectory: string) =>
+  [CLOUD_ROOT, provider, ...cloudFolders(workingDirectory)].join("/");
+
+const cloudLocationForRelPath = (
+  base: { provider: CloudProvider; workingDirectory: string; defaultFilename: string },
+  relPath: string,
+) => {
+  if (!isValidRelativePath(relPath)) throw new Error(`Invalid workspace path: ${relPath}`);
+  const parts = relPath.split("/");
+  const name = parts.pop()!;
+  const dir = [...cloudFolders(base.workingDirectory), ...parts].join("/");
+  return { provider: base.provider, workingDirectory: dir, defaultFilename: name };
+};
+
 const openCloud = async (
   now: SettingsState,
   kb: KeybindingsState,
   keep: boolean,
   filename?: string,
   providerOverride?: CloudProvider,
+  relativePath?: string,
 ): Promise<Opened> => {
   const effectiveProvider =
-    providerOverride ?? (filename && last.cloud ? cloudProviderFromPath(last.cloud) : undefined);
+    providerOverride ??
+    ((filename || relativePath) && last.cloud ? cloudProviderFromPath(last.cloud) : undefined);
   const location = resolveCloudLocation(now.settings, effectiveProvider);
   if (!location) throw new Error("Cloud storage isn't set up: add cloud to settings.json.");
   await syncProviders();
@@ -339,17 +375,19 @@ const openCloud = async (
   }
   const configured = cloudPath(location);
   const configuredChanged = lastDefault.cloud !== undefined && lastDefault.cloud !== configured;
-  const targetLocation = filename
-    ? { ...location, defaultFilename: plainFilename(filename, "filename") }
-    : location;
+  const targetLocation = relativePath
+    ? cloudLocationForRelPath(location, relativePath)
+    : filename
+      ? { ...location, defaultFilename: plainFilename(filename, "filename") }
+      : location;
   const targetPath = cloudPath(targetLocation);
   const lastProvider = last.cloud ? cloudProviderFromPath(last.cloud) : undefined;
   const sameProvider = !providerOverride || lastProvider === location.provider;
-  const sameDir =
-    sameProvider && last.cloud !== undefined && dirname(last.cloud) === dirname(configured);
+  const rootPrefix = `${cloudWorkspaceRoot(location.provider, location.workingDirectory)}/`;
+  const sameDir = sameProvider && last.cloud !== undefined && last.cloud.startsWith(rootPrefix);
   let keepPath: string | undefined;
   let noticePath: string | undefined;
-  if (filename) {
+  if (filename || relativePath) {
     keepPath = keep ? targetPath : undefined;
   } else if (!configuredChanged && last.cloud && sameDir) {
     keepPath = last.cloud;
@@ -360,9 +398,15 @@ const openCloud = async (
   const activeProvider =
     (keepPath ? cloudProviderFromPath(keepPath) : undefined) ?? location.provider;
   const activeStore = cloudFilesFor(activeProvider) ?? store;
+  const activeRoot = cloudWorkspaceRoot(activeProvider, location.workingDirectory);
   const openLocation =
-    keepPath && !filename
-      ? { ...location, provider: activeProvider, defaultFilename: fileName(keepPath) }
+    keepPath && !filename && !relativePath
+      ? keepPath.startsWith(`${activeRoot}/`)
+        ? cloudLocationForRelPath(
+            { ...location, provider: activeProvider },
+            keepPath.slice(activeRoot.length + 1),
+          )
+        : { ...location, provider: activeProvider, defaultFilename: fileName(keepPath) }
       : targetLocation;
   const { doc, changed, md5 } = await withCloud(() => activeStore.open(openLocation, keepPath));
   lastDefault.cloud = configured;
@@ -376,12 +420,26 @@ const openCloud = async (
   return {
     ...now,
     doc,
+    workspaceRoot: activeRoot,
     cloud: await cloudState(undefined, activeProvider),
     keybindings: kb.keybindings,
     ...(kb.error && { keybindingsError: kb.error }),
     notice,
     ...(cloudChange && { cloudChange }),
   };
+};
+
+const getCloudStoreForTodo = async (settings: Settings, provider?: CloudProvider) => {
+  const activeProvider =
+    provider ??
+    (last.cloud ? cloudProviderFromPath(last.cloud) : undefined) ??
+    settings.cloud?.provider;
+  const location = resolveCloudLocation(settings, activeProvider);
+  if (!location) throw new Error("Cloud storage isn't set up: add cloud to settings.json.");
+  await syncProviders();
+  const store = cloudFilesFor(location.provider);
+  if (!store) throw new Error(missingProviderMessage(location.provider));
+  return { location, store };
 };
 
 const rpc = BrowserView.defineRPC<AppRPC>({
@@ -404,6 +462,207 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           return { files: await withCloud(() => store.list(location.workingDirectory)) };
         }
         return { files: await listLocalFiles(now.settings.local.workingDirectory, home) };
+      },
+      listTodos: async ({ kind, provider }) => {
+        const now = await loadState();
+        if (kind === "cloud") {
+          const activeProvider =
+            provider ??
+            (last.cloud ? cloudProviderFromPath(last.cloud) : undefined) ??
+            now.settings.cloud?.provider;
+          const location = resolveCloudLocation(now.settings, activeProvider);
+          if (!location) return { lists: [] };
+          await syncProviders();
+          const store = cloudFilesFor(location.provider);
+          if (!store) return { lists: [] };
+          const relPaths = await withCloud(() =>
+            store.listTree(location.workingDirectory, TODOS_DIR),
+          );
+          return { lists: parseTodoTree(relPaths) };
+        }
+        return { lists: await listLocalTodos(now.settings.local.workingDirectory, home) };
+      },
+      createTodoList: async ({ kind, provider, name }) => {
+        const clean = name.trim();
+        if (!isValidTodoSegment(clean)) {
+          throw new Error("Todo list name must be a plain name (no slashes or leading dot).");
+        }
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          const existing = parseTodoTree(
+            await withCloud(() => store.listTree(location.workingDirectory, TODOS_DIR)),
+          );
+          if (existing.some((l) => l.name.toLowerCase() === clean.toLowerCase())) {
+            throw new Error(`Todo list "${clean}" already exists.`);
+          }
+          const relativePath = todoListMainRelPath(clean);
+          const opened = await withCloud(() =>
+            store.open(cloudLocationForRelPath(location, relativePath)),
+          );
+          if (!opened.doc.content) {
+            await withCloud(() => store.save(opened.doc.path, `# ${clean}\n`, true));
+          }
+          return { relativePath };
+        }
+        return {
+          relativePath: await createLocalTodoList(now.settings.local.workingDirectory, home, clean),
+        };
+      },
+      createTodoTask: async ({ kind, provider, listName, taskName }) => {
+        const cleanList = listName.trim();
+        const cleanTask = taskName.trim();
+        if (!isValidTodoSegment(cleanList) || !isValidTodoSegment(cleanTask)) {
+          throw new Error("Todo names must be plain names (no slashes or leading dot).");
+        }
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          const existing = parseTodoTree(
+            await withCloud(() => store.listTree(location.workingDirectory, TODOS_DIR)),
+          );
+          const list = existing.find((l) => l.name === cleanList);
+          if (list?.tasks.some((t) => t.name.toLowerCase() === cleanTask.toLowerCase())) {
+            throw new Error(`Task "${cleanTask}" already exists in "${cleanList}".`);
+          }
+          const relativePath = todoTaskMainRelPath(cleanList, cleanTask);
+          const opened = await withCloud(() =>
+            store.open(cloudLocationForRelPath(location, relativePath)),
+          );
+          if (!opened.doc.content) {
+            await withCloud(() => store.save(opened.doc.path, `# ${cleanTask}\n`, true));
+          }
+          return { relativePath };
+        }
+        return {
+          relativePath: await createLocalTodoTask(
+            now.settings.local.workingDirectory,
+            home,
+            cleanList,
+            cleanTask,
+          ),
+        };
+      },
+      createTodoFile: async ({ kind, provider, listName, taskName, filename }) => {
+        const cleanList = listName.trim();
+        const cleanTask = taskName?.trim();
+        const cleanFile = filename.trim();
+        if (
+          !isValidTodoSegment(cleanList) ||
+          (cleanTask !== undefined && !isValidTodoSegment(cleanTask)) ||
+          !isValidTodoSegment(cleanFile)
+        ) {
+          throw new Error("Invalid todo file name.");
+        }
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          const relativePath = todoFileRelPath(cleanList, cleanFile, cleanTask);
+          await withCloud(() => store.open(cloudLocationForRelPath(location, relativePath)));
+          return { relativePath };
+        }
+        return {
+          relativePath: await createLocalTodoFile(
+            now.settings.local.workingDirectory,
+            home,
+            cleanList,
+            cleanFile,
+            cleanTask,
+          ),
+        };
+      },
+      renameTodoList: async ({ kind, provider, oldName, newName }) => {
+        const cleanOld = oldName.trim();
+        const cleanNew = newName.trim();
+        if (!isValidTodoSegment(cleanOld) || !isValidTodoSegment(cleanNew)) {
+          throw new Error("Todo list name must be a plain name.");
+        }
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          await withCloud(() =>
+            store.renamePrefix(
+              location.workingDirectory,
+              `${TODOS_DIR}/${cleanOld}`,
+              `${TODOS_DIR}/${cleanNew}`,
+              { oldName: `${cleanOld}.md`, newName: `${cleanNew}.md` },
+            ),
+          );
+          return { mainFile: todoListMainRelPath(cleanNew) };
+        }
+        return {
+          mainFile: await renameLocalTodoList(
+            now.settings.local.workingDirectory,
+            home,
+            cleanOld,
+            cleanNew,
+          ),
+        };
+      },
+      renameTodoTask: async ({ kind, provider, listName, oldName, newName }) => {
+        const cleanList = listName.trim();
+        const cleanOld = oldName.trim();
+        const cleanNew = newName.trim();
+        if (
+          !isValidTodoSegment(cleanList) ||
+          !isValidTodoSegment(cleanOld) ||
+          !isValidTodoSegment(cleanNew)
+        ) {
+          throw new Error("Task name must be a plain name.");
+        }
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          await withCloud(() =>
+            store.renamePrefix(
+              location.workingDirectory,
+              `${TODOS_DIR}/${cleanList}/${cleanOld}`,
+              `${TODOS_DIR}/${cleanList}/${cleanNew}`,
+              { oldName: `${cleanOld}.md`, newName: `${cleanNew}.md` },
+            ),
+          );
+          return { mainFile: todoTaskMainRelPath(cleanList, cleanNew) };
+        }
+        return {
+          mainFile: await renameLocalTodoTask(
+            now.settings.local.workingDirectory,
+            home,
+            cleanList,
+            cleanOld,
+            cleanNew,
+          ),
+        };
+      },
+      deleteTodoPath: async ({ kind, provider, relativePath, recursive, label }) => {
+        const cleanRel = relativePath.trim();
+        if (!cleanRel.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(cleanRel)) {
+          throw new Error(`Invalid todo path: ${relativePath}`);
+        }
+        const confirmed = await dialogs.confirmDelete(label, cleanRel);
+        if (!confirmed) return { deleted: false };
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          await withCloud(() => store.deletePath(location.workingDirectory, cleanRel, recursive));
+          const root = cloudWorkspaceRoot(location.provider, location.workingDirectory);
+          const prefix = `${root}/${cleanRel}`;
+          for (const p of openedDocuments.keys()) {
+            if (p === prefix || p.startsWith(`${prefix}/`)) openedDocuments.delete(p);
+          }
+          if (last.cloud && (last.cloud === prefix || last.cloud.startsWith(`${prefix}/`))) {
+            delete last.cloud;
+          }
+          return { deleted: true };
+        }
+        const target = localRelativePath(now.settings.local.workingDirectory, home, cleanRel);
+        await deleteLocalTodoPath(now.settings.local.workingDirectory, home, cleanRel, recursive);
+        for (const p of openedDocuments.keys()) {
+          if (p === target || p.startsWith(`${target}/`)) openedDocuments.delete(p);
+        }
+        if (last.local && (last.local === target || last.local.startsWith(`${target}/`))) {
+          delete last.local;
+        }
+        return { deleted: true };
       },
       renameFile: async ({ path, newFilename }) => {
         const doc = openedDocuments.get(path);
@@ -434,7 +693,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         setTitle();
         return { doc: renamed };
       },
-      open: async ({ kind, keep, filename, provider }) => {
+      open: async ({ kind, keep, filename, relativePath, provider }) => {
         const now = await loadState();
         const kb = await loadKeybindings();
         // The first open comes from the loaded page, so the WKWebView exists by now.
@@ -458,15 +717,18 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             ...(kb.error && { keybindingsError: kb.error }),
           };
         } else if (kind === "cloud") {
-          opened = await openCloud(now, kb, !!keep, filename, provider);
+          opened = await openCloud(now, kb, !!keep, filename, provider, relativePath);
         } else {
+          const localRoot = resolve(expandHome(now.settings.local.workingDirectory, home));
           const configured = scratchPath(now.settings, home);
           const configuredChanged =
             lastDefault.local !== undefined && lastDefault.local !== configured;
-          const sameDir = last.local !== undefined && dirname(last.local) === dirname(configured);
+          const sameDir = last.local !== undefined && last.local.startsWith(`${localRoot}/`);
           let path: string;
           let notice: string | undefined;
-          if (filename) {
+          if (relativePath) {
+            path = localRelativePath(now.settings.local.workingDirectory, home, relativePath);
+          } else if (filename) {
             path = scratchPath(now.settings, home, filename);
           } else if (!configuredChanged && last.local && sameDir) {
             path = last.local;
@@ -481,6 +743,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           opened = {
             ...now,
             doc: await openDoc(path),
+            workspaceRoot: localRoot,
             cloud: await cloudState(),
             keybindings: kb.keybindings,
             ...(kb.error && { keybindingsError: kb.error }),
@@ -596,6 +859,7 @@ const MENU_ACTIONS = new Set<MenuAction>([
   "open-symbols",
   "open-themes",
   "open-keybindings",
+  "open-todos",
   "toggle-cloud",
   "toggle-preview",
   "toggle-word-wrap",
@@ -638,6 +902,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
       label: "File",
       submenu: [
         menuItem("Switch File…", "open-palette", kb["file.switch"]),
+        menuItem("Todos…", "open-todos", kb["todos.open"]),
         menuItem("Command Palette…", "open-commands", kb["palette.commands"]),
         menuItem("Go to Symbol…", "open-symbols", kb["palette.symbols"]),
         { type: "separator" },

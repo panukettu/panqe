@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rename, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isValidFilename } from "../shared/cloud";
 import defaults from "../shared/default-settings.json";
 import {
@@ -15,6 +15,16 @@ import {
 import { isPlainObject, mergeDeep, type PlainObject } from "../shared/objects";
 import { parseShortcut } from "../shared/shortcut";
 import { THEME_IDS } from "../shared/themes";
+import {
+  isValidRelativePath,
+  isValidTodoSegment,
+  parseTodoTree,
+  todoFileRelPath,
+  todoListMainRelPath,
+  TODOS_DIR,
+  todoTaskMainRelPath,
+  type TodoList,
+} from "../shared/todos";
 import type {
   CloudLocation,
   EditorOptions,
@@ -461,4 +471,198 @@ export const renameLocalFile = async (oldPath: string, newFilename: string): Pro
   }
   await rename(oldPath, newPath);
   return { kind: "local", path: newPath, content: await Bun.file(newPath).text() };
+};
+
+/** Resolve a validated workspace-relative path (e.g. `todos/sprint-a/task/task.md`) inside local workingDirectory. */
+export const localRelativePath = (
+  workingDirectory: string,
+  home: string,
+  relPath: string,
+): string => {
+  const trimmed = relPath.trim();
+  if (!isValidRelativePath(trimmed)) {
+    throw new Error(`Invalid workspace path: ${relPath}`);
+  }
+  const root = resolve(expandHome(workingDirectory, home));
+  const full = resolve(root, trimmed);
+  const rel = relative(root, full);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`Path escapes workspace: ${relPath}`);
+  }
+  return full;
+};
+
+const requireTodoSegment = (value: string, label: string): string => {
+  const trimmed = value.trim();
+  if (!isValidTodoSegment(trimmed)) {
+    throw new Error(`${label} must be a plain name (no slashes or leading dot).`);
+  }
+  return trimmed;
+};
+
+/** Walk `<workingDirectory>/todos/` up to task depth and return structured TodoLists. */
+export const listLocalTodos = async (
+  workingDirectory: string,
+  home: string,
+): Promise<TodoList[]> => {
+  const todosRoot = join(expandHome(workingDirectory, home), TODOS_DIR);
+  let listEntries;
+  try {
+    listEntries = await readdir(todosRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const relPaths: string[] = [];
+  const listDirs: string[] = [];
+  const taskDirs: { list: string; task: string }[] = [];
+
+  for (const listEntry of listEntries) {
+    if (!isValidTodoSegment(listEntry.name) || !listEntry.isDirectory()) continue;
+    const listName = listEntry.name;
+    listDirs.push(listName);
+    const listDir = join(todosRoot, listName);
+    let children;
+    try {
+      children = await readdir(listDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const child of children) {
+      if (!isValidTodoSegment(child.name)) continue;
+      if (child.isFile()) {
+        relPaths.push(`${TODOS_DIR}/${listName}/${child.name}`);
+      } else if (child.isDirectory()) {
+        const taskName = child.name;
+        taskDirs.push({ list: listName, task: taskName });
+        let taskFiles;
+        try {
+          taskFiles = await readdir(join(listDir, taskName), { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const f of taskFiles) {
+          if (isValidTodoSegment(f.name) && f.isFile()) {
+            relPaths.push(`${TODOS_DIR}/${listName}/${taskName}/${f.name}`);
+          }
+        }
+      }
+    }
+  }
+
+  return parseTodoTree(relPaths, listDirs, taskDirs);
+};
+
+export const createLocalTodoList = async (
+  workingDirectory: string,
+  home: string,
+  name: string,
+): Promise<string> => {
+  const clean = requireTodoSegment(name, "Todo list name");
+  const listDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${clean}`);
+  if (existsSync(listDir)) throw new Error(`Todo list "${clean}" already exists.`);
+  const relPath = todoListMainRelPath(clean);
+  const mainFile = localRelativePath(workingDirectory, home, relPath);
+  await mkdir(listDir, { recursive: true });
+  await Bun.write(mainFile, `# ${clean}\n`);
+  return relPath;
+};
+
+export const createLocalTodoTask = async (
+  workingDirectory: string,
+  home: string,
+  listName: string,
+  taskName: string,
+): Promise<string> => {
+  const cleanList = requireTodoSegment(listName, "Todo list name");
+  const cleanTask = requireTodoSegment(taskName, "Task name");
+  const taskDir = localRelativePath(
+    workingDirectory,
+    home,
+    `${TODOS_DIR}/${cleanList}/${cleanTask}`,
+  );
+  if (existsSync(taskDir)) throw new Error(`Task "${cleanTask}" already exists in "${cleanList}".`);
+  const relPath = todoTaskMainRelPath(cleanList, cleanTask);
+  const mainFile = localRelativePath(workingDirectory, home, relPath);
+  await mkdir(taskDir, { recursive: true });
+  await Bun.write(mainFile, `# ${cleanTask}\n`);
+  return relPath;
+};
+
+export const createLocalTodoFile = async (
+  workingDirectory: string,
+  home: string,
+  listName: string,
+  filename: string,
+  taskName?: string,
+): Promise<string> => {
+  const cleanList = requireTodoSegment(listName, "Todo list name");
+  const cleanTask = taskName ? requireTodoSegment(taskName, "Task name") : undefined;
+  const cleanFile = requireTodoSegment(filename, "Filename");
+  const relPath = todoFileRelPath(cleanList, cleanFile, cleanTask);
+  const full = localRelativePath(workingDirectory, home, relPath);
+  if (await Bun.file(full).exists()) throw new Error(`"${cleanFile}" already exists here.`);
+  await mkdir(dirname(full), { recursive: true });
+  await Bun.write(full, "");
+  return relPath;
+};
+
+export const renameLocalTodoList = async (
+  workingDirectory: string,
+  home: string,
+  oldName: string,
+  newName: string,
+): Promise<string> => {
+  const cleanOld = requireTodoSegment(oldName, "Todo list name");
+  const cleanNew = requireTodoSegment(newName, "Todo list name");
+  const oldDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanOld}`);
+  const newDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanNew}`);
+  if (oldDir === newDir) return todoListMainRelPath(cleanNew);
+  if (!existsSync(oldDir)) throw new Error(`Todo list "${cleanOld}" does not exist.`);
+  if (existsSync(newDir)) throw new Error(`Todo list "${cleanNew}" already exists.`);
+  await rename(oldDir, newDir);
+  const oldMain = join(newDir, `${cleanOld}.md`);
+  const newMain = join(newDir, `${cleanNew}.md`);
+  if ((await Bun.file(oldMain).exists()) && !(await Bun.file(newMain).exists())) {
+    await rename(oldMain, newMain);
+  }
+  return todoListMainRelPath(cleanNew);
+};
+
+export const renameLocalTodoTask = async (
+  workingDirectory: string,
+  home: string,
+  listName: string,
+  oldName: string,
+  newName: string,
+): Promise<string> => {
+  const cleanList = requireTodoSegment(listName, "Todo list name");
+  const cleanOld = requireTodoSegment(oldName, "Task name");
+  const cleanNew = requireTodoSegment(newName, "Task name");
+  const oldDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanList}/${cleanOld}`);
+  const newDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanList}/${cleanNew}`);
+  if (oldDir === newDir) return todoTaskMainRelPath(cleanList, cleanNew);
+  if (!existsSync(oldDir)) throw new Error(`Task "${cleanOld}" does not exist.`);
+  if (existsSync(newDir)) throw new Error(`Task "${cleanNew}" already exists in "${cleanList}".`);
+  await rename(oldDir, newDir);
+  const oldMain = join(newDir, `${cleanOld}.md`);
+  const newMain = join(newDir, `${cleanNew}.md`);
+  if ((await Bun.file(oldMain).exists()) && !(await Bun.file(newMain).exists())) {
+    await rename(oldMain, newMain);
+  }
+  return todoTaskMainRelPath(cleanList, cleanNew);
+};
+
+export const deleteLocalTodoPath = async (
+  workingDirectory: string,
+  home: string,
+  relPath: string,
+  recursive: boolean,
+): Promise<void> => {
+  const trimmed = relPath.trim();
+  if (!trimmed.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(trimmed)) {
+    throw new Error(`Refusing to delete outside ${TODOS_DIR}/: ${relPath}`);
+  }
+  const target = localRelativePath(workingDirectory, home, trimmed);
+  await rm(target, { recursive, force: false });
 };

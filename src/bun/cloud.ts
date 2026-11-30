@@ -34,6 +34,38 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
     },
     list: (workingDirectory: string) =>
       serial(() => (drive.list ? drive.list(workingDirectory) : Promise.resolve([]))),
+    listTree: (workingDirectory: string, subDir: string) =>
+      serial(() =>
+        drive.listTree ? drive.listTree(workingDirectory, subDir) : Promise.resolve([]),
+      ),
+    renamePrefix: (
+      workingDirectory: string,
+      oldRelDir: string,
+      newRelDir: string,
+      primaryFileRename?: { oldName: string; newName: string },
+    ) =>
+      serial(async () => {
+        if (!drive.renamePrefix) {
+          throw new Error("Renaming folders isn't supported for this cloud provider.");
+        }
+        await drive.renamePrefix(workingDirectory, oldRelDir, newRelDir, primaryFileRename);
+        // Clear any cached entries under the old directory prefix so next open fetches fresh metadata.
+        const marker = `/${oldRelDir.replace(/^\/+|\/+$/g, "")}/`;
+        for (const p of entries.keys()) {
+          if (p.includes(marker)) entries.delete(p);
+        }
+      }),
+    deletePath: (workingDirectory: string, relPath: string, recursive: boolean) =>
+      serial(async () => {
+        if (!drive.deletePath) {
+          throw new Error("Deleting isn't supported for this cloud provider.");
+        }
+        await drive.deletePath(workingDirectory, relPath, recursive);
+        const clean = relPath.replace(/^\/+|\/+$/g, "");
+        for (const p of entries.keys()) {
+          if (p.endsWith(`/${clean}`) || p.includes(`/${clean}/`)) entries.delete(p);
+        }
+      }),
     /**
      * The file `location` names, or with `keep` the file at that path: it has
      * unsaved edits, which stay based on the cloud text they began from.

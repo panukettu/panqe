@@ -24,5 +24,7 @@
   "edit.prevPlaceholder": "Cmd+Shift+[",
   "edit.jumpForward": "Cmd+J",
   "edit.jumpBackward": "Cmd+Shift+J",
-  "edit.sortLines": "Opt+Shift+S"
+  "edit.sortLines": "Opt+Shift+S",
+  "todos.open": "Opt+T",
+  "todos.newTask": "Opt+Shift+T"
 }

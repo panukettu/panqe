@@ -149,5 +149,89 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
       });
       return { ...file, path: newPath };
     },
+
+    listTree: async (workingDirectory: string, subDir: string): Promise<string[]> => {
+      const subFolders = cloudFolders(subDir);
+      const rootId = await findFolder([...cloudFolders(workingDirectory), ...subFolders]);
+      if (!rootId) return [];
+      const results: string[] = [];
+      const walk = async (parentId: string, prefix: string, depth: number) => {
+        if (depth > 3) return;
+        const found = await search(`${quote(parentId)} in parents`);
+        for (const item of found) {
+          if (item.mimeType === FOLDER) {
+            await walk(item.id, `${prefix}/${item.name}`, depth + 1);
+          } else if (!item.mimeType.startsWith(GOOGLE_TYPES)) {
+            results.push(`${prefix}/${item.name}`);
+          }
+        }
+      };
+      await walk(rootId, subFolders.join("/"), 1);
+      return results;
+    },
+
+    renamePrefix: async (
+      workingDirectory: string,
+      oldRelDir: string,
+      newRelDir: string,
+      primaryFileRename?: { oldName: string; newName: string },
+    ): Promise<void> => {
+      const oldParts = [...cloudFolders(workingDirectory), ...cloudFolders(oldRelDir)];
+      const newParts = [...cloudFolders(workingDirectory), ...cloudFolders(newRelDir)];
+      const newName = newParts.at(-1);
+      if (!newName) return;
+      const existing = await findFolder(newParts);
+      if (existing) throw new Error(`"${newName}" already exists in Google Drive.`);
+      const folderId = await findFolder(oldParts);
+      if (!folderId) throw new Error(`"${oldParts.at(-1)}" not found in Google Drive.`);
+      await json<DriveFile>(`${FILES}/${folderId}?fields=${FIELDS}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: newName }),
+      });
+      if (primaryFileRename) {
+        const matches = await search(
+          `name = ${quote(primaryFileRename.oldName)} and ${quote(folderId)} in parents`,
+        );
+        const primary = matches.find((f) => !f.mimeType.startsWith(GOOGLE_TYPES));
+        if (primary) {
+          await json<DriveFile>(`${FILES}/${primary.id}?fields=${FIELDS}`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: primaryFileRename.newName }),
+          });
+        }
+      }
+    },
+
+    deletePath: async (
+      workingDirectory: string,
+      relPath: string,
+      recursive: boolean,
+    ): Promise<void> => {
+      const parts = [...cloudFolders(workingDirectory), ...cloudFolders(relPath)];
+      if (recursive) {
+        const folderId = await findFolder(parts);
+        if (!folderId) return;
+        await json<DriveFile>(`${FILES}/${folderId}?fields=${FIELDS}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ trashed: true }),
+        });
+        return;
+      }
+      const name = parts.pop();
+      if (!name) return;
+      const parentId = await findFolder(parts);
+      if (!parentId) return;
+      const matches = await search(`name = ${quote(name)} and ${quote(parentId)} in parents`);
+      const target = matches.find((f) => !f.mimeType.startsWith(GOOGLE_TYPES));
+      if (!target) return;
+      await json<DriveFile>(`${FILES}/${target.id}?fields=${FIELDS}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trashed: true }),
+      });
+    },
   };
 };

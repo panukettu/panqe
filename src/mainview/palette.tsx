@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cloudLabel, cloudShortLabel, isValidFilename } from "../shared/cloud";
 import type { DocumentSymbol } from "../shared/symbols";
+import { isValidTodoSegment, type TodoList } from "../shared/todos";
 import type { CloudProvider, Workspace } from "../shared/types";
 
 /** Score a string against a query: exact > prefix > substring > subsequence; -1 = no match. */
@@ -81,9 +82,22 @@ export const stepPaletteIndex = (current: number, delta: -1 | 1, length: number)
   return Math.max(0, Math.min(length - 1, current + delta));
 };
 
-export type PaletteInitialMode = "files" | "commands" | "symbols" | "create" | "rename";
+export type PromptMode =
+  | "create"
+  | "rename"
+  | "create-todo-list"
+  | "create-todo-task"
+  | "create-todo-file"
+  | "rename-todo-list"
+  | "rename-todo-task";
+
+export type PaletteInitialMode = "files" | "commands" | "symbols" | "todos" | PromptMode;
 
 type FileItem = { name: string; create?: boolean };
+type TodoItem = { name: string; list?: TodoList; create?: boolean };
+
+const isPromptMode = (mode: PaletteInitialMode): mode is PromptMode =>
+  mode !== "files" && mode !== "commands" && mode !== "symbols" && mode !== "todos";
 
 type PaletteProps = {
   initialMode: PaletteInitialMode;
@@ -95,20 +109,36 @@ type PaletteProps = {
   dirtyNames: ReadonlySet<string>;
   commands: readonly PaletteCommand[];
   symbols: readonly DocumentSymbol[];
+  todoLists: readonly TodoList[];
+  activeTodoListName?: string;
+  activeTodoTaskName?: string;
   onSelectFile: (filename: string) => void;
   onRenameFile: (newFilename: string) => void;
   onSelectSymbol: (line: number) => void;
+  onOpenTodoList: (list: TodoList) => void;
+  onCreateTodoList: (name: string) => void;
+  onCreateTodoTask: (name: string) => void;
+  onCreateTodoFile: (filename: string) => void;
+  onRenameTodoList: (newName: string) => void;
+  onRenameTodoTask: (newName: string) => void;
   onClose: () => void;
 };
 
-const initialQueryFor = (mode: PaletteInitialMode, currentName?: string) => {
+const initialQueryFor = (
+  mode: PaletteInitialMode,
+  currentName?: string,
+  activeTodoListName?: string,
+  activeTodoTaskName?: string,
+) => {
   if (mode === "commands") return ">";
   if (mode === "symbols") return "@";
   if (mode === "rename") return currentName ?? "";
+  if (mode === "rename-todo-list") return activeTodoListName ?? "";
+  if (mode === "rename-todo-task") return activeTodoTaskName ?? "";
   return "";
 };
 
-/** Unified VS Code-style quick file switcher (Cmd+P), command palette (Cmd+Shift+P / `>`), and symbol outline (Cmd+Shift+O / `@`). */
+/** Unified VS Code-style quick file switcher (Cmd+P), command palette (Cmd+Shift+P / `>`), symbol outline (Cmd+Shift+O / `@`), and Todos switcher (`Opt+T`). */
 export function Palette({
   initialMode,
   workspace,
@@ -119,15 +149,27 @@ export function Palette({
   dirtyNames,
   commands,
   symbols,
+  todoLists,
+  activeTodoListName,
+  activeTodoTaskName,
   onSelectFile,
   onRenameFile,
   onSelectSymbol,
+  onOpenTodoList,
+  onCreateTodoList,
+  onCreateTodoTask,
+  onCreateTodoFile,
+  onRenameTodoList,
+  onRenameTodoTask,
   onClose,
 }: PaletteProps) {
-  const [promptMode, setPromptMode] = useState<"create" | "rename" | null>(
-    initialMode === "create" || initialMode === "rename" ? initialMode : null,
+  const [promptMode, setPromptMode] = useState<PromptMode | null>(
+    isPromptMode(initialMode) ? initialMode : null,
   );
-  const [query, setQuery] = useState(() => initialQueryFor(initialMode, currentName));
+  const [todosView, setTodosView] = useState(initialMode === "todos");
+  const [query, setQuery] = useState(() =>
+    initialQueryFor(initialMode, currentName, activeTodoListName, activeTodoTaskName),
+  );
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -136,7 +178,8 @@ export function Palette({
   const ignoreHoverUntilMoveRef = useRef(false);
 
   const parsed = useMemo(() => parsePaletteQuery(query), [query]);
-  const mode = promptMode ?? parsed.mode;
+  const mode: "files" | "commands" | "symbols" | "todos" | PromptMode =
+    promptMode ?? (todosView && parsed.mode === "files" ? "todos" : parsed.mode);
 
   const fileItems = useMemo<FileItem[]>(() => {
     if (mode !== "files") return [];
@@ -148,6 +191,22 @@ export function Palette({
     }
     return matched;
   }, [mode, files, parsed.query]);
+
+  const todoItems = useMemo<TodoItem[]>(() => {
+    if (mode !== "todos") return [];
+    const trimmed = parsed.query.trim();
+    const names = todoLists.map((l) => l.name);
+    const byName = new Map(todoLists.map((l) => [l.name, l]));
+    const matched = filterFiles(names, trimmed).map<TodoItem>((name) => ({
+      name,
+      list: byName.get(name),
+    }));
+    const exact = names.some((n) => n.toLowerCase() === trimmed.toLowerCase());
+    if (trimmed && !exact && isValidTodoSegment(trimmed)) {
+      matched.push({ name: trimmed, create: true });
+    }
+    return matched;
+  }, [mode, todoLists, parsed.query]);
 
   const commandItems = useMemo<PaletteCommand[]>(() => {
     if (mode !== "commands") return [];
@@ -168,11 +227,13 @@ export function Palette({
   const itemCount =
     mode === "files"
       ? fileItems.length
-      : mode === "commands"
-        ? commandItems.length
-        : mode === "symbols"
-          ? symbolItems.length
-          : 0;
+      : mode === "todos"
+        ? todoItems.length
+        : mode === "commands"
+          ? commandItems.length
+          : mode === "symbols"
+            ? symbolItems.length
+            : 0;
 
   const activeIndex = itemCount ? Math.min(selected, itemCount - 1) : 0;
 
@@ -189,11 +250,13 @@ export function Palette({
     if (promptMode === "rename") {
       const dot = input.value.lastIndexOf(".");
       input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+    } else if (promptMode === "rename-todo-list" || promptMode === "rename-todo-task") {
+      input.setSelectionRange(0, input.value.length);
     } else {
       const end = input.value.length;
       input.setSelectionRange(end, end);
     }
-  }, [promptMode]);
+  }, [promptMode, todosView]);
 
   useEffect(() => {
     if (!scrollNeededRef.current) return;
@@ -204,6 +267,7 @@ export function Palette({
   const runCommand = (cmd: PaletteCommand | undefined) => {
     if (!cmd) return;
     if (cmd.id === "file:create") {
+      setTodosView(false);
       setPromptMode("create");
       setQuery("");
       setSelected(0);
@@ -214,31 +278,118 @@ export function Palette({
         cmd.run();
         return;
       }
+      setTodosView(false);
       setPromptMode("rename");
       setQuery(currentName);
       setSelected(0);
       return;
     }
     if (cmd.id === "file:switch") {
+      setTodosView(false);
       setPromptMode(null);
       setQuery("");
       setSelected(0);
       return;
     }
     if (cmd.id === "go:symbol") {
+      setTodosView(false);
       setPromptMode(null);
       setQuery("@");
+      setSelected(0);
+      return;
+    }
+    if (cmd.id === "todos:open") {
+      setPromptMode(null);
+      setTodosView(true);
+      setQuery("");
+      setSelected(0);
+      return;
+    }
+    if (cmd.id === "todos:create-list") {
+      setTodosView(false);
+      setPromptMode("create-todo-list");
+      setQuery("");
+      setSelected(0);
+      return;
+    }
+    if (cmd.id === "todos:create-task") {
+      if (!activeTodoListName) {
+        cmd.run();
+        return;
+      }
+      setTodosView(false);
+      setPromptMode("create-todo-task");
+      setQuery("");
+      setSelected(0);
+      return;
+    }
+    if (cmd.id === "todos:create-file") {
+      if (!activeTodoListName) {
+        cmd.run();
+        return;
+      }
+      setTodosView(false);
+      setPromptMode("create-todo-file");
+      setQuery("");
+      setSelected(0);
+      return;
+    }
+    if (cmd.id === "todos:rename-list") {
+      if (!activeTodoListName) {
+        cmd.run();
+        return;
+      }
+      setTodosView(false);
+      setPromptMode("rename-todo-list");
+      setQuery(activeTodoListName);
+      setSelected(0);
+      return;
+    }
+    if (cmd.id === "todos:rename-task") {
+      if (!activeTodoTaskName) {
+        cmd.run();
+        return;
+      }
+      setTodosView(false);
+      setPromptMode("rename-todo-task");
+      setQuery(activeTodoTaskName);
       setSelected(0);
       return;
     }
     cmd.run();
   };
 
+  const trimmedPrompt = query.trim();
+  const promptValid =
+    promptMode === "create" || promptMode === "rename"
+      ? !!trimmedPrompt && isValidFilename(trimmedPrompt)
+      : !!trimmedPrompt && isValidTodoSegment(trimmedPrompt);
+
   const submitPrompt = () => {
-    const trimmed = query.trim();
-    if (!trimmed || !isValidFilename(trimmed)) return;
-    if (promptMode === "create") onSelectFile(trimmed);
-    else if (promptMode === "rename") onRenameFile(trimmed);
+    if (!promptValid || !promptMode) return;
+    switch (promptMode) {
+      case "create":
+        onSelectFile(trimmedPrompt);
+        break;
+      case "rename":
+        onRenameFile(trimmedPrompt);
+        break;
+      case "create-todo-list":
+        onCreateTodoList(trimmedPrompt);
+        break;
+      case "create-todo-task":
+        onCreateTodoTask(trimmedPrompt);
+        break;
+      case "create-todo-file":
+        onCreateTodoFile(trimmedPrompt);
+        break;
+      case "rename-todo-list":
+        onRenameTodoList(trimmedPrompt);
+        break;
+      case "rename-todo-task":
+        onRenameTodoTask(trimmedPrompt);
+        break;
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -272,6 +423,12 @@ export function Palette({
       if (mode === "files") {
         const item = fileItems[activeIndex];
         if (item) onSelectFile(item.name);
+      } else if (mode === "todos") {
+        const item = todoItems[activeIndex];
+        if (item) {
+          if (item.create || !item.list) onCreateTodoList(item.name);
+          else onOpenTodoList(item.list);
+        }
       } else if (mode === "commands") {
         runCommand(commandItems[activeIndex]);
       } else if (mode === "symbols") {
@@ -301,27 +458,63 @@ export function Palette({
       ? "commands"
       : mode === "symbols"
         ? "symbols"
-        : mode === "create"
-          ? "new file"
-          : mode === "rename"
-            ? "rename"
-            : workspace === "cloud"
-              ? cloudShortLabel(cloudProvider)
-              : "local";
+        : mode === "todos"
+          ? "todos"
+          : mode === "create"
+            ? "new file"
+            : mode === "rename"
+              ? "rename"
+              : mode === "create-todo-list"
+                ? "new todo"
+                : mode === "create-todo-task"
+                  ? "new task"
+                  : mode === "create-todo-file"
+                    ? (activeTodoTaskName ?? activeTodoListName ?? "file")
+                    : mode === "rename-todo-list"
+                      ? "rename list"
+                      : mode === "rename-todo-task"
+                        ? "rename task"
+                        : workspace === "cloud"
+                          ? cloudShortLabel(cloudProvider)
+                          : "local";
 
   const placeholder =
     mode === "commands"
       ? "Type a command…"
       : mode === "symbols"
         ? "Go to symbol or heading…"
-        : mode === "create"
-          ? `New filename in ${folderLabel}…`
-          : mode === "rename"
-            ? `Rename "${currentName ?? ""}" to…`
-            : `Switch file in ${folderLabel} (type > for commands, @ for symbols)…`;
+        : mode === "todos"
+          ? `Open or create todo list in ${folderLabel}…`
+          : mode === "create"
+            ? `New filename in ${folderLabel}…`
+            : mode === "rename"
+              ? `Rename "${currentName ?? ""}" to…`
+              : mode === "create-todo-list"
+                ? "New todo list name (e.g. sprint-a-todos)…"
+                : mode === "create-todo-task"
+                  ? `New task in ${activeTodoListName ?? "todo"} (e.g. do-task-a)…`
+                  : mode === "create-todo-file"
+                    ? `New file in ${activeTodoTaskName ?? activeTodoListName ?? "todo"}/…`
+                    : mode === "rename-todo-list"
+                      ? `Rename todo list "${activeTodoListName ?? ""}" to…`
+                      : mode === "rename-todo-task"
+                        ? `Rename task "${activeTodoTaskName ?? ""}" to…`
+                        : `Switch file in ${folderLabel} (type > for commands, @ for symbols)…`;
 
-  const trimmedPrompt = query.trim();
-  const promptValid = !!trimmedPrompt && isValidFilename(trimmedPrompt);
+  const promptActionLabel =
+    promptMode === "create"
+      ? `Create "${trimmedPrompt}"`
+      : promptMode === "rename"
+        ? `Rename to "${trimmedPrompt}"`
+        : promptMode === "create-todo-list"
+          ? `Create todo list "${trimmedPrompt}"`
+          : promptMode === "create-todo-task"
+            ? `Create task "${trimmedPrompt}"`
+            : promptMode === "create-todo-file"
+              ? `Create file "${trimmedPrompt}"`
+              : promptMode === "rename-todo-list"
+                ? `Rename list to "${trimmedPrompt}"`
+                : `Rename task to "${trimmedPrompt}"`;
 
   return (
     <div
@@ -366,11 +559,7 @@ export function Palette({
                   submitPrompt();
                 }}
               >
-                <span className="palette-name">
-                  {promptMode === "create"
-                    ? `Create "${trimmedPrompt}"`
-                    : `Rename to "${trimmedPrompt}"`}
-                </span>
+                <span className="palette-name">{promptActionLabel}</span>
                 <span className="palette-meta">
                   <kbd className="palette-kbd">↩</kbd>
                 </span>
@@ -378,10 +567,8 @@ export function Palette({
             ) : (
               <div className="palette-empty">
                 {trimmedPrompt
-                  ? "Enter a plain filename without slashes"
-                  : promptMode === "create"
-                    ? "Enter a filename to create"
-                    : "Enter a new filename"}
+                  ? "Enter a plain name without slashes or leading dot"
+                  : "Type a name and press Enter"}
               </div>
             )}
           </div>
@@ -417,6 +604,47 @@ export function Palette({
                     </span>
                     <span className="palette-meta">
                       {dirty && <span className="palette-dirty" title="Unsaved edits" />}
+                      {current && <span>open</span>}
+                      {item.create && <span>new</span>}
+                    </span>
+                  </li>
+                );
+              })}
+
+            {mode === "todos" && !todoItems.length && (
+              <li className="palette-empty">
+                {parsed.query.trim()
+                  ? "Enter a plain todo list name to create it"
+                  : "No todo lists yet — type a name to create one"}
+              </li>
+            )}
+            {mode === "todos" &&
+              todoItems.map((item, index) => {
+                const active = index === activeIndex;
+                const current = !item.create && item.name === activeTodoListName;
+                const taskCount = item.list?.tasks.length ?? 0;
+                return (
+                  <li
+                    key={item.create ? `create-todo:${item.name}` : item.name}
+                    role="option"
+                    aria-selected={active}
+                    className={active ? "palette-item active" : "palette-item"}
+                    onMouseMove={(e) => onHoverIndex(index, e)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      if (item.create || !item.list) onCreateTodoList(item.name);
+                      else onOpenTodoList(item.list);
+                    }}
+                  >
+                    <span className="palette-name">
+                      {item.create ? `Create todo list "${item.name}"` : item.name}
+                    </span>
+                    <span className="palette-meta">
+                      {!item.create && (
+                        <span>
+                          {taskCount} {taskCount === 1 ? "task" : "tasks"}
+                        </span>
+                      )}
                       {current && <span>open</span>}
                       {item.create && <span>new</span>}
                     </span>

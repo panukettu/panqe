@@ -308,7 +308,9 @@ const openCloud = async (
   filename?: string,
   providerOverride?: CloudProvider,
 ): Promise<Opened> => {
-  const location = resolveCloudLocation(now.settings, providerOverride);
+  const effectiveProvider =
+    providerOverride ?? (filename && last.cloud ? cloudProviderFromPath(last.cloud) : undefined);
+  const location = resolveCloudLocation(now.settings, effectiveProvider);
   if (!location) throw new Error("Cloud storage isn't set up: add cloud to settings.json.");
   await syncProviders();
   const store = cloudFilesFor(location.provider);

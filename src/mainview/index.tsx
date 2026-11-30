@@ -409,18 +409,19 @@ function App() {
   };
 
   const switchCloudProvider = (provider: CloudProvider) => {
-    if (closingRef.current) return;
+    if (switching.current || closingRef.current) return;
     setPaletteMode(null);
     closeThemes(true);
     if (
       provider === "gdrive" &&
       (cloudProviderRef.current !== "gdrive" || cloudRef.current !== "connected")
     ) {
-      // Attempt opening first (succeeds immediately if already signed in to gdrive); if not signed in, trigger auth.
-      void rpc.request
-        .open({ kind: "cloud", provider: "gdrive" })
-        .then(show)
-        .catch((err: unknown) => {
+      const task = async () => {
+        switching.current = true;
+        try {
+          await saver.autoSaveNow();
+          await show(await rpc.request.open({ kind: "cloud", provider: "gdrive" }));
+        } catch (err) {
           const msg = errorMessage(err);
           if (msg.includes("isn't signed in")) {
             openCloudWhenConnected.current = "gdrive";
@@ -428,24 +429,36 @@ function App() {
           } else {
             setError(msg);
           }
-        })
-        .finally(() => editor.current?.focus());
+        } finally {
+          switching.current = false;
+          editor.current?.focus();
+        }
+      };
+      switchPending.current = task();
       return;
     }
     void switchTo("cloud", undefined, provider);
   };
 
   const renameShown = async (newFilename: string) => {
-    if (closingRef.current || !editor.current) return;
+    if (closingRef.current || switching.current || !editor.current) return;
     const oldPath = shownPath.current;
     if (!oldPath) return;
     if (kindRef.current === "settings") {
       setError("settings.json cannot be renamed.");
       return;
     }
+    const trimmed = newFilename.trim();
+    if (trimmed === fileName(oldPath)) {
+      editor.current.focus();
+      return;
+    }
     try {
-      const { doc } = await rpc.request.renameFile({ path: oldPath, newFilename });
-      if (closingRef.current) return;
+      // Wait for any in-flight write to `oldPath` to finish before renaming on disk/cloud.
+      await saver.flush();
+      if (closingRef.current || shownPath.current !== oldPath) return;
+      const { doc } = await rpc.request.renameFile({ path: oldPath, newFilename: trimmed });
+      if (closingRef.current || shownPath.current !== oldPath) return;
       editor.current.rename(oldPath, doc.path);
       saver.rename(oldPath, doc.path, doc.content);
       shownPath.current = doc.path;
@@ -1065,7 +1078,9 @@ function App() {
       .dirtyPaths()
       .filter((path) =>
         workspace === "cloud"
-          ? path.startsWith(`${CLOUD_ROOT}/`)
+          ? cloudProvider
+            ? path.startsWith(`${CLOUD_ROOT}/${cloudProvider}/`)
+            : path.startsWith(`${CLOUD_ROOT}/`)
           : !path.startsWith(`${CLOUD_ROOT}/`) && path !== settingsPath.current,
       )
       .map(fileName),
@@ -1500,7 +1515,11 @@ function App() {
           symbols={symbols}
           onSelectFile={(filename) => {
             setPaletteMode(null);
-            void switchTo(workspace, filename);
+            void switchTo(
+              workspace,
+              filename,
+              workspace === "cloud" ? cloudProviderRef.current : undefined,
+            );
           }}
           onRenameFile={(newFilename) => {
             setPaletteMode(null);

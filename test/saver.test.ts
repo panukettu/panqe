@@ -253,3 +253,25 @@ test("switching away and back preserves the saved undo version of a dirty model"
   saver.change("/a", source);
   expect(saver.isDirty("/a")).toBe(false);
 });
+
+test("rename preserves dirty state, saved content baseline, and future saves target the new path", async () => {
+  const { saver, writes } = setup(false);
+  let content = "saved",
+    version = 1;
+  const source = { text: () => content, version: () => version };
+  saver.show("/dir/a.md", "saved");
+  saver.track("/dir/a.md", source);
+  content = "unsaved edits";
+  version = 2;
+  saver.change("/dir/a.md", source);
+  expect(saver.isDirty("/dir/a.md")).toBe(true);
+
+  saver.rename("/dir/a.md", "/dir/b.mdx", "saved");
+  expect(saver.isDirty("/dir/a.md")).toBe(false);
+  expect(saver.isDirty("/dir/b.mdx")).toBe(true);
+  expect(saver.dirtyPaths()).toEqual(["/dir/b.mdx"]);
+
+  await saver.save(true);
+  expect(writes).toEqual([["/dir/b.mdx", "unsaved edits"]]);
+  expect(saver.isDirty("/dir/b.mdx")).toBe(false);
+});

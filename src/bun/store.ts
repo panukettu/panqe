@@ -351,15 +351,31 @@ export const seedSettings = (settings: Settings): string => {
   return `${JSON.stringify(seed, null, 2)}\n`;
 };
 
+const fileMtimeMs = async (path: string): Promise<number | undefined> => {
+  try {
+    return (await stat(path)).mtimeMs;
+  } catch {
+    return undefined;
+  }
+};
+
 /** Create settings.json when missing, then read it. */
 export const openSettingsFile = async (file: string, settings: Settings): Promise<Doc> => {
   const saved = Bun.file(file);
-  if (await saved.exists()) return { kind: "settings", path: file, content: await saved.text() };
+  if (await saved.exists()) {
+    const [content, lastModifiedMs] = await Promise.all([saved.text(), fileMtimeMs(file)]);
+    return {
+      kind: "settings",
+      path: file,
+      content,
+      ...(lastModifiedMs !== undefined && { lastModifiedMs }),
+    };
+  }
   // Return what was written: this BunFile read back as empty after the write.
   const content = seedSettings(settings);
   await mkdir(dirname(file), { recursive: true });
   await Bun.write(file, content);
-  return { kind: "settings", path: file, content };
+  return { kind: "settings", path: file, content, lastModifiedMs: Date.now() };
 };
 
 /** Deprecated settings.json shortcut keys carried forward when non-default. */
@@ -389,12 +405,18 @@ export const readKeybindings = async (
 export const openKeybindingsFile = async (file: string, keybindings: Keybindings): Promise<Doc> => {
   const saved = Bun.file(file);
   if (await saved.exists()) {
-    return { kind: "keybindings", path: file, content: await saved.text() };
+    const [content, lastModifiedMs] = await Promise.all([saved.text(), fileMtimeMs(file)]);
+    return {
+      kind: "keybindings",
+      path: file,
+      content,
+      ...(lastModifiedMs !== undefined && { lastModifiedMs }),
+    };
   }
   const content = seedKeybindings(keybindings);
   await mkdir(dirname(file), { recursive: true });
   await Bun.write(file, content);
-  return { kind: "keybindings", path: file, content };
+  return { kind: "keybindings", path: file, content, lastModifiedMs: Date.now() };
 };
 
 /** Persist a new `theme` value into settings.json and return the applied SettingsState. */
@@ -461,7 +483,13 @@ export const openDoc = async (path: string): Promise<Doc> => {
   await mkdir(dirname(path), { recursive: true });
   const file = Bun.file(path);
   if (!(await file.exists())) await Bun.write(path, "");
-  return { kind: "local", path, content: await file.text() };
+  const [content, lastModifiedMs] = await Promise.all([file.text(), fileMtimeMs(path)]);
+  return {
+    kind: "local",
+    path,
+    content,
+    ...(lastModifiedMs !== undefined && { lastModifiedMs }),
+  };
 };
 
 /** Rename a local scratch file in place without overwriting an existing different file. */

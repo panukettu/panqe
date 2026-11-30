@@ -110,6 +110,12 @@ const describe = async (response: Response): Promise<string> => {
 const stripEtag = (value: string | null): string =>
   (value ?? "").trim().replace(/^W\//, "").replace(/^"|"$/g, "");
 
+const parseLastModified = (value: string | null): number | undefined => {
+  if (!value) return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
 type ListResult = {
   items: { key: string; modifiedMs: number }[];
   nextToken?: string;
@@ -174,10 +180,12 @@ export const createR2 = (
       const url = objectUrl(key);
       const head = await send("HEAD", url);
       if (head.ok) {
+        const lastModifiedMs = parseLastModified(head.headers.get("last-modified"));
         return {
           id: key,
           mimeType: head.headers.get("content-type") || NEW_FILE_TYPE,
           path: cloudPath(location),
+          ...(lastModifiedMs !== undefined && { lastModifiedMs }),
         };
       }
       if (head.status !== 404) throw new Error(`Cloudflare R2: ${await describe(head)}`);
@@ -191,7 +199,97 @@ export const createR2 = (
       if (!put.ok && put.status !== 412) {
         throw new Error(`Cloudflare R2: ${await describe(put)}`);
       }
-      return { id: key, mimeType: NEW_FILE_TYPE, path: cloudPath(location) };
+      return {
+        id: key,
+        mimeType: NEW_FILE_TYPE,
+        path: cloudPath(location),
+        lastModifiedMs: Date.now(),
+      };
+    },
+
+    openWithContent: async (location: CloudLocation) => {
+      const key = [...cloudFolders(location.workingDirectory), location.defaultFilename].join("/");
+      const url = objectUrl(key);
+      const res = await send("GET", url);
+      if (res.ok) {
+        const content = await res.text();
+        const md5 =
+          stripEtag(res.headers.get("etag")) ||
+          createHash("md5").update(content, "utf8").digest("hex");
+        const lastModifiedMs = parseLastModified(res.headers.get("last-modified"));
+        return {
+          file: {
+            id: key,
+            mimeType: res.headers.get("content-type") || NEW_FILE_TYPE,
+            path: cloudPath(location),
+            ...(lastModifiedMs !== undefined && { lastModifiedMs }),
+          },
+          md5,
+          content,
+        };
+      }
+      if (res.status !== 404) throw new Error(`Cloudflare R2: ${await describe(res)}`);
+      const put = await send(
+        "PUT",
+        url,
+        { "content-type": NEW_FILE_TYPE, "if-none-match": "*" },
+        "",
+      );
+      if (!put.ok && put.status !== 412) {
+        throw new Error(`Cloudflare R2: ${await describe(put)}`);
+      }
+      if (put.status === 412) {
+        // Another client created the object concurrently; read it now.
+        const retry = await checked("GET", url);
+        const content = await retry.text();
+        const md5 =
+          stripEtag(retry.headers.get("etag")) ||
+          createHash("md5").update(content, "utf8").digest("hex");
+        const lastModifiedMs = parseLastModified(retry.headers.get("last-modified"));
+        return {
+          file: {
+            id: key,
+            mimeType: retry.headers.get("content-type") || NEW_FILE_TYPE,
+            path: cloudPath(location),
+            ...(lastModifiedMs !== undefined && { lastModifiedMs }),
+          },
+          md5,
+          content,
+        };
+      }
+      const md5 =
+        stripEtag(put.headers.get("etag")) || createHash("md5").update("", "utf8").digest("hex");
+      return {
+        file: {
+          id: key,
+          mimeType: NEW_FILE_TYPE,
+          path: cloudPath(location),
+          lastModifiedMs: Date.now(),
+        },
+        md5,
+        content: "",
+      };
+    },
+
+    readMany: async (
+      workingDirectory: string,
+      relPaths: string[],
+    ): Promise<Map<string, string>> => {
+      const rootFolders = cloudFolders(workingDirectory);
+      const rootPrefix = rootFolders.length ? `${rootFolders.join("/")}/` : "";
+      const out = new Map<string, string>();
+      await Promise.all(
+        relPaths.map(async (rel) => {
+          const key = `${rootPrefix}${cloudFolders(rel).join("/")}`;
+          try {
+            const res = await send("GET", objectUrl(key));
+            if (res.ok) out.set(rel, await res.text());
+          } catch {
+            // Ignore unreadable individual file during batch fetch.
+          }
+        }),
+      );
+      return out;
     },
 
     list: async (workingDirectory: string): Promise<string[]> => {

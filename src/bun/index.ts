@@ -486,16 +486,33 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           );
           const prelim = parseTodoTree(relPaths);
           const doneByList = new Map<string, Map<string, boolean>>();
-          for (const list of prelim) {
-            const mainRel = todoListMainRelPath(list.name);
-            if (!list.files.includes(mainRel)) continue;
-            try {
-              const opened = await withCloud(() =>
-                store.open(cloudLocationForRelPath(location, mainRel)),
-              );
-              doneByList.set(list.name, parseTodoChecklist(opened.doc.content));
-            } catch {
-              // Ignore unreadable list markdown.
+          const mainRels = prelim
+            .map((list) => ({ name: list.name, rel: todoListMainRelPath(list.name) }))
+            .filter((entry) =>
+              prelim.find((l) => l.name === entry.name)?.files.includes(entry.rel),
+            );
+          if (mainRels.length > 0) {
+            const batch = await withCloud(() =>
+              store.readMany(
+                location.workingDirectory,
+                mainRels.map((e) => e.rel),
+              ),
+            );
+            for (const entry of mainRels) {
+              const content = batch.get(entry.rel);
+              if (content !== undefined) {
+                doneByList.set(entry.name, parseTodoChecklist(content));
+              } else {
+                // Fallback for providers without readMany (e.g. Google Drive).
+                try {
+                  const opened = await withCloud(() =>
+                    store.open(cloudLocationForRelPath(location, entry.rel)),
+                  );
+                  doneByList.set(entry.name, parseTodoChecklist(opened.doc.content));
+                } catch {
+                  // Ignore unreadable list markdown.
+                }
+              }
             }
           }
           return { lists: parseTodoTree(relPaths, [], [], doneByList) };
@@ -948,6 +965,7 @@ const MENU_ACTIONS = new Set<MenuAction>([
   "open-themes",
   "open-keybindings",
   "open-todos",
+  "toggle-todos",
   "toggle-cloud",
   "toggle-preview",
   "toggle-word-wrap",
@@ -990,6 +1008,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
       label: "File",
       submenu: [
         menuItem("Switch File…", "open-palette", kb["file.switch"]),
+        menuItem("Toggle Todos / Scratch", "toggle-todos", kb["todos.toggle"]),
         menuItem("Todos…", "open-todos", kb["todos.open"]),
         menuItem("Command Palette…", "open-commands", kb["palette.commands"]),
         menuItem("Go to Symbol…", "open-symbols", kb["palette.symbols"]),

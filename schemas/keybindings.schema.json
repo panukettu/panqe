@@ -22,7 +22,7 @@
     },
     "settings.theme": {
       "type": "string",
-      "default": "Cmd+Shift+T",
+      "default": "Opt+Cmd+T",
       "description": "Open the live-preview theme switcher."
     },
     "file.save": {
@@ -134,6 +134,11 @@
       "type": "string",
       "default": "Opt+Shift+S",
       "description": "Sort selected lines (or entire document) ascending."
+    },
+    "todos.toggle": {
+      "type": "string",
+      "default": "Cmd+Shift+T",
+      "description": "Toggle between your active todo list and scratch file."
     },
     "todos.open": {
       "type": "string",

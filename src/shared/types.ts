@@ -161,6 +161,8 @@ export type Doc = {
    */
   path: string;
   content: string;
+  /** Epoch ms when this file was last modified/saved (from disk mtime or cloud Last-Modified). */
+  lastModifiedMs?: number;
 };
 
 /**
@@ -206,6 +208,7 @@ export type MenuAction =
   | "open-themes"
   | "open-keybindings"
   | "open-todos"
+  | "toggle-todos"
   | "toggle-cloud"
   | "toggle-preview"
   | "toggle-word-wrap"
@@ -450,21 +453,33 @@ export type RunSink = { output: (chunk: RunOutput) => void; exit: (exit: RunExit
 export type AccessTokens = { get: () => Promise<string>; invalidate: () => void };
 
 /** The Drive v3 file fields the app asks for. `md5Checksum` is missing on Google Docs files. */
-export type DriveFile = { id: string; name: string; mimeType: string; md5Checksum?: string };
+export type DriveFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+  md5Checksum?: string;
+  modifiedTime?: string;
+};
 
 /** A plain file in Drive opened as a cloud scratch file. */
-export type CloudFile = { id: string; mimeType: string; path: string };
+export type CloudFile = { id: string; mimeType: string; path: string; lastModifiedMs?: number };
 
 /** The Drive calls a cloud scratch file needs (src/bun/google-drive.ts; a fake in tests). */
 export type Drive = {
   /** The plain file `location` names, created empty (with any missing folders) when missing. */
   open: (location: CloudLocation) => Promise<CloudFile>;
+  /** Optional single-round-trip open returning metadata, md5, and content together (used by R2). */
+  openWithContent?: (
+    location: CloudLocation,
+  ) => Promise<{ file: CloudFile; md5: string; content: string }>;
   /** Plain file names inside `workingDirectory`, most recently modified first. */
   list?: (workingDirectory: string) => Promise<string[]>;
   /** Rename an open file to `newName` in the same folder; returns the updated CloudFile. */
   rename?: (file: CloudFile, newName: string) => Promise<CloudFile>;
   /** Recursively list relative paths under `<workingDirectory>/<subDir>/`. */
   listTree?: (workingDirectory: string, subDir: string) => Promise<string[]>;
+  /** Read multiple workspace-relative files in parallel (used to fast-load todo `<list>.md` checkboxes). */
+  readMany?: (workingDirectory: string, relPaths: string[]) => Promise<Map<string, string>>;
   /** Rename a folder/prefix under `workingDirectory`, optionally renaming its primary file. */
   renamePrefix?: (
     workingDirectory: string,

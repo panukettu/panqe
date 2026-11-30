@@ -1842,7 +1842,7 @@ function App() {
       ? activeTodoList.tasks.find((t) => t.name === todoContext.taskName)
       : undefined;
   const sidebarList: TodoList | undefined =
-    activeTodoList ?? todoLists.find((l) => l.name === selectedSidebarList) ?? todoLists[0];
+    todoLists.find((l) => l.name === selectedSidebarList) ?? activeTodoList ?? todoLists[0];
   activeTodoListRef.current = activeTodoList;
   activeTodoTaskRef.current = activeTodoTask;
   sidebarListRef.current = sidebarList;
@@ -2486,7 +2486,13 @@ function App() {
           activeTask={activeTodoList?.name === sidebarList?.name ? activeTodoTask : undefined}
           activeRelPath={todoContext?.relPath}
           dirtyRelPaths={dirtyRelPaths}
-          onSelectList={(name) => setSelectedSidebarList(name)}
+          onSelectList={(name) => {
+            setSelectedSidebarList(name);
+            if (activeTodoList && name !== activeTodoList.name) {
+              const target = todoLists.find((l) => l.name === name);
+              if (target) openTodoRelPath(target.mainFile);
+            }
+          }}
           onCreateList={(name) => void handleCreateTodoList(name, !!activeTodoList)}
           onToggleTaskDone={(list, task) => void handleToggleTodoDone(task, list)}
           onOpenRelPath={openTodoRelPath}

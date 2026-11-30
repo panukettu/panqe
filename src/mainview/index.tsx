@@ -1109,6 +1109,24 @@ function App() {
     void switchTo(target, scratch, provider);
   };
 
+  /**
+   * Close the active non-scratch view (settings.json, keybindings.json, or todos)
+   * and return to the workspace's scratch file; on a scratch file, close the window safely.
+   */
+  const closeCurrentView = () => {
+    if (closingRef.current) return;
+    setPaletteMode(null);
+    closeThemes(true);
+    const inConfigNow = kindRef.current === "settings" || kindRef.current === "keybindings";
+    const inTodoNow =
+      !inConfigNow && !!parseTodoContext(shownPath.current, workspaceRootRef.current);
+    if (inConfigNow || inTodoNow) {
+      exitTodoView();
+      return;
+    }
+    rpc.send.closeWindow({});
+  };
+
   /** Toggle cleanly between the active workspace's todos and scratch file (Cmd+Shift+T). */
   const toggleTodosScratch = async () => {
     if (closingRef.current) return;
@@ -1499,6 +1517,9 @@ function App() {
   const runMenuAction = (action: MenuAction) => {
     if (closingRef.current) return;
     switch (action) {
+      case "close-file":
+        closeCurrentView();
+        break;
       case "open-palette":
         openPalette("files");
         break;
@@ -1655,6 +1676,7 @@ function App() {
         e.stopPropagation();
         action();
       };
+      if (matchesKeybinding(kb["file.close"], e)) return hit(() => closeCurrentView());
       if (matchesKeybinding(kb["settings.open"], e)) return hit(() => void toggleSettings());
       if (matchesKeybinding(kb["file.switch"], e)) return hit(() => openPalette("files"));
       if (matchesKeybinding(kb["palette.commands"], e)) return hit(() => openPalette("commands"));
@@ -2012,6 +2034,17 @@ function App() {
         editor.current?.focus();
       },
     },
+    ...(inConfig || activeTodoList
+      ? [
+          {
+            id: "file:close",
+            label: "file: close (back to scratch)",
+            keywords: "exit return settings keybindings todos",
+            shortcut: kbBadge("file.close"),
+            run: () => closeCurrentView(),
+          } satisfies PaletteCommand,
+        ]
+      : []),
     {
       id: "file:copy-all",
       label: "file: copy all",
@@ -2453,6 +2486,19 @@ function App() {
             onClick={copyConfigPath}
           >
             {activeConfigPath}
+          </button>
+          <button
+            type="button"
+            className="config-close"
+            title={
+              kbBadge("file.close")
+                ? `Close and return to scratch (${kbBadge("file.close")})`
+                : "Close and return to scratch"
+            }
+            aria-label="Close configuration file"
+            onClick={exitTodoView}
+          >
+            ×
           </button>
         </div>
       )}

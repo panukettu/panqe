@@ -388,6 +388,22 @@ body {
   color: var(--fg);
   outline: none;
 }
+.config-close {
+  flex: none;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.config-close:hover,
+.config-close:focus-visible {
+  background: var(--bg);
+  color: var(--accent);
+  outline: none;
+}
 
 /* Two-row TodoBar shown when a file inside todos/<list>/ is open. */
 .todo-bar {

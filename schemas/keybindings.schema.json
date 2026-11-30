@@ -30,6 +30,11 @@
       "default": "Cmd+S",
       "description": "Save the current document."
     },
+    "file.close": {
+      "type": "string",
+      "default": "Cmd+W",
+      "description": "Close settings, keybindings, or todo view and return to scratch (or close the window when already on scratch)."
+    },
     "file.switch": {
       "type": "string",
       "default": "Cmd+P",

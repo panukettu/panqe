@@ -260,6 +260,12 @@
           "default": true,
           "description": "Show keyword and identifier completions while typing."
         },
+        "jumpMode": {
+          "type": "string",
+          "enum": ["auto", "full", "directional"],
+          "default": "auto",
+          "description": "Jump motion search scope: \"auto\" (visible viewport bidirectionally with full-file fallback), \"full\" (entire file bidirectionally), or \"directional\" (forward/backward in visible viewport)."
+        },
         "scrollbarSize": {
           "type": "number",
           "minimum": 0,

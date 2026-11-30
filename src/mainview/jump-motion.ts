@@ -1,9 +1,12 @@
 import { Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import { findJumpMatches, type JumpDirection, type JumpMatch } from "../shared/jump";
+import type { JumpMode } from "../shared/types";
 
 export type JumpStatus = {
   direction: JumpDirection;
+  mode: JumpMode;
+  scope: "viewport" | "full";
   query: string;
   count: number;
   activeIndex: number;
@@ -11,6 +14,8 @@ export type JumpStatus = {
 
 type JumpState = {
   direction: JumpDirection;
+  mode: JumpMode;
+  scope: "viewport" | "full";
   query: string;
   matches: JumpMatch[];
   activeIndex: number;
@@ -55,16 +60,26 @@ const jumpToMatch = (view: EditorView, match: JumpMatch, extendSelection = false
   const anchor = extendSelection ? view.state.selection.main.anchor : match.from;
   view.dispatch({
     selection: { anchor, head: match.from },
-    scrollIntoView: true,
+    effects: [setJump.of(null), EditorView.scrollIntoView(match.from, { y: "center" })],
     userEvent: "select",
-    effects: setJump.of(null),
   });
 };
 
 /** Start (or switch direction of) the Vim `t`-style multi-char jump motion. */
-export const startJumpMotion = (view: EditorView, direction: JumpDirection): boolean => {
+export const startJumpMotion = (
+  view: EditorView,
+  direction: JumpDirection,
+  mode: JumpMode = "auto",
+): boolean => {
   view.dispatch({
-    effects: setJump.of({ direction, query: "", matches: [], activeIndex: 0 }),
+    effects: setJump.of({
+      direction,
+      mode,
+      scope: mode === "full" ? "full" : "viewport",
+      query: "",
+      matches: [],
+      activeIndex: 0,
+    }),
   });
   return true;
 };
@@ -78,11 +93,13 @@ export const cancelJumpMotion = (view: EditorView): boolean => {
 
 /**
  * CodeMirror extension implementing a multi-char Vim `t`-style motion:
- * type characters until only a single match remains in the search direction
- * within the visible viewport, and the cursor jumps immediately to the start
- * of that match.
+ * type characters until only a single match remains (according to `editor.jumpMode`),
+ * and the cursor jumps immediately to the start of that match.
  */
-export const jumpMotion = (onStatus?: (status: JumpStatus | null) => void): Extension => [
+export const jumpMotion = (
+  getMode: () => JumpMode,
+  onStatus?: (status: JumpStatus | null) => void,
+): Extension => [
   jumpField,
   EditorView.updateListener.of((update) => {
     if (!onStatus) return;
@@ -95,6 +112,8 @@ export const jumpMotion = (onStatus?: (status: JumpStatus | null) => void): Exte
     }
     onStatus({
       direction: next.direction,
+      mode: next.mode,
+      scope: next.scope,
       query: next.query,
       count: next.matches.length,
       activeIndex: next.activeIndex,
@@ -139,17 +158,26 @@ export const jumpMotion = (onStatus?: (status: JumpStatus | null) => void): Exte
             return true;
           }
           const nextQuery = state.query.slice(0, -1);
+          const mode = getMode();
           const { start, end } = visibleRange(view);
-          const matches = findJumpMatches(
+          const { matches, scope } = findJumpMatches(
             view.state.doc.toString(),
             view.state.selection.main.head,
             start,
             end,
             nextQuery,
             state.direction,
+            mode,
           );
           view.dispatch({
-            effects: setJump.of({ ...state, query: nextQuery, matches, activeIndex: 0 }),
+            effects: setJump.of({
+              ...state,
+              mode,
+              scope,
+              query: nextQuery,
+              matches,
+              activeIndex: 0,
+            }),
           });
           return true;
         }
@@ -174,14 +202,16 @@ export const jumpMotion = (onStatus?: (status: JumpStatus | null) => void): Exte
           event.preventDefault();
           event.stopPropagation();
           const nextQuery = state.query + event.key;
+          const mode = getMode();
           const { start, end } = visibleRange(view);
-          const matches = findJumpMatches(
+          const { matches, scope } = findJumpMatches(
             view.state.doc.toString(),
             view.state.selection.main.head,
             start,
             end,
             nextQuery,
             state.direction,
+            mode,
           );
           // Auto-jump to the start of the match as soon as only one candidate remains!
           if (matches.length === 1) {
@@ -189,7 +219,14 @@ export const jumpMotion = (onStatus?: (status: JumpStatus | null) => void): Exte
             return true;
           }
           view.dispatch({
-            effects: setJump.of({ ...state, query: nextQuery, matches, activeIndex: 0 }),
+            effects: setJump.of({
+              ...state,
+              mode,
+              scope,
+              query: nextQuery,
+              matches,
+              activeIndex: 0,
+            }),
           });
           return true;
         }

@@ -6,6 +6,9 @@ export type { Keybindings, KeybindingsState };
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
+/** How the Vim `t`-style multi-char jump motion scopes its search. */
+export type JumpMode = "full" | "directional" | "auto";
+
 /** settings.json's "editor" section: how the editor looks and behaves. Every key is required after merging over the defaults. */
 export type EditorOptions = {
   /** CSS font-family list. */
@@ -45,6 +48,8 @@ export type EditorOptions = {
   closeBrackets: boolean;
   /** Suggest completions (keywords, names in the file) while typing. */
   autocomplete: boolean;
+  /** How jump motion searches: "full" (whole file), "directional" (forward/back in viewport), or "auto" (viewport first, full-file fallback). */
+  jumpMode: JumpMode;
   /** Pixels; 0 hides the scrollbars. */
   scrollbarSize: number;
 };

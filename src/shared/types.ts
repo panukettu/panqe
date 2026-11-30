@@ -307,6 +307,17 @@ export type AppRPC = {
         };
         response: { deleted: boolean };
       };
+      /** Toggle (or set) a task's `- [ ]` / `- [x]` checkbox inside `<list>.md`. */
+      toggleTodoDone: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          listName: string;
+          taskName: string;
+          done?: boolean;
+        };
+        response: { done: boolean; mainFilePath: string; content: string };
+      };
       /** Rename the currently open local or cloud file to `newFilename` in the same folder. */
       renameFile: {
         params: { path: string; newFilename: string };

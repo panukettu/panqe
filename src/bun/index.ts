@@ -12,13 +12,18 @@ import {
 } from "../shared/cloud";
 import { toMenuAccelerator } from "../shared/shortcut";
 import {
+  addTodoCheckboxInMarkdown,
   isValidRelativePath,
   isValidTodoSegment,
+  parseTodoChecklist,
   parseTodoTree,
+  removeTodoCheckboxInMarkdown,
+  renameTodoCheckboxInMarkdown,
   todoFileRelPath,
   todoListMainRelPath,
   TODOS_DIR,
   todoTaskMainRelPath,
+  toggleTodoCheckboxInMarkdown,
 } from "../shared/todos";
 import type {
   AppRPC,
@@ -71,6 +76,7 @@ import {
   renameLocalTodoTask,
   scratchPath,
   settingsPath,
+  toggleLocalTodoDone,
   updateThemeSetting,
 } from "./store";
 import { loadWindowFrame, saveWindowFrame } from "./window-state";
@@ -478,7 +484,21 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           const relPaths = await withCloud(() =>
             store.listTree(location.workingDirectory, TODOS_DIR),
           );
-          return { lists: parseTodoTree(relPaths) };
+          const prelim = parseTodoTree(relPaths);
+          const doneByList = new Map<string, Map<string, boolean>>();
+          for (const list of prelim) {
+            const mainRel = todoListMainRelPath(list.name);
+            if (!list.files.includes(mainRel)) continue;
+            try {
+              const opened = await withCloud(() =>
+                store.open(cloudLocationForRelPath(location, mainRel)),
+              );
+              doneByList.set(list.name, parseTodoChecklist(opened.doc.content));
+            } catch {
+              // Ignore unreadable list markdown.
+            }
+          }
+          return { lists: parseTodoTree(relPaths, [], [], doneByList) };
         }
         return { lists: await listLocalTodos(now.settings.local.workingDirectory, home) };
       },
@@ -531,6 +551,17 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           );
           if (!opened.doc.content) {
             await withCloud(() => store.save(opened.doc.path, `# ${cleanTask}\n`, true));
+          }
+          // Sync `- [ ] <cleanTask>` into `<list>.md` in cloud.
+          const listMainOpened = await withCloud(() =>
+            store.open(cloudLocationForRelPath(location, todoListMainRelPath(cleanList))),
+          );
+          const updatedListMd = addTodoCheckboxInMarkdown(
+            listMainOpened.doc.content || `# ${cleanList}\n`,
+            cleanTask,
+          );
+          if (updatedListMd !== listMainOpened.doc.content) {
+            await withCloud(() => store.save(listMainOpened.doc.path, updatedListMd, true));
           }
           return { relativePath };
         }
@@ -621,6 +652,21 @@ const rpc = BrowserView.defineRPC<AppRPC>({
               { oldName: `${cleanOld}.md`, newName: `${cleanNew}.md` },
             ),
           );
+          try {
+            const listMainOpened = await withCloud(() =>
+              store.open(cloudLocationForRelPath(location, todoListMainRelPath(cleanList))),
+            );
+            const updatedListMd = renameTodoCheckboxInMarkdown(
+              listMainOpened.doc.content,
+              cleanOld,
+              cleanNew,
+            );
+            if (updatedListMd !== listMainOpened.doc.content) {
+              await withCloud(() => store.save(listMainOpened.doc.path, updatedListMd, true));
+            }
+          } catch {
+            // Keep rename succeeding even if list markdown couldn't be updated.
+          }
           return { mainFile: todoTaskMainRelPath(cleanList, cleanNew) };
         }
         return {
@@ -644,6 +690,23 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         if (kind === "cloud") {
           const { location, store } = await getCloudStoreForTodo(now.settings, provider);
           await withCloud(() => store.deletePath(location.workingDirectory, cleanRel, recursive));
+          const parts = cleanRel.split("/");
+          if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
+            try {
+              const listMainOpened = await withCloud(() =>
+                store.open(cloudLocationForRelPath(location, todoListMainRelPath(parts[1]!))),
+              );
+              const updatedListMd = removeTodoCheckboxInMarkdown(
+                listMainOpened.doc.content,
+                parts[2]!,
+              );
+              if (updatedListMd !== listMainOpened.doc.content) {
+                await withCloud(() => store.save(listMainOpened.doc.path, updatedListMd, true));
+              }
+            } catch {
+              // Ignore if list markdown doesn't exist.
+            }
+          }
           const root = cloudWorkspaceRoot(location.provider, location.workingDirectory);
           const prefix = `${root}/${cleanRel}`;
           for (const p of openedDocuments.keys()) {
@@ -663,6 +726,31 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           delete last.local;
         }
         return { deleted: true };
+      },
+      toggleTodoDone: async ({ kind, provider, listName, taskName, done: explicitDone }) => {
+        const cleanList = listName.trim();
+        const cleanTask = taskName.trim();
+        if (!isValidTodoSegment(cleanList) || !isValidTodoSegment(cleanTask)) {
+          throw new Error("Invalid todo list or task name.");
+        }
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          const listMainOpened = await withCloud(() =>
+            store.open(cloudLocationForRelPath(location, todoListMainRelPath(cleanList))),
+          );
+          const current = listMainOpened.doc.content || `# ${cleanList}\n`;
+          const { content, done } = toggleTodoCheckboxInMarkdown(current, cleanTask, explicitDone);
+          await withCloud(() => store.save(listMainOpened.doc.path, content, true));
+          return { done, mainFilePath: listMainOpened.doc.path, content };
+        }
+        return toggleLocalTodoDone(
+          now.settings.local.workingDirectory,
+          home,
+          cleanList,
+          cleanTask,
+          explicitDone,
+        );
       },
       renameFile: async ({ path, newFilename }) => {
         const doc = openedDocuments.get(path);

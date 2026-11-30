@@ -16,13 +16,18 @@ import { isPlainObject, mergeDeep, type PlainObject } from "../shared/objects";
 import { parseShortcut } from "../shared/shortcut";
 import { THEME_IDS } from "../shared/themes";
 import {
+  addTodoCheckboxInMarkdown,
   isValidRelativePath,
   isValidTodoSegment,
+  parseTodoChecklist,
   parseTodoTree,
+  removeTodoCheckboxInMarkdown,
+  renameTodoCheckboxInMarkdown,
   todoFileRelPath,
   todoListMainRelPath,
   TODOS_DIR,
   todoTaskMainRelPath,
+  toggleTodoCheckboxInMarkdown,
   type TodoList,
 } from "../shared/todos";
 import type {
@@ -550,7 +555,18 @@ export const listLocalTodos = async (
     }
   }
 
-  return parseTodoTree(relPaths, listDirs, taskDirs);
+  const doneByList = new Map<string, Map<string, boolean>>();
+  for (const listName of listDirs) {
+    const mainPath = join(todosRoot, listName, `${listName}.md`);
+    try {
+      const text = await Bun.file(mainPath).text();
+      doneByList.set(listName, parseTodoChecklist(text));
+    } catch {
+      // Missing list overview markdown: tasks default to undone.
+    }
+  }
+
+  return parseTodoTree(relPaths, listDirs, taskDirs, doneByList);
 };
 
 export const createLocalTodoList = async (
@@ -586,6 +602,13 @@ export const createLocalTodoTask = async (
   const mainFile = localRelativePath(workingDirectory, home, relPath);
   await mkdir(taskDir, { recursive: true });
   await Bun.write(mainFile, `# ${cleanTask}\n`);
+  // Sync `- [ ] <cleanTask>` into `<list>.md`.
+  const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
+  const currentListMd = await Bun.file(listMain)
+    .text()
+    .catch(() => `# ${cleanList}\n`);
+  const updatedListMd = addTodoCheckboxInMarkdown(currentListMd, cleanTask);
+  if (updatedListMd !== currentListMd) await Bun.write(listMain, updatedListMd);
   return relPath;
 };
 
@@ -650,7 +673,32 @@ export const renameLocalTodoTask = async (
   if ((await Bun.file(oldMain).exists()) && !(await Bun.file(newMain).exists())) {
     await rename(oldMain, newMain);
   }
+  const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
+  if (await Bun.file(listMain).exists()) {
+    const currentListMd = await Bun.file(listMain).text();
+    const updated = renameTodoCheckboxInMarkdown(currentListMd, cleanOld, cleanNew);
+    if (updated !== currentListMd) await Bun.write(listMain, updated);
+  }
   return todoTaskMainRelPath(cleanList, cleanNew);
+};
+
+export const toggleLocalTodoDone = async (
+  workingDirectory: string,
+  home: string,
+  listName: string,
+  taskName: string,
+  explicitDone?: boolean,
+): Promise<{ done: boolean; mainFilePath: string; content: string }> => {
+  const cleanList = requireTodoSegment(listName, "Todo list name");
+  const cleanTask = requireTodoSegment(taskName, "Task name");
+  const mainFilePath = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
+  await mkdir(dirname(mainFilePath), { recursive: true });
+  const current = await Bun.file(mainFilePath)
+    .text()
+    .catch(() => `# ${cleanList}\n`);
+  const { content, done } = toggleTodoCheckboxInMarkdown(current, cleanTask, explicitDone);
+  await Bun.write(mainFilePath, content);
+  return { done, mainFilePath, content };
 };
 
 export const deleteLocalTodoPath = async (
@@ -665,4 +713,13 @@ export const deleteLocalTodoPath = async (
   }
   const target = localRelativePath(workingDirectory, home, trimmed);
   await rm(target, { recursive, force: false });
+  const parts = trimmed.split("/");
+  if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
+    const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(parts[1]!));
+    if (await Bun.file(listMain).exists()) {
+      const current = await Bun.file(listMain).text();
+      const updated = removeTodoCheckboxInMarkdown(current, parts[2]!);
+      if (updated !== current) await Bun.write(listMain, updated);
+    }
+  }
 };

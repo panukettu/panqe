@@ -144,6 +144,16 @@
       "type": "string",
       "default": "Opt+Shift+T",
       "description": "Create a new task inside the currently open todo list."
+    },
+    "todos.toggleDone": {
+      "type": "string",
+      "default": "Opt+D",
+      "description": "Toggle done/undone checkbox in <list>.md for the active todo task."
+    },
+    "todos.toggleSidebar": {
+      "type": "string",
+      "default": "Opt+B",
+      "description": "Toggle the left todo checklist sidebar when viewing a todo list."
     }
   }
 }

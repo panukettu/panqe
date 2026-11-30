@@ -14,9 +14,11 @@ import { formatShortcutDisplay, matchesKeybinding } from "../shared/shortcut";
 import { extractSymbols } from "../shared/symbols";
 import { formatStats } from "../shared/templates";
 import {
+  parseTodoChecklist,
   parseTodoContext,
   todoListMainRelPath,
   TODOS_DIR,
+  toggleTodoCheckboxInMarkdown,
   type TodoList,
   type TodoTask,
 } from "../shared/todos";
@@ -53,6 +55,7 @@ import {
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
 import { TodoBar } from "./todo-bar";
+import { TodoSidebar } from "./todo-sidebar";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
 const CLOUD_MIN_AUTOSAVE_MS = 2000;
@@ -205,6 +208,8 @@ function App() {
   const [workspaceRoot, setWorkspaceRoot] = useState<string>();
   const workspaceRootRef = useRef<string | undefined>(undefined);
   const [todoLists, setTodoLists] = useState<TodoList[]>([]);
+  const [todoSidebarOpen, setTodoSidebarOpen] = useState(true);
+  const todoFileAtListRootRef = useRef(false);
   const activeTodoListRef = useRef<TodoList | undefined>(undefined);
   const activeTodoTaskRef = useRef<TodoTask | undefined>(undefined);
   const [outputHeight, setOutputHeight] = useState<number>();
@@ -432,6 +437,24 @@ function App() {
             if (previewOpenRef.current && changedPath === shownPath.current) {
               syncPreviewSoon(src.text());
             }
+            // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` directly.
+            const ctx = parseTodoContext(changedPath, workspaceRootRef.current);
+            if (ctx && !ctx.taskName && ctx.relPath === todoListMainRelPath(ctx.listName)) {
+              const doneMap = parseTodoChecklist(src.text());
+              setTodoLists((prev) =>
+                prev.map((l) =>
+                  l.name !== ctx.listName
+                    ? l
+                    : {
+                        ...l,
+                        tasks: l.tasks.map((t) => ({
+                          ...t,
+                          done: doneMap.get(t.name) ?? false,
+                        })),
+                      },
+                ),
+              );
+            }
           },
           save: () => {
             if (!closingRef.current) void saver.save(true);
@@ -640,7 +663,8 @@ function App() {
       setError("Open a todo list first.");
       return;
     }
-    const task = activeTodoTaskRef.current;
+    const task = todoFileAtListRootRef.current ? undefined : activeTodoTaskRef.current;
+    todoFileAtListRootRef.current = false;
     const target = workspaceRef.current;
     const provider = activeTodoProvider();
     try {
@@ -657,6 +681,64 @@ function App() {
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
+    }
+  };
+
+  const handleToggleTodoDone = async (task: TodoTask) => {
+    if (closingRef.current) return;
+    const list = activeTodoListRef.current;
+    if (!list) return;
+    const target = workspaceRef.current;
+    const provider = activeTodoProvider();
+    const listMainRel = todoListMainRelPath(list.name);
+    const currentCtx = parseTodoContext(shownPath.current, workspaceRootRef.current);
+
+    // If `<list>.md` is open in the editor right now, update it in place as an undoable edit!
+    if (currentCtx && currentCtx.relPath === listMainRel && editor.current) {
+      const { content, done } = toggleTodoCheckboxInMarkdown(editor.current.text(), task.name);
+      editor.current.replace(content);
+      setTodoLists((prev) =>
+        prev.map((l) =>
+          l.name !== list.name
+            ? l
+            : {
+                ...l,
+                tasks: l.tasks.map((t) => (t.name === task.name ? { ...t, done } : t)),
+              },
+        ),
+      );
+      void saver.save(true);
+      flash(done ? `Done · ${task.name}` : `Undone · ${task.name}`);
+      return;
+    }
+
+    try {
+      // Save any unsaved edits in `<list>.md` first so toggling on disk/cloud won't overwrite them.
+      const listMainFull = workspaceRootRef.current
+        ? `${workspaceRootRef.current.replace(/\/+$/, "")}/${listMainRel}`
+        : undefined;
+      if (listMainFull && saver.isDirty(listMainFull)) {
+        await saver.saveAll();
+      }
+      const res = await rpc.request.toggleTodoDone({
+        kind: target,
+        ...(provider && { provider }),
+        listName: list.name,
+        taskName: task.name,
+      });
+      setTodoLists((prev) =>
+        prev.map((l) =>
+          l.name !== list.name
+            ? l
+            : {
+                ...l,
+                tasks: l.tasks.map((t) => (t.name === task.name ? { ...t, done: res.done } : t)),
+              },
+        ),
+      );
+      flash(res.done ? `Done · ${task.name}` : `Undone · ${task.name}`);
+    } catch (err) {
+      setError(errorMessage(err));
     }
   };
 
@@ -1300,6 +1382,16 @@ function App() {
       if (matchesKeybinding(kb["todos.newTask"], e)) {
         return hit(() => openPalette(activeTodoListRef.current ? "create-todo-task" : "todos"));
       }
+      if (matchesKeybinding(kb["todos.toggleDone"], e)) {
+        if (activeTodoTaskRef.current) {
+          return hit(() => void handleToggleTodoDone(activeTodoTaskRef.current!));
+        }
+      }
+      if (matchesKeybinding(kb["todos.toggleSidebar"], e)) {
+        if (activeTodoListRef.current) {
+          return hit(() => setTodoSidebarOpen((open) => !open));
+        }
+      }
       if (matchesKeybinding(kb["view.markdownPreview"], e)) return hit(() => togglePreview());
       if (matchesKeybinding(kb["view.toggleWordWrap"], e)) return hit(() => toggleWordWrap());
       if (matchesKeybinding(kb["workspace.toggleCloud"], e)) {
@@ -1338,7 +1430,9 @@ function App() {
       if (
         !active ||
         active === document.body ||
-        !active.closest(".editor, .palette, .cm-panels, .output, .preview, .config-bar, .todo-bar")
+        !active.closest(
+          ".editor, .palette, .cm-panels, .output, .preview, .config-bar, .todo-bar, .todo-sidebar",
+        )
       ) {
         editor.current?.focus();
       }
@@ -1448,6 +1542,7 @@ function App() {
           ? [
               {
                 name: todoContext.taskName,
+                done: false,
                 mainFile: todoContext.relPath,
                 files: [todoContext.relPath],
               },
@@ -1675,6 +1770,19 @@ function App() {
     ...(activeTodoList
       ? [
           {
+            id: "todos:toggle-sidebar",
+            label: "todos: toggle checklist sidebar",
+            keywords: "todo list panel view",
+            shortcut: kbBadge("todos.toggleSidebar"),
+            current: todoSidebarOpen,
+            currentLabel: "open",
+            run: () => {
+              setPaletteMode(null);
+              setTodoSidebarOpen((open) => !open);
+              editor.current?.focus();
+            },
+          } satisfies PaletteCommand,
+          {
             id: "todos:overview",
             label: "todos: list overview",
             keywords: "main todo list notes",
@@ -1691,6 +1799,19 @@ function App() {
           } satisfies PaletteCommand,
           ...(activeTodoTask
             ? [
+                {
+                  id: "todos:toggle-done",
+                  label: activeTodoTask.done ? "todos: mark task undone" : "todos: mark task done",
+                  keywords: "complete check finish checkbox",
+                  shortcut: kbBadge("todos.toggleDone"),
+                  current: activeTodoTask.done,
+                  currentLabel: "done",
+                  run: () => {
+                    setPaletteMode(null);
+                    void handleToggleTodoDone(activeTodoTask);
+                    editor.current?.focus();
+                  },
+                } satisfies PaletteCommand,
                 {
                   id: "todos:rename-task",
                   label: "todos: rename task",
@@ -1982,12 +2103,14 @@ function App() {
 
   const headerMode =
     inConfig && activeConfigPath ? "config" : activeTodoList && todoContext ? "todo" : undefined;
+  const sidebarVisible = !inConfig && !!activeTodoList && !!todoContext && todoSidebarOpen;
 
   return (
     <div
       className="app"
       data-output={runs.run ? "" : undefined}
       data-header={headerMode}
+      data-sidebar={sidebarVisible ? "" : undefined}
       data-preview={previewVisible ? (previewFull ? "full" : "split") : undefined}
       style={appStyle}
     >
@@ -2015,13 +2138,39 @@ function App() {
           activeRelPath={todoContext.relPath}
           dirtyRelPaths={dirtyRelPaths}
           hasCloud={cloud !== "off"}
+          sidebarOpen={todoSidebarOpen}
+          onToggleSidebar={() => setTodoSidebarOpen((open) => !open)}
+          onToggleTaskDone={(task) => void handleToggleTodoDone(task)}
           onOpenRelPath={openTodoRelPath}
           onOpenTodoSwitcher={() => openPalette("todos")}
           onNewTask={() => openPalette("create-todo-task")}
-          onNewFile={() => openPalette("create-todo-file")}
+          onNewFile={() => {
+            todoFileAtListRootRef.current = false;
+            openPalette("create-todo-file");
+          }}
           onDeleteTask={(task) => void handleDeleteTodoTask(task)}
           onDeleteFile={(relPath) => void handleDeleteTodoFile(relPath)}
           onExitTodo={exitTodoView}
+        />
+      )}
+      {sidebarVisible && activeTodoList && todoContext && (
+        <TodoSidebar
+          list={activeTodoList}
+          activeTask={activeTodoTask}
+          activeRelPath={todoContext.relPath}
+          dirtyRelPaths={dirtyRelPaths}
+          onToggleTaskDone={(task) => void handleToggleTodoDone(task)}
+          onOpenRelPath={openTodoRelPath}
+          onQuickAddTask={(name) => void handleCreateTodoTask(name)}
+          onDeleteTask={(task) => void handleDeleteTodoTask(task)}
+          onNewListFile={() => {
+            todoFileAtListRootRef.current = true;
+            openPalette("create-todo-file");
+          }}
+          onClose={() => {
+            setTodoSidebarOpen(false);
+            editor.current?.focus();
+          }}
         />
       )}
       <div ref={editorEl} className="editor" />

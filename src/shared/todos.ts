@@ -29,7 +29,7 @@ export type TodoContext = {
 };
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const naturalCompare = (a: string, b: string) =>
+export const naturalCompare = (a: string, b: string) =>
   collator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 
 /** Safe single folder/file segment for todo names (no slashes, hidden dotfiles, "." or ".."). */
@@ -59,7 +59,7 @@ export const todoFileRelPath = (listName: string, filename: string, taskName?: s
     ? `${TODOS_DIR}/${listName}/${taskName}/${filename}`
     : `${TODOS_DIR}/${listName}/${filename}`;
 
-const sortScopedFiles = (files: readonly string[], mainFile: string): string[] => {
+export const sortScopedFiles = (files: readonly string[], mainFile: string): string[] => {
   const unique = [...new Set(files)];
   unique.sort((a, b) => {
     if (a === mainFile) return -1;
@@ -102,6 +102,21 @@ export const parseTodoChecklist = (markdown: string): Map<string, boolean> => {
     if (name) result.set(name, done);
   }
   return result;
+};
+
+/** Look up a task's done state in a parsed checklist map (exact match, then case-insensitive). */
+export const lookupChecklistDone = (
+  doneMap: ReadonlyMap<string, boolean> | undefined,
+  taskName: string,
+): boolean => {
+  if (!doneMap) return false;
+  const exact = doneMap.get(taskName);
+  if (exact !== undefined) return exact;
+  const lower = taskName.toLowerCase();
+  for (const [key, value] of doneMap) {
+    if (key.toLowerCase() === lower) return value;
+  }
+  return false;
 };
 
 const findChecklistLineIndex = (lines: readonly string[], taskName: string): number => {
@@ -168,6 +183,8 @@ export const addTodoCheckboxInMarkdown = (markdown: string, taskName: string): s
   return insertChecklistLine(markdown, `- [ ] ${taskName}`);
 };
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** Rename a task's checkbox entry inside `<list>.md` while preserving its `[ ]` / `[x]` status. */
 export const renameTodoCheckboxInMarkdown = (
   markdown: string,
@@ -181,7 +198,7 @@ export const renameTodoCheckboxInMarkdown = (
   const idx = findChecklistLineIndex(lines, oldName);
   if (idx === -1) return markdown;
   const match = CHECKBOX_LINE_RE.exec(lines[idx]!)!;
-  const updatedLabel = match[4]!.replace(oldName, newName);
+  const updatedLabel = match[4]!.replace(new RegExp(escapeRegExp(oldName), "i"), () => newName);
   lines[idx] = `${match[1]}${match[2]}${match[3]}${updatedLabel}`;
   return `${lines.join("\n")}${hasTrailingNl ? "\n" : ""}`;
 };
@@ -266,7 +283,7 @@ export const parseTodoTree = (
         : (sortedTaskFiles[0] ?? taskMain);
       tasks.push({
         name: taskName,
-        done: doneMap?.get(taskName) ?? false,
+        done: lookupChecklistDone(doneMap, taskName),
         mainFile: resolvedMain,
         files: sortedTaskFiles,
       });

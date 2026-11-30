@@ -99,4 +99,67 @@ describe("google drive", () => {
     expect(await missing.drive.list?.("nope")).toEqual([]);
     expect(missing.calls.some((c) => c.method === "POST")).toBe(false);
   });
+
+  test("list paginates via nextPageToken, readMany reads existing files without creating, and rename rejects collisions", async () => {
+    const calls: Call[] = [];
+    const fetcher = async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      calls.push({
+        method: init.method ?? "GET",
+        url,
+        body: init.body as string | undefined,
+        auth: null,
+      });
+      const q = url.searchParams.get("q") ?? "";
+      const pageToken = url.searchParams.get("pageToken");
+      if (url.pathname.endsWith("/f1") && url.searchParams.get("fields") === "parents") {
+        return Response.json({ parents: ["p"] });
+      }
+      if (url.searchParams.get("alt") === "media") {
+        return new Response(url.pathname.endsWith("/md1") ? "- [x] t1\n" : "other");
+      }
+      if (q.includes("name = 'panqe'")) {
+        return Response.json({
+          files: [{ id: "p", name: "panqe", mimeType: "application/vnd.google-apps.folder" }],
+        });
+      }
+      if (q.includes("name = 'todos'")) {
+        return Response.json({
+          files: [{ id: "td", name: "todos", mimeType: "application/vnd.google-apps.folder" }],
+        });
+      }
+      if (q.includes("name = 'sprint'")) {
+        return Response.json({
+          files: [{ id: "sp", name: "sprint", mimeType: "application/vnd.google-apps.folder" }],
+        });
+      }
+      if (q.includes("name = 'sprint.md'")) {
+        return Response.json({ files: [{ id: "md1", name: "sprint.md", mimeType: "text/plain" }] });
+      }
+      if (q.includes("name = 'taken.md'")) {
+        return Response.json({ files: [{ id: "f2", name: "taken.md", mimeType: "text/plain" }] });
+      }
+      if (q.includes("'p' in parents")) {
+        return pageToken
+          ? Response.json({ files: [{ id: "b", name: "page2.md", mimeType: "text/plain" }] })
+          : Response.json({
+              files: [{ id: "a", name: "page1.md", mimeType: "text/plain" }],
+              nextPageToken: "tok2",
+            });
+      }
+      return Response.json({ files: [] });
+    };
+    const drive = createDrive({ get: async () => "tok", invalidate: () => {} }, fetcher);
+    expect(await drive.list?.("panqe")).toEqual(["page1.md", "page2.md"]);
+    const batch = await drive.readMany?.("panqe", ["todos/sprint/sprint.md", "todos/gone/gone.md"]);
+    expect(batch?.get("todos/sprint/sprint.md")).toBe("- [x] t1\n");
+    expect(batch?.has("todos/gone/gone.md")).toBe(false);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await expect(
+      drive.rename?.(
+        { id: "f1", mimeType: "text/plain", path: "/cloud/gdrive/panqe/a.md" },
+        "taken.md",
+      ),
+    ).rejects.toThrow("already exists");
+  });
 });

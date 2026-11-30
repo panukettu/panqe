@@ -73,6 +73,7 @@ const browserSignIn = async (
   openBrowser: (url: string) => boolean,
   signal: AbortSignal,
 ): Promise<{ code: string; verifier: string; redirectUri: string }> => {
+  if (signal.aborted) throw new Error("cancelled");
   const { verifier, challenge } = pkce();
   const state = randomBytes(16).toString("hex");
   const { promise, resolve, reject } = Promise.withResolvers<string>();
@@ -125,17 +126,23 @@ export const createGoogleAuth = (
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: client.id, client_secret: client.secret, ...body }),
     });
-    const json = (await response.json()) as TokenResponse;
+    const raw = await response.text();
+    let json: TokenResponse;
+    try {
+      json = JSON.parse(raw) as TokenResponse;
+    } catch {
+      throw new Error(`Google sign-in: ${raw.trim() || `HTTP ${response.status}`}`);
+    }
     if (!response.ok || !json.access_token) {
       const reason = json.error_description ?? json.error ?? `HTTP ${response.status}`;
       if (json.error === "invalid_grant") throw new SignedOutError(reason);
       throw new Error(`Google sign-in: ${reason}`);
     }
-    access = {
+    const nextAccess = {
       token: json.access_token,
       expires: Date.now() + (json.expires_in ?? 3600) * 1000 - EXPIRY_MARGIN_MS,
     };
-    return json;
+    return { json, nextAccess };
   };
 
   const disconnect = async () => {
@@ -150,8 +157,12 @@ export const createGoogleAuth = (
       refreshToken ??= await secrets.get();
       if (!refreshToken) throw new SignedOutError("not signed in");
       try {
-        return (await requestToken({ grant_type: "refresh_token", refresh_token: refreshToken }))
-          .access_token as string;
+        const { nextAccess } = await requestToken({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+        });
+        access = nextAccess;
+        return nextAccess.token;
       } catch (error) {
         if (error instanceof SignedOutError) await disconnect();
         throw error;
@@ -170,7 +181,7 @@ export const createGoogleAuth = (
     /** Browser sign-in; stores the refresh token. Rejects if `signal` aborts first. */
     signIn: async (openBrowser: (url: string) => boolean, signal: AbortSignal) => {
       const { code, verifier, redirectUri } = await browserSignIn(client, openBrowser, signal);
-      const json = await requestToken({
+      const { json, nextAccess } = await requestToken({
         grant_type: "authorization_code",
         code,
         code_verifier: verifier,
@@ -179,6 +190,7 @@ export const createGoogleAuth = (
       if (!json.refresh_token) throw new Error("Google sent no refresh token");
       await secrets.set(json.refresh_token);
       refreshToken = json.refresh_token;
+      access = nextAccess;
     },
   };
 };

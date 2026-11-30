@@ -229,6 +229,27 @@ test("spawn failure removes the prepared file", async () => {
   expect(await readdir(dir)).toEqual([]);
 });
 
+test("runAll reports exit code 1 and stderr when spawn fails", async () => {
+  const outputs: RunOutput[] = [];
+  const exits: RunExit[] = [];
+  const runner = createRunner(
+    { output: (chunk) => outputs.push(chunk), exit: (e) => exits.push(e) },
+    join(dir, "missing-bun"),
+  );
+  await (
+    await runner.runAll(
+      108,
+      join(dir, "blocks.md"),
+      [{ code: "console.log(1)", ext: "ts", lang: "ts", startLine: 2 }],
+      true,
+    )
+  ).done;
+  expect(exits).toHaveLength(1);
+  expect(exits[0]?.code).toBe(1);
+  expect(outputs.some((o) => o.stream === "stderr" && o.text.trim().length > 0)).toBe(true);
+  expect(await readdir(dir)).toEqual([]);
+});
+
 test("stop escalates when a script ignores SIGTERM", async () => {
   const ready = Promise.withResolvers<void>();
   const runner = createRunner({ output: () => ready.resolve(), exit: () => {} });

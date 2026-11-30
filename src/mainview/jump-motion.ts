@@ -146,7 +146,13 @@ export const jumpMotion = (
           event.stopPropagation();
           const len = state.matches.length;
           const nextIndex = (state.activeIndex + (event.shiftKey ? -1 : 1) + len) % len;
-          view.dispatch({ effects: setJump.of({ ...state, activeIndex: nextIndex }) });
+          const nextMatch = state.matches[nextIndex]!;
+          view.dispatch({
+            effects: [
+              setJump.of({ ...state, activeIndex: nextIndex }),
+              EditorView.scrollIntoView(nextMatch.from, { y: "center" }),
+            ],
+          });
           return true;
         }
 
@@ -192,8 +198,9 @@ export const jumpMotion = (
           return false;
         }
 
-        // Any other shortcut with Cmd/Ctrl/Alt exits jump mode and lets the shortcut run.
-        if (event.metaKey || event.ctrlKey || event.altKey) {
+        // Cmd/Ctrl shortcuts (or non-printable Alt combos) exit jump mode and let the shortcut run.
+        // Printable Option-typed characters on non-US macOS layouts (e.g. [, ], {, }, @, ~) stay in jump mode.
+        if (event.metaKey || event.ctrlKey || (event.altKey && event.key.length !== 1)) {
           view.dispatch({ effects: setJump.of(null) });
           return false;
         }

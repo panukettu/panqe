@@ -80,6 +80,34 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
     }
   };
 
+  const createOutputPump = (id: number) => {
+    let pending: RunOutput | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sent = 0;
+    const flush = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      if (pending) sink.output(pending);
+      pending = undefined;
+    };
+    const emit = (stream: RunOutput["stream"], text: string) => {
+      if (sent >= MAX_OUTPUT_CHARS) return;
+      text = text.slice(0, MAX_OUTPUT_CHARS - sent);
+      sent += text.length;
+      if (sent >= MAX_OUTPUT_CHARS) text += "\n[panqe: output past 2 MB not shown]\n";
+      if (pending && pending.stream !== stream) flush();
+      pending = pending ? { ...pending, text: pending.text + text } : { id, stream, text };
+      timer ??= setTimeout(flush, FLUSH_MS);
+    };
+    const pump = async (stream: ReadableStream<Uint8Array>, name: RunOutput["stream"]) => {
+      const decoder = new TextDecoder();
+      for await (const chunk of stream) emit(name, decoder.decode(chunk, { stream: true }));
+      const rest = decoder.decode();
+      if (rest) emit(name, rest);
+    };
+    return { flush, emit, pump };
+  };
+
   const launch = async (
     id: number,
     path: string,
@@ -118,31 +146,7 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
       throw error;
     }
     children.add(child);
-
-    let pending: RunOutput | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let sent = 0;
-    const flush = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      if (pending) sink.output(pending);
-      pending = undefined;
-    };
-    const emit = (stream: RunOutput["stream"], text: string) => {
-      if (sent >= MAX_OUTPUT_CHARS) return;
-      text = text.slice(0, MAX_OUTPUT_CHARS - sent);
-      sent += text.length;
-      if (sent >= MAX_OUTPUT_CHARS) text += "\n[panqe: output past 2 MB not shown]\n";
-      if (pending && pending.stream !== stream) flush();
-      pending = pending ? { ...pending, text: pending.text + text } : { id, stream, text };
-      timer ??= setTimeout(flush, FLUSH_MS);
-    };
-    const pump = async (stream: ReadableStream<Uint8Array>, name: RunOutput["stream"]) => {
-      const decoder = new TextDecoder();
-      for await (const chunk of stream) emit(name, decoder.decode(chunk, { stream: true }));
-      const rest = decoder.decode();
-      if (rest) emit(name, rest);
-    };
+    const { flush, pump } = createOutputPump(id);
 
     const done = Promise.all([pump(child.stdout, "stdout"), pump(child.stderr, "stderr")])
       .then(async () => {
@@ -193,31 +197,7 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
     const token = generation;
     const started = performance.now();
     const allBunTest = blocks.every((block) => usesBunTest(block.code));
-
-    let pending: RunOutput | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let sent = 0;
-    const flush = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      if (pending) sink.output(pending);
-      pending = undefined;
-    };
-    const emit = (stream: RunOutput["stream"], text: string) => {
-      if (sent >= MAX_OUTPUT_CHARS) return;
-      text = text.slice(0, MAX_OUTPUT_CHARS - sent);
-      sent += text.length;
-      if (sent >= MAX_OUTPUT_CHARS) text += "\n[panqe: output past 2 MB not shown]\n";
-      if (pending && pending.stream !== stream) flush();
-      pending = pending ? { ...pending, text: pending.text + text } : { id, stream, text };
-      timer ??= setTimeout(flush, FLUSH_MS);
-    };
-    const pump = async (stream: ReadableStream<Uint8Array>, name: RunOutput["stream"]) => {
-      const decoder = new TextDecoder();
-      for await (const chunk of stream) emit(name, decoder.decode(chunk, { stream: true }));
-      const rest = decoder.decode();
-      if (rest) emit(name, rest);
-    };
+    const { flush, emit, pump } = createOutputPump(id);
 
     const done = (async () => {
       let exitCode: number | null = 0;
@@ -277,6 +257,9 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
             if (temp) await rm(temp, { force: true });
           }
         }
+      } catch (error) {
+        emit("stderr", `${error instanceof Error ? error.message : String(error)}\n`);
+        exitCode = 1;
       } finally {
         flush();
         sink.exit({

@@ -273,7 +273,7 @@ export type AppRPC = {
       /** Create a new task inside a todo list (`todos/<list>/<task>/<task>.md`). */
       createTodoTask: {
         params: { kind: Workspace; provider?: CloudProvider; listName: string; taskName: string };
-        response: { relativePath: string };
+        response: { relativePath: string; listMainPath?: string; listMainContent?: string };
       };
       /** Create a sibling file inside a todo list or task folder. */
       createTodoFile: {
@@ -311,7 +311,7 @@ export type AppRPC = {
           recursive: boolean;
           label: string;
         };
-        response: { deleted: boolean };
+        response: { deleted: boolean; listMainPath?: string; listMainContent?: string };
       };
       /** Toggle (or set) a task's `- [ ]` / `- [x]` checkbox inside `<list>.md`. */
       toggleTodoDone: {

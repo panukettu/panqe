@@ -222,6 +222,13 @@ describe("parseSettings", () => {
     expect(() => parseSettings('{"autoSave": "off"}', "/h")).toThrow("autoSave must be a boolean");
     expect(() => parseSettings('{"autoSaveDelay": "1s"}', "/h")).toThrow("must be a number");
     expect(() => parseSettings('{"theme": 1}', "/h")).toThrow("theme must be a string");
+    expect(() => parseSettings('{"uiFontSize": "12px"}', "/h")).toThrow(
+      "uiFontSize must be a number",
+    );
+    expect(() => parseSettings('{"uiFontSize": 6}', "/h")).toThrow(
+      "uiFontSize must be between 8 and 32 pixels",
+    );
+    expect(parseSettings('{"uiFontSize": 14}', "/h").uiFontSize).toBe(14);
     expect(() => parseSettings('{"runShortcut": "Shift+R"}', "/h")).toThrow(
       "runShortcut: needs Cmd, Ctrl or Alt",
     );
@@ -268,6 +275,7 @@ describe("settings file", () => {
       autoSave: false,
       autoSaveDelay: 2000,
       theme: "overload-violet",
+      uiFontSize: 12,
       runShortcut: "opt+r",
       toggleShortcut: "Shift+Ctrl+Opt+Cmd+<",
       fullFrameRate: true,

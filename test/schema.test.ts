@@ -43,6 +43,7 @@ describe("configuration JSON schemas", () => {
     expect(props.autoSave.default).toBe(DEFAULT_SETTINGS.autoSave);
     expect(props.autoSaveDelay.default).toBe(DEFAULT_SETTINGS.autoSaveDelay);
     expect(props.theme.default).toBe(DEFAULT_SETTINGS.theme);
+    expect(props.uiFontSize.default).toBe(DEFAULT_SETTINGS.uiFontSize);
     expect(props.runShortcut.default).toBe(DEFAULT_SETTINGS.runShortcut);
     expect(props.toggleShortcut.default).toBe(DEFAULT_SETTINGS.toggleShortcut);
     expect(props.fullFrameRate.default).toBe(DEFAULT_SETTINGS.fullFrameRate);

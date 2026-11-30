@@ -286,6 +286,13 @@
   --error: #fa5e75;
   --success: #89e29d;
   --font: "Erisevka", ui-monospace, monospace;
+  --ui-font-size: 12px;
+  --ui-font-md: calc(var(--ui-font-size) * 0.9583);
+  --ui-font-sm: calc(var(--ui-font-size) * 0.9167);
+  --ui-font-xs: calc(var(--ui-font-size) * 0.875);
+  --ui-font-2xs: calc(var(--ui-font-size) * 0.8333);
+  --ui-font-3xs: calc(var(--ui-font-size) * 0.7917);
+  --ui-font-4xs: calc(var(--ui-font-size) * 0.75);
 }
 
 html,
@@ -299,18 +306,21 @@ body,
 body {
   background: var(--bg);
   color: var(--fg);
-  font: 450 12px/1.4 var(--font);
+  font-family: var(--font);
+  font-size: var(--ui-font-size);
+  font-weight: 450;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
 
 .app[data-header="config"] {
-  --header-h: 26px;
+  --header-h: calc(var(--ui-font-size) * 2.167);
 }
 .app[data-header="todo"] {
-  --header-h: 54px;
+  --header-h: calc(var(--ui-font-size) * 4.5);
 }
 .app[data-sidebar] {
-  --sidebar-w: 220px;
+  --sidebar-w: clamp(200px, calc(var(--ui-font-size) * 18.333), 340px);
 }
 
 .editor {
@@ -344,7 +354,7 @@ body {
   border-bottom: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
 }
 .config-bar.has-cloud {
   padding-right: 44px;
@@ -355,7 +365,7 @@ body {
   border-radius: 3px;
   background: var(--bg);
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
 }
 .config-path {
   flex: 1;
@@ -392,10 +402,10 @@ body {
   box-sizing: border-box;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
 }
 .todo-tasks-row {
-  height: 28px;
+  height: calc(var(--ui-font-size) * 2.333);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -435,7 +445,7 @@ body {
   border-radius: 3px;
   background: color-mix(in srgb, var(--border) 60%, transparent);
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: var(--ui-font-3xs);
   font-weight: 500;
 }
 .todo-progress.done {
@@ -452,7 +462,7 @@ body {
   background: transparent;
   color: var(--bg);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
   font-weight: 700;
   line-height: 1;
   display: inline-flex;
@@ -472,7 +482,7 @@ body {
   width: 12px;
   height: 12px;
   margin-left: 5px;
-  font-size: 9px;
+  font-size: var(--ui-font-4xs);
 }
 .todo-task-pill.done .todo-task-name {
   text-decoration: line-through;
@@ -534,7 +544,7 @@ body {
   border-radius: 3px;
   background: var(--bg);
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: var(--ui-font-3xs);
   line-height: 1.3;
 }
 .todo-task-pill.active .todo-task-num {
@@ -551,7 +561,7 @@ body {
   border-radius: 3px;
   background: color-mix(in srgb, var(--border) 65%, transparent);
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: var(--ui-font-3xs);
 }
 .todo-pill-del,
 .todo-tab-del {
@@ -560,7 +570,7 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
   line-height: 1;
   opacity: 0;
   cursor: pointer;
@@ -591,7 +601,7 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--ui-font-xs);
   cursor: pointer;
 }
 .todo-text-action:hover,
@@ -600,7 +610,7 @@ body {
   color: var(--accent);
 }
 .todo-files-row {
-  height: 25px;
+  height: calc(var(--ui-font-size) * 2.083);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -611,7 +621,7 @@ body {
 .todo-scope-label {
   flex: none;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
   opacity: 0.75;
 }
 .todo-tabs-strip {
@@ -670,7 +680,7 @@ body {
   box-sizing: border-box;
   border-right: 1px solid var(--border);
   background: var(--panel);
-  font-size: 11.5px;
+  font-size: var(--ui-font-md);
 }
 .todo-sidebar-header {
   display: flex;
@@ -704,7 +714,7 @@ body {
 .todo-sidebar-loading {
   flex: none;
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
   animation: cloud-pulse 0.9s ease-in-out infinite alternate;
 }
 .todo-sidebar-lists {
@@ -728,7 +738,7 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--ui-font-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -763,7 +773,7 @@ body {
 .todo-checklist-empty {
   padding: 6px 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
 }
 .todo-check-item {
   border-radius: 5px;
@@ -828,7 +838,7 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -855,7 +865,7 @@ body {
   background: var(--bg);
   color: var(--fg);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
   outline: none;
 }
 .todo-quick-input:focus {
@@ -877,7 +887,7 @@ body {
   justify-content: space-between;
   padding: 0 4px 3px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -978,7 +988,7 @@ body {
   border-radius: 4px;
   background: color-mix(in srgb, var(--bg) 75%, transparent);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--ui-font-xs);
   line-height: 1.4;
   opacity: 0.62;
   user-select: none;
@@ -1047,7 +1057,7 @@ body {
   border-radius: 5px;
   background: var(--panel);
   color: var(--error);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
 }
 .notice-text {
   flex: 1;
@@ -1091,7 +1101,7 @@ body {
   margin: 0;
   padding: 2px 7px;
   border-radius: 5px;
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
   pointer-events: none;
 }
 .toast {
@@ -1138,7 +1148,7 @@ body {
   border-radius: 5px;
   background: var(--panel);
   color: var(--fg);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
   pointer-events: none;
 }
 .jump-dir {
@@ -1150,7 +1160,7 @@ body {
 }
 .jump-count {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
 }
 .jump-count.none {
   color: var(--error);
@@ -1227,7 +1237,7 @@ body {
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ui-font-size);
 }
 .palette-input::placeholder {
   color: var(--muted);
@@ -1238,7 +1248,7 @@ body {
   border-radius: 4px;
   background: var(--bg);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
 }
 .palette-list {
   max-height: 280px;
@@ -1255,7 +1265,7 @@ body {
   padding: 4px 7px;
   border-radius: 4px;
   color: var(--fg);
-  font-size: 12px;
+  font-size: var(--ui-font-size);
   cursor: pointer;
 }
 .palette-item.active {
@@ -1273,7 +1283,7 @@ body {
   gap: 6px;
   flex: none;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
 }
 .palette-kbd {
   padding: 1px 4px;
@@ -1282,7 +1292,7 @@ body {
   background: var(--bg);
   color: var(--muted);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
   line-height: 1.2;
 }
 .palette-item.active .palette-kbd {
@@ -1294,7 +1304,7 @@ body {
   border-radius: 3px;
   background: var(--bg);
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: var(--ui-font-3xs);
 }
 .palette-prompt-hint {
   padding: 4px;
@@ -1314,7 +1324,7 @@ body {
 .palette-empty {
   padding: 8px 7px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
 }
 
 /* Run output (runShortcut): the bottom of the window, the editor and buttons above it. */
@@ -1332,7 +1342,7 @@ body {
   height: var(--output-h);
   border-top: 1px solid var(--border);
   background: var(--panel);
-  font-size: 11.5px;
+  font-size: var(--ui-font-md);
 }
 .output-resize {
   position: absolute;
@@ -1448,7 +1458,7 @@ body {
   flex: none;
   width: 11px;
   text-align: center;
-  font-size: 10px;
+  font-size: var(--ui-font-2xs);
 }
 .test-summary-icon {
   flex: none;
@@ -1469,7 +1479,7 @@ body {
 .test-duration {
   flex: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--ui-font-xs);
 }
 .test-list {
   margin: 0;
@@ -1539,7 +1549,7 @@ body {
   border-top: 1px solid color-mix(in srgb, var(--error) 25%, var(--border));
   background: color-mix(in srgb, var(--error) 7%, var(--bg));
   color: var(--fg);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-x: auto;
@@ -1608,7 +1618,7 @@ body {
   border-bottom: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
 }
 .preview-title {
   flex: 1;
@@ -1626,7 +1636,7 @@ body {
   border-radius: 3px;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
-  font-size: 9.5px;
+  font-size: var(--ui-font-3xs);
 }
 .preview-body {
   flex: 1;
@@ -1731,7 +1741,7 @@ body {
   padding: 3px 8px;
   border-bottom: 1px solid var(--border);
   font-family: var(--font);
-  font-size: 10.5px;
+  font-size: var(--ui-font-xs);
   color: var(--muted);
 }
 .md-run-button {

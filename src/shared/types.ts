@@ -80,6 +80,8 @@ export type Settings = {
   autoSaveDelay: number;
   /** Editor and app colours: one of the overload themes. */
   theme: ThemeId;
+  /** Base font size in pixels for UI chrome (palette, todo bar/sidebar, output panel, status indicators). */
+  uiFontSize: number;
   /**
    * Runs the open .ts, .mts, .js, .mjs, .tsx or .jsx file with Bun and shows
    * its output: modifiers (Cmd, Ctrl, Alt, Shift) and a key joined by "+",

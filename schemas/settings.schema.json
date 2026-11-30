@@ -98,6 +98,13 @@
       "default": "overload-violet",
       "description": "Editor and app colour theme."
     },
+    "uiFontSize": {
+      "type": "number",
+      "minimum": 8,
+      "maximum": 32,
+      "default": 12,
+      "description": "Base font size in pixels for UI elements (command palette, todo bar/sidebar, status indicators, and output panel)."
+    },
     "runShortcut": {
       "type": "string",
       "minLength": 1,

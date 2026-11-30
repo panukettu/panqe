@@ -89,4 +89,43 @@ describe("cloud files", () => {
     expect((await files.open(location)).changed).toBe(false);
     expect(await files.save(path, "fresh", false)).toBe(true);
   });
+
+  test("uses single-request openWithContent when supported and propagates lastModifiedMs", async () => {
+    let headCalls = 0;
+    let fastCalls = 0;
+    const mtime = Date.parse("2026-11-30T10:00:00.000Z");
+    const drive: Drive = {
+      open: async () => {
+        headCalls++;
+        return { id: "f1", mimeType: "text/markdown", path };
+      },
+      openWithContent: async () => {
+        fastCalls++;
+        return {
+          file: { id: "f1", mimeType: "text/markdown", path, lastModifiedMs: mtime },
+          md5: "etag1",
+          content: "fast body",
+        };
+      },
+      md5: async () => {
+        headCalls++;
+        return "etag1";
+      },
+      download: async () => {
+        headCalls++;
+        return "fast body";
+      },
+      upload: async () => "etag2",
+    };
+    const files = createCloudFiles(drive, () => {});
+    const { doc } = await files.open(location);
+    expect(doc).toEqual({
+      kind: "cloud",
+      path,
+      content: "fast body",
+      lastModifiedMs: mtime,
+    });
+    expect(fastCalls).toBe(1);
+    expect(headCalls).toBe(0);
+  });
 });

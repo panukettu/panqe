@@ -8,6 +8,7 @@ type TodoBarProps = {
   dirtyRelPaths: ReadonlySet<string>;
   hasCloud: boolean;
   sidebarOpen: boolean;
+  toggleShortcut?: string;
   onToggleSidebar: () => void;
   onToggleTaskDone: (task: TodoTask) => void;
   onOpenRelPath: (relPath: string) => void;
@@ -31,6 +32,7 @@ export function TodoBar({
   dirtyRelPaths,
   hasCloud,
   sidebarOpen,
+  toggleShortcut,
   onToggleSidebar,
   onToggleTaskDone,
   onOpenRelPath,
@@ -164,7 +166,11 @@ export function TodoBar({
           <button
             type="button"
             className="todo-icon-action"
-            title="Exit todo view back to scratch file"
+            title={
+              toggleShortcut
+                ? `Back to scratch (${toggleShortcut})`
+                : "Exit todo view back to scratch file"
+            }
             aria-label="Exit todo view"
             onClick={onExitTodo}
           >

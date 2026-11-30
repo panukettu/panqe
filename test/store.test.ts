@@ -330,7 +330,12 @@ describe("openDoc", () => {
       home,
     );
     const doc = await openDoc(path);
-    expect(doc).toEqual({ kind: "local", path: join(home, "a/b/s.md"), content: "" });
+    expect(doc).toEqual({
+      kind: "local",
+      path: join(home, "a/b/s.md"),
+      content: "",
+      lastModifiedMs: expect.any(Number),
+    });
     expect(await Bun.file(doc.path).exists()).toBe(true);
   });
   test("returns existing content untouched", async () => {

@@ -77,6 +77,7 @@ describe("cloudflare r2", () => {
       id: "panqe/sub/new.ts",
       mimeType: "text/plain",
       path: "/cloud/r2/panqe/sub/new.ts",
+      lastModifiedMs: expect.any(Number),
     });
     expect(calls.map((c) => c.method)).toEqual(["HEAD", "PUT"]);
     expect(calls[1]?.headers.get("if-none-match")).toBe("*");
@@ -165,5 +166,55 @@ describe("cloudflare r2", () => {
       "PUT /my-bucket/panqe/new.md",
       "DELETE /my-bucket/panqe/old.md",
     ]);
+  });
+
+  test("openWithContent opens an existing object in one GET with content, md5, and lastModifiedMs", async () => {
+    const modified = "Mon, 30 Nov 2026 12:00:00 GMT";
+    const { r2, calls } = setup(
+      () =>
+        new Response("# sprint\n- [x] ship\n", {
+          status: 200,
+          headers: {
+            "content-type": "text/markdown",
+            etag: '"abc999"',
+            "last-modified": modified,
+          },
+        }),
+    );
+    const opened = await r2.openWithContent?.(location("sprint.md"));
+    expect(opened).toEqual({
+      file: {
+        id: "panqe/sub/sprint.md",
+        mimeType: "text/markdown",
+        path: "/cloud/r2/panqe/sub/sprint.md",
+        lastModifiedMs: Date.parse(modified),
+      },
+      md5: "abc999",
+      content: "# sprint\n- [x] ship\n",
+    });
+    expect(calls.map((c) => c.method)).toEqual(["GET"]);
+  });
+
+  test("openWithContent creates an empty object on 404 and readMany fetches files in parallel", async () => {
+    const { r2, calls } = setup((call) => {
+      if (call.method === "GET" && call.url.pathname.endsWith("/missing.md")) {
+        return new Response(null, { status: 404 });
+      }
+      if (call.method === "PUT") {
+        return new Response(null, { status: 200, headers: { etag: '"emptyetag"' } });
+      }
+      if (call.url.pathname.endsWith("/a.md")) return new Response("content-a", { status: 200 });
+      if (call.url.pathname.endsWith("/b.md")) return new Response("content-b", { status: 200 });
+      return new Response(null, { status: 404 });
+    });
+    const created = await r2.openWithContent?.(location("missing.md"));
+    expect(created?.content).toBe("");
+    expect(created?.md5).toBe("emptyetag");
+    expect(calls.map((c) => c.method)).toEqual(["GET", "PUT"]);
+
+    const batch = await r2.readMany?.("panqe", ["a.md", "b.md", "nope.md"]);
+    expect(batch?.get("a.md")).toBe("content-a");
+    expect(batch?.get("b.md")).toBe("content-b");
+    expect(batch?.has("nope.md")).toBe(false);
   });
 });

@@ -657,10 +657,10 @@ body {
   background: var(--accent);
 }
 
-/* Toggleable left checklist sidebar for the active todo list. */
+/* Toggleable left checklist sidebar (works on both todos and scratch files). */
 .todo-sidebar {
   position: fixed;
-  top: var(--header-h, 54px);
+  top: var(--header-h, 0px);
   left: 0;
   bottom: var(--output-h, 0px);
   width: var(--sidebar-w, 220px);
@@ -679,7 +679,8 @@ body {
   padding: 6px 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
-.todo-sidebar-title {
+.todo-sidebar-title,
+.todo-sidebar-title-static {
   flex: 1;
   min-width: 0;
   padding: 0;
@@ -692,10 +693,54 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.todo-sidebar-title {
   cursor: pointer;
 }
 .todo-sidebar-title:hover,
 .todo-sidebar-title.active {
+  color: var(--accent);
+}
+.todo-sidebar-loading {
+  flex: none;
+  color: var(--accent);
+  font-size: 10px;
+  animation: cloud-pulse 0.9s ease-in-out infinite alternate;
+}
+.todo-sidebar-lists {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.todo-sidebar-lists::-webkit-scrollbar {
+  display: none;
+}
+.todo-sidebar-list-pill {
+  flex: none;
+  max-width: 120px;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.todo-sidebar-list-pill:hover {
+  background: var(--bg);
+  color: var(--fg);
+}
+.todo-sidebar-list-pill.active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
   color: var(--accent);
 }
 .todo-sidebar-body {
@@ -921,6 +966,69 @@ body {
 .cog[aria-pressed="true"] {
   opacity: 1;
   color: var(--accent);
+}
+
+/* Quiet bottom-right last-saved relative timestamp (or cloud syncing indicator). */
+.save-status {
+  position: fixed;
+  right: 42px;
+  bottom: calc(var(--output-h, 0px) + 11px);
+  z-index: 9;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg) 75%, transparent);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+  opacity: 0.62;
+  user-select: none;
+  transition: opacity 120ms;
+}
+.save-status:hover {
+  opacity: 0.95;
+}
+.save-status[data-with-help] {
+  right: 68px;
+}
+.save-status.dirty {
+  color: var(--accent);
+  opacity: 0.82;
+}
+.save-status.syncing {
+  color: var(--accent);
+  opacity: 0.9;
+  animation: cloud-pulse 0.9s ease-in-out infinite alternate;
+}
+
+/* Animated top hairline indicator while cloud requests are in flight. */
+.cloud-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 30;
+  overflow: hidden;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.cloud-progress::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -35%;
+  width: 35%;
+  background: var(--accent);
+  animation: cloud-bar-slide 1.1s ease-in-out infinite;
+}
+@keyframes cloud-bar-slide {
+  0% {
+    left: -35%;
+  }
+  100% {
+    left: 100%;
+  }
 }
 
 /* settings.json errors & cloud notices, bottom left, clear of the buttons; full text on hover. */

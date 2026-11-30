@@ -38,6 +38,10 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
       serial(() =>
         drive.listTree ? drive.listTree(workingDirectory, subDir) : Promise.resolve([]),
       ),
+    readMany: (workingDirectory: string, relPaths: string[]) =>
+      drive.readMany
+        ? drive.readMany(workingDirectory, relPaths)
+        : Promise.resolve(new Map<string, string>()),
     renamePrefix: (
       workingDirectory: string,
       oldRelDir: string,
@@ -74,6 +78,21 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
     open: (location: CloudLocation, keep?: string) =>
       serial(async (): Promise<{ doc: Doc; changed: boolean; md5: string }> => {
         const kept = keep === undefined ? undefined : entries.get(keep);
+        if (!kept && drive.openWithContent) {
+          const { file, md5, content } = await drive.openWithContent(location);
+          const entry: CloudEntry = { ...file, base: md5 };
+          entries.set(entry.path, entry);
+          return {
+            doc: {
+              kind: "cloud",
+              path: entry.path,
+              content,
+              ...(file.lastModifiedMs !== undefined && { lastModifiedMs: file.lastModifiedMs }),
+            },
+            changed: false,
+            md5,
+          };
+        }
         const entry = kept ?? { ...(await drive.open(location)), base: "" };
         const md5 = await drive.md5(entry.id);
         const content = await drive.download(entry.id);
@@ -84,7 +103,16 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
           delete entry.sent;
         }
         entries.set(entry.path, entry);
-        return { doc: { kind: "cloud", path: entry.path, content }, changed, md5 };
+        return {
+          doc: {
+            kind: "cloud",
+            path: entry.path,
+            content,
+            ...(entry.lastModifiedMs !== undefined && { lastModifiedMs: entry.lastModifiedMs }),
+          },
+          changed,
+          md5,
+        };
       }),
 
     /** Upload unless the cloud changed (see above); false when not written. */

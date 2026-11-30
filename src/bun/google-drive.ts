@@ -6,7 +6,7 @@ const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 const FOLDER = "application/vnd.google-apps.folder";
 /** Docs, Sheets, folders, shortcuts…: no content of their own to edit. */
 const GOOGLE_TYPES = "application/vnd.google-apps.";
-const FIELDS = "id,name,mimeType,md5Checksum";
+const FIELDS = "id,name,mimeType,md5Checksum,modifiedTime";
 /**
  * New files are text/plain whatever the extension: given none, Drive guesses
  * from the name, and a .ts file would become an MPEG transport stream.
@@ -99,7 +99,13 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
         );
       }
       const file = plain ?? (await create({ name, mimeType: NEW_FILE_TYPE, parents: [parent] }));
-      return { id: file.id, mimeType: file.mimeType, path: cloudPath(location) };
+      const parsedMod = file.modifiedTime ? Date.parse(file.modifiedTime) : NaN;
+      return {
+        id: file.id,
+        mimeType: file.mimeType,
+        path: cloudPath(location),
+        ...(Number.isFinite(parsedMod) && { lastModifiedMs: parsedMod }),
+      };
     },
 
     list: async (workingDirectory: string): Promise<string[]> => {

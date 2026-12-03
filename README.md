@@ -1,6 +1,6 @@
 # panqe
 
-Electrobun 2 desktop app: Bun main process plus the system WebView (WKWebView on macOS, no bundled Chromium).
+a quick editor with gdrive/r2 sync
 
 ## Install (macOS Apple Silicon)
 

@@ -316,9 +316,6 @@ body {
 .app[data-header="config"] {
   --header-h: calc(var(--ui-font-size) * 2.167);
 }
-.app[data-header="todo"] {
-  --header-h: calc(var(--ui-font-size) * 4.5);
-}
 .app[data-sidebar] {
   --sidebar-w: clamp(200px, calc(var(--ui-font-size) * 18.333), 340px);
 }
@@ -405,56 +402,7 @@ body {
   outline: none;
 }
 
-/* Two-row TodoBar shown when a file inside todos/<list>/ is open. */
-.todo-bar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: var(--header-h, 54px);
-  z-index: 8;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-  font-size: var(--ui-font-sm);
-}
-.todo-tasks-row {
-  height: calc(var(--ui-font-size) * 2.333);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-}
-.todo-bar.has-cloud .todo-tasks-row {
-  padding-right: 42px;
-}
-.todo-list-btn {
-  flex: none;
-  max-width: 190px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--muted);
-  font: inherit;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.todo-list-btn:hover,
-.todo-list-btn.active {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  color: var(--accent);
-}
+/* Shared todo checklist controls (sidebar). */
 .todo-progress {
   flex: none;
   padding: 0 4px;
@@ -494,67 +442,6 @@ body {
   background: var(--success);
   color: var(--bg);
 }
-.todo-checkbox.mini {
-  width: 12px;
-  height: 12px;
-  margin-left: 5px;
-  font-size: var(--ui-font-4xs);
-}
-.todo-task-pill.done .todo-task-name {
-  text-decoration: line-through;
-  opacity: 0.58;
-}
-.todo-icon-action.active {
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
-  color: var(--accent);
-}
-.todo-sep {
-  flex: none;
-  width: 1px;
-  height: 14px;
-  background: var(--border);
-}
-.todo-tasks-strip {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.todo-tasks-strip::-webkit-scrollbar,
-.todo-tabs-strip::-webkit-scrollbar {
-  display: none;
-}
-.todo-task-pill {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-}
-.todo-task-pill:hover {
-  background: color-mix(in srgb, var(--bg) 75%, transparent);
-  color: var(--fg);
-}
-.todo-task-pill.active {
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
-  color: var(--accent);
-}
-.todo-task-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-}
 .todo-task-num {
   padding: 0 3px;
   border-radius: 3px;
@@ -563,25 +450,13 @@ body {
   font-size: var(--ui-font-3xs);
   line-height: 1.3;
 }
-.todo-task-pill.active .todo-task-num {
+.todo-check-item.active .todo-task-num {
   color: var(--accent);
 }
-.todo-task-name {
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.todo-task-count {
+.todo-row-add,
+.todo-pill-del {
+  flex: none;
   padding: 0 3px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--border) 65%, transparent);
-  color: var(--muted);
-  font-size: var(--ui-font-3xs);
-}
-.todo-pill-del,
-.todo-tab-del {
-  padding: 0 4px 0 1px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -591,22 +466,20 @@ body {
   opacity: 0;
   cursor: pointer;
 }
-.todo-task-pill:hover .todo-pill-del,
-.todo-file-tab:hover .todo-tab-del,
-.todo-pill-del:focus-visible,
-.todo-tab-del:focus-visible {
+.todo-check-row:hover .todo-row-add,
+.todo-check-row:hover .todo-pill-del,
+.todo-file-row:hover .todo-pill-del,
+.todo-row-add:focus-visible,
+.todo-pill-del:focus-visible {
   opacity: 0.8;
 }
-.todo-pill-del:hover,
-.todo-tab-del:hover {
+.todo-row-add:hover {
+  opacity: 1;
+  color: var(--accent);
+}
+.todo-pill-del:hover {
   opacity: 1;
   color: var(--error);
-}
-.todo-row-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 3px;
 }
 .todo-text-action,
 .todo-icon-action {
@@ -625,58 +498,8 @@ body {
   background: var(--bg);
   color: var(--accent);
 }
-.todo-files-row {
-  height: calc(var(--ui-font-size) * 2.083);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  background: color-mix(in srgb, var(--bg) 55%, var(--panel));
-}
-.todo-scope-label {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--ui-font-2xs);
-  opacity: 0.75;
-}
-.todo-tabs-strip {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  height: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.todo-file-tab {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  border-bottom: 2px solid transparent;
-  color: var(--muted);
-}
-.todo-file-tab:hover {
-  color: var(--fg);
-}
-.todo-file-tab.active {
-  border-bottom-color: var(--accent);
-  color: var(--fg);
-}
-.todo-file-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 7px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-}
 .todo-tab-dirty {
+  flex: none;
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -809,9 +632,6 @@ body {
 .todo-check-row:hover {
   background: color-mix(in srgb, var(--bg) 70%, transparent);
 }
-.todo-check-row:hover .todo-pill-del {
-  opacity: 0.8;
-}
 .todo-check-label {
   flex: 1;
   min-width: 0;
@@ -843,8 +663,18 @@ body {
   flex-direction: column;
   gap: 1px;
 }
+.todo-file-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 4px;
+}
+.todo-file-row:hover {
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
 .todo-subfile-btn {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -856,13 +686,14 @@ body {
   font: inherit;
   font-size: var(--ui-font-sm);
   text-align: left;
+  cursor: pointer;
+}
+.todo-subfile-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
 }
 .todo-subfile-btn:hover {
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
   color: var(--fg);
 }
 .todo-subfile-btn.active {
@@ -914,6 +745,69 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+/* JSON Schema autocomplete info & hover documentation tooltips. */
+.cm-tooltip-autocomplete {
+  font-family: var(--font);
+  font-size: var(--ui-font-sm);
+}
+.cm-completionDetail {
+  margin-left: 8px;
+  color: var(--muted);
+  font-style: normal;
+  font-size: var(--ui-font-xs);
+}
+.cm-completionInfo {
+  max-width: 320px;
+  padding: 5px 8px;
+  font-family: var(--font);
+  font-size: var(--ui-font-xs);
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+.cm-json-hover {
+  max-width: 340px;
+  padding: 6px 8px;
+  font-family: var(--font);
+  font-size: var(--ui-font-xs);
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cm-json-hover-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cm-json-hover-title {
+  color: var(--accent);
+  font-weight: 600;
+}
+.cm-json-hover-type {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: var(--ui-font-2xs);
+}
+.cm-json-hover-deprecated {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+  color: var(--error);
+  font-size: var(--ui-font-2xs);
+}
+.cm-json-hover-desc {
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+.cm-json-hover-default {
+  color: var(--muted);
+  font-size: var(--ui-font-2xs);
 }
 
 /* Subtle hover-revealed code folding gutter chevrons. */

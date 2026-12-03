@@ -8,7 +8,7 @@ Electrobun 2 desktop app: Bun main process plus the system WebView (WKWebView on
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.2.0` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.0` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 
@@ -84,7 +84,7 @@ mkdir -p ~/.config/panqe
 mv ~/Library/Application\ Support/dev.pk.panqe/stable/settings.json ~/.config/panqe/
 ```
 
-JSON Schemas live in `schemas/settings.schema.json`, `schemas/keybindings.schema.json`, and `schemas/providers.schema.json`. Add `"$schema"` at the top of `settings.json`, `keybindings.json`, or `providers.json` for editor validation and autocomplete:
+JSON Schemas live in `schemas/settings.schema.json`, `schemas/keybindings.schema.json`, and `schemas/providers.schema.json`. Panqe provides built-in schema autocomplete and hover docs automatically when editing `settings.json`, `keybindings.json`, `providers.json`, or any `.json` file referencing those `"$schema"` URIs (and adding `"$schema"` also enables validation in external editors):
 
 ```json
 {
@@ -109,7 +109,7 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 ## Scratchbook & prompt templating
 
 - **Keybindings (`keybindings.json`):** all app and custom editor shortcuts live in `keybindings.json` right next to `settings.json` (open via `settings: open keybindings` in `Cmd+Shift+P` or `panqe → Keybindings…`), backed by `schemas/keybindings.schema.json`. Set any action to `""` to disable it. Press `Cmd+W` (`file.close`) in `settings.json`, `keybindings.json`, or any todo view to close it and return straight to your scratch file.
-- **Todos (`Cmd+Shift+T` / `Opt+T` / `Opt+Shift+T` / `Opt+D` / `Opt+B`, `Cmd+1`..`Cmd+9`):** filesystem-native todo lists under `<workspace>/todos/<list>/` (works in both local and cloud workspaces). `Cmd+Shift+T` toggles cleanly back and forth between your todos and scratch file, and `Opt+B` opens the interactive checklist sidebar on both todo files and scratch files (with a list switcher and inline quick-add). Inside a todo list, a compact top bar shows progress (`1/2`), checkable numbered task pills (`Cmd+1`..`Cmd+9` open `<task>.md`, `Opt+D` or clicking a checkbox toggles `- [ ]` / `- [x]` directly inside `<list>.md` with live sync), and a scoped file tab bar for sibling files (e.g. `.json`, `.ts`, `.txt`). Full CRUD is available in the UI and Command Palette.
+- **Todos (`Cmd+Shift+T` / `Opt+T` / `Opt+Shift+T` / `Opt+D` / `Opt+B`, `Cmd+1`..`Cmd+9`):** filesystem-native todo lists under `<workspace>/todos/<list>/` (works in both local and cloud workspaces). `Cmd+Shift+T` toggles cleanly back and forth between your todos and scratch file, and `Opt+B` toggles the unified checklist sidebar on both todo files and scratch files—showing progress (`1/2`), a list switcher, checkable numbered tasks (`Cmd+1`..`Cmd+9` open `<task>.md`, `Opt+D` or clicking a checkbox toggles `- [ ]` / `- [x]` directly inside `<list>.md` with live sync), inline quick-add, and sibling files (e.g. `.json`, `.ts`, `.txt`) under both tasks and lists. Full CRUD is available in the sidebar and Command Palette.
 - **Last-saved & cloud sync status:** a quiet bottom-right indicator displays time since last save (`saved 5m ago` / `unsaved · 5m ago`, full timestamp on hover) and switches to a pulsing sync indicator + top progress hairline whenever cloud operations are in flight.
 - **Quick file switcher & Command Palette (`Cmd+P` / `Cmd+Shift+P`):** `Cmd+P` switches between or creates files in the active workspace (`local`, `r2`, or `gdrive`). Typing `>` (or pressing `Cmd+Shift+P`) opens the unified command palette with all panqe actionables (`settings`, `run`, `file: create`, `file: rename`, `workspace: local/r2/gdrive`, `view: markdown preview`, …) and CodeMirror editor actions, with live keybindings shown alongside active indicators.
 - **Run single or all Markdown blocks (`Opt+R` / `Opt+Shift+R`):** `run: code` runs the active file or Markdown fence under the cursor; `run: all code blocks` (`Opt+Shift+R`) runs every runnable JS/TS code block in a `.md` / `.mdx` file sequentially (aggregating `bun:test` suites into one collapsible panel).
@@ -121,7 +121,7 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 - **Word wrap toggle & line sorting (`Opt+Z` / `Opt+Shift+S`):** toggle soft word wrap on the fly without editing `settings.json`, and sort lines ascending/descending or remove duplicate lines in the current selection (or entire file).
 - **Theme switcher (`Opt+Cmd+T`):** search and live-preview all 24 Overload themes; `Enter` persists to `settings.json`, `Esc` reverts.
 - **Format & type-check (`Cmd+Shift+F` / `Cmd+Shift+K`):** `Cmd+Shift+F` formats `.md`/`.mdx` (including embedded code blocks), `.ts`/`.js`/`.tsx`/`.jsx`, `.json`/`.jsonc`, `.css`, `.html`, `.yaml` via `bun fmt` (and pretty-prints JSON selections); `Cmd+Shift+K` runs `bun check` on JS/TS files and embedded Markdown code blocks with line numbers mapped back to the `.md` file.
-- **Font size zoom & UI font size (`Cmd+=` / `Cmd+-` / `Cmd+0`, `uiFontSize`):** temporarily scale editor font size and line height proportionally, or reset to `settings.json`. Top-level `uiFontSize` (default `12`) scales all UI chrome (palette, todo bar/sidebar, output panel, and status indicators).
+- **Font size zoom & UI font size (`Cmd+=` / `Cmd+-` / `Cmd+0`, `uiFontSize`):** temporarily scale editor font size and line height proportionally, or reset to `settings.json`. Top-level `uiFontSize` (default `12`) scales all UI chrome (palette, todo sidebar, output panel, and status indicators).
 - **Template placeholders (`{{name}}`):** subtly highlighted in Markdown and plaintext; press `Cmd+Shift+]` / `Cmd+Shift+[` (or `Alt+Tab` / `Alt+Shift+Tab`) to jump to and select the next/previous placeholder.
 - **Prompt helpers:** `Cmd+Shift+C` copies the whole document without changing your selection (with word/char stats); `Cmd+Shift+E` wraps the selection in a fenced code block; selecting text in Markdown and typing `` ` `` wraps it in inline code.
 - **Window behavior:** window position and size persist across launches. Optional top-level settings `alwaysOnTop` (also in `Window → Toggle Float on Top`) and `allWorkspaces` let panqe float above other windows and follow you across macOS Spaces. Editing `settings.json` displays its active path on disk at the top (click to copy).

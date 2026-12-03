@@ -73,12 +73,14 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
+import { defaultJsonSchemaRegistry, type JsonSchemaRegistry } from "../shared/json-schema";
 import type { JumpDirection } from "../shared/jump";
 import { languageForPath } from "../shared/languages";
 import { deduplicateLinesText, sortLinesText } from "../shared/lines";
 import { toCodeMirrorKey } from "../shared/shortcut";
 import { findAdjacentPlaceholder, PLACEHOLDER_RE } from "../shared/templates";
-import type { EditorOptions, Keybindings, ThemeId } from "../shared/types";
+import type { DocKind, EditorOptions, Keybindings, ThemeId } from "../shared/types";
+import { jsonSchemaExtension } from "./json-schema";
 import { jumpMotion, startJumpMotion, type JumpStatus } from "./jump-motion";
 import { jsonLanguage, shellLanguage, support } from "./languages";
 import type { TextSource } from "./saver";
@@ -422,7 +424,7 @@ const EDITOR_COMMAND_MAP = new Map(EDITOR_COMMANDS.map((cmd) => [cmd.id, cmd.run
 
 export type ScratchEditor = {
   /** Show another file; one it showed before keeps its unsaved text and undo history. */
-  open: (path: string, content: string) => void;
+  open: (path: string, content: string, kind?: DocKind) => void;
   /** Re-key the currently open document after a rename, preserving text, undo history, and scroll. */
   rename: (oldPath: string, newPath: string) => void;
   /** New text for the shown file from elsewhere: one undoable edit, cursor and scroll kept. */
@@ -530,16 +532,18 @@ export const deduplicateLinesInView = (view: EditorView): number => {
 
 export const createEditor = async (
   el: HTMLElement,
-  doc: { path: string; content: string },
+  doc: { path: string; content: string; kind?: DocKind },
   initialOptions: EditorOptions,
   initialTheme: ThemeId,
   initialKeybindings: Keybindings,
   on: EditorEvents,
+  schemaRegistry: JsonSchemaRegistry = defaultJsonSchemaRegistry,
 ): Promise<ScratchEditor> => {
   let theme = initialTheme;
   let options = initialOptions;
   let locked = false;
   let path = doc.path;
+  let docKind = doc.kind;
   applyUiColors(THEMES[theme].colors ?? {});
   await loadFonts(options);
 
@@ -547,6 +551,7 @@ export const createEditor = async (
   const optionSlot = new Compartment();
   const lockSlot = new Compartment();
   const languageSlot = new Compartment();
+  const schemaSlot = new Compartment();
   const placeholderSlot = new Compartment();
   const keymapSlot = new Compartment();
 
@@ -658,13 +663,20 @@ export const createEditor = async (
   const placeholderExt = (lang: ReturnType<typeof languageForPath>): Extension =>
     lang === "markdown" || lang === "plaintext" ? placeholderHighlight : [];
 
+  const schemaExt = (
+    filePath: string,
+    lang: ReturnType<typeof languageForPath>,
+    kind?: DocKind,
+  ): Extension => (lang === "json" ? jsonSchemaExtension(filePath, kind, schemaRegistry) : []);
+
   /** The extensions for a file's state, from the current settings. */
-  const extensionsFor = (filePath: string): Extension => {
+  const extensionsFor = (filePath: string, kind?: DocKind): Extension => {
     const lang = languageForPath(filePath);
     return [
       base,
       keymapSlot.of(currentKeymapExt),
       languageSlot.of(support(lang)),
+      schemaSlot.of(schemaExt(filePath, lang, kind)),
       placeholderSlot.of(placeholderExt(lang)),
       themeSlot.of(themeExtension(theme)),
       optionSlot.of(optionExtensions(options)),
@@ -699,7 +711,7 @@ export const createEditor = async (
 
   const view = new EditorView({
     parent: el,
-    state: EditorState.create({ doc: doc.content, extensions: extensionsFor(doc.path) }),
+    state: EditorState.create({ doc: doc.content, extensions: extensionsFor(doc.path, doc.kind) }),
   });
   // Only the app check's build has it (electrobun.config.ts defines this).
   if (process.env.PANQE_CHECK_HOOK === "1") window.panqeEditor = { view, path: () => path };
@@ -722,7 +734,7 @@ export const createEditor = async (
   /** Where each stored file was scrolled to. */
   const scrolls = new Map<string, StateEffect<unknown>>();
 
-  const open = (nextPath: string, content: string) => {
+  const open = (nextPath: string, content: string, nextKind?: DocKind) => {
     if (nextPath === path && view.state.doc.toString() === content) return;
     states.set(path, view.state);
     scrolls.set(path, view.scrollSnapshot());
@@ -737,10 +749,11 @@ export const createEditor = async (
     states.delete(nextPath);
     scrolls.delete(nextPath);
     path = nextPath;
+    docKind = nextKind;
     view.setState(
       state
         ? withSettings(state)
-        : EditorState.create({ doc: content, extensions: extensionsFor(nextPath) }),
+        : EditorState.create({ doc: content, extensions: extensionsFor(nextPath, nextKind) }),
     );
     // setState keeps the scroller where the previous file had it.
     view.dispatch({ effects: scroll ?? EditorView.scrollIntoView(0, { y: "start" }) });
@@ -773,14 +786,17 @@ export const createEditor = async (
       path = newPath;
       const oldLang = languageForPath(oldPath);
       const newLang = languageForPath(newPath);
+      const effects: StateEffect<unknown>[] = [];
       if (oldLang !== newLang) {
-        view.dispatch({
-          effects: [
-            languageSlot.reconfigure(support(newLang)),
-            placeholderSlot.reconfigure(placeholderExt(newLang)),
-          ],
-        });
+        effects.push(
+          languageSlot.reconfigure(support(newLang)),
+          placeholderSlot.reconfigure(placeholderExt(newLang)),
+        );
       }
+      if (oldLang === "json" || newLang === "json") {
+        effects.push(schemaSlot.reconfigure(schemaExt(newPath, newLang, docKind)));
+      }
+      if (effects.length) view.dispatch({ effects });
       return;
     }
     const savedState = states.get(oldPath);

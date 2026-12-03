@@ -58,7 +58,6 @@ import {
 } from "./rpc";
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
-import { TodoBar } from "./todo-bar";
 import { TodoSidebar } from "./todo-sidebar";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
@@ -240,6 +239,7 @@ function App() {
   selectedSidebarListRef.current = selectedSidebarList;
   const todoFileAtListRootRef = useRef(false);
   const pendingFileListRef = useRef<TodoList | undefined>(undefined);
+  const pendingFileTaskRef = useRef<TodoTask | undefined>(undefined);
   const activeTodoListRef = useRef<TodoList | undefined>(undefined);
   const activeTodoTaskRef = useRef<TodoTask | undefined>(undefined);
   const sidebarListRef = useRef<TodoList | undefined>(undefined);
@@ -496,13 +496,13 @@ function App() {
     setLastSavedAt(lastSavedRef.current.get(doc.path));
     setShownDirty(dirtyNow);
     if (editor.current) {
-      editor.current.open(doc.path, content);
+      editor.current.open(doc.path, content, doc.kind);
       editor.current.setKeybindings(nextKb);
     } else {
       if (!editorEl.current) return;
       editor.current = await createEditor(
         editorEl.current,
-        { path: doc.path, content },
+        { path: doc.path, content, kind: doc.kind },
         effectiveOptions(settings.editor),
         settings.theme,
         nextKb,
@@ -899,12 +899,17 @@ function App() {
       pendingFileListRef.current ??
       activeTodoListRef.current ??
       (todoSidebarOpenRef.current ? sidebarListRef.current : undefined);
+    const explicitTask = pendingFileTaskRef.current;
     pendingFileListRef.current = undefined;
+    pendingFileTaskRef.current = undefined;
     if (!list) {
+      todoFileAtListRootRef.current = false;
       setError("Open a todo list first.");
       return;
     }
-    const task = todoFileAtListRootRef.current ? undefined : activeTodoTaskRef.current;
+    const task = todoFileAtListRootRef.current
+      ? undefined
+      : (explicitTask ?? activeTodoTaskRef.current);
     todoFileAtListRootRef.current = false;
     const target = workspaceRef.current;
     const provider = activeTodoProvider();
@@ -1156,9 +1161,9 @@ function App() {
     }
   };
 
-  const handleDeleteTodoFile = async (relPath: string) => {
+  const handleDeleteTodoFile = async (relPath: string, explicitList?: TodoList) => {
     if (closingRef.current) return;
-    const list = activeTodoListRef.current;
+    const list = explicitList ?? activeTodoListRef.current ?? sidebarListRef.current;
     if (!list) return;
     const target = workspaceRef.current;
     const provider = activeTodoProvider();
@@ -1655,6 +1660,9 @@ function App() {
       case "toggle-todos":
         void toggleTodosScratch();
         break;
+      case "toggle-todo-sidebar":
+        toggleTodoSidebar();
+        break;
       case "toggle-cloud":
         pressCloud();
         break;
@@ -1851,7 +1859,7 @@ function App() {
         !active ||
         active === document.body ||
         !active.closest(
-          ".editor, .palette, .cm-panels, .output, .preview, .config-bar, .todo-bar, .todo-sidebar",
+          ".editor, .palette, .cm-panels, .output, .preview, .config-bar, .todo-sidebar",
         )
       ) {
         editor.current?.focus();
@@ -2554,8 +2562,7 @@ function App() {
     kind === workspace && shownFilePath && !todoContext ? fileName(shownFilePath) : undefined;
   const settingsShortcut = kbBadge("settings.open");
 
-  const headerMode =
-    inConfig && activeConfigPath ? "config" : activeTodoList && todoContext ? "todo" : undefined;
+  const headerMode = inConfig && activeConfigPath ? "config" : undefined;
   const sidebarVisible = !inConfig && todoSidebarOpen;
   const saveStatusText =
     cloudBusy && workspace === "cloud"
@@ -2618,39 +2625,20 @@ function App() {
           </button>
         </div>
       )}
-      {!inConfig && activeTodoList && todoContext && (
-        <TodoBar
-          list={activeTodoList}
-          activeTask={activeTodoTask}
-          activeRelPath={todoContext.relPath}
-          dirtyRelPaths={dirtyRelPaths}
-          hasCloud={cloud !== "off"}
-          sidebarOpen={todoSidebarOpen}
-          toggleShortcut={kbBadge("todos.toggle")}
-          onToggleSidebar={toggleTodoSidebar}
-          onToggleTaskDone={(task) => void handleToggleTodoDone(task, activeTodoList)}
-          onOpenRelPath={openTodoRelPath}
-          onOpenTodoSwitcher={() => openPalette("todos")}
-          onNewTask={() => openPalette("create-todo-task")}
-          onNewFile={() => {
-            pendingFileListRef.current = activeTodoList;
-            todoFileAtListRootRef.current = false;
-            openPalette("create-todo-file");
-          }}
-          onDeleteTask={(task) => void handleDeleteTodoTask(task, activeTodoList)}
-          onDeleteFile={(relPath) => void handleDeleteTodoFile(relPath)}
-          onExitTodo={exitTodoView}
-        />
-      )}
       {sidebarVisible && (
         <TodoSidebar
           list={sidebarList}
           lists={todoLists}
           loading={todoLoading}
-          showShortcuts={!!activeTodoList}
+          inTodoView={!!activeTodoList}
+          showShortcuts={!!activeTodoList && activeTodoList.name === sidebarList?.name}
           activeTask={activeTodoList?.name === sidebarList?.name ? activeTodoTask : undefined}
           activeRelPath={todoContext?.relPath}
           dirtyRelPaths={dirtyRelPaths}
+          toggleShortcut={kbBadge("todos.toggle")}
+          sidebarShortcut={kbBadge("todos.toggleSidebar")}
+          openTodosShortcut={kbBadge("todos.open")}
+          toggleDoneShortcut={kbBadge("todos.toggleDone")}
           onSelectList={(name) => {
             setSelectedSidebarList(name);
             if (activeTodoList && name !== activeTodoList.name) {
@@ -2659,15 +2647,25 @@ function App() {
             }
           }}
           onCreateList={(name) => void handleCreateTodoList(name, !!activeTodoList)}
+          onOpenTodoSwitcher={() => openPalette("todos")}
           onToggleTaskDone={(list, task) => void handleToggleTodoDone(task, list)}
           onOpenRelPath={openTodoRelPath}
           onQuickAddTask={(list, name) => void handleCreateTodoTask(name, list, !!activeTodoList)}
           onDeleteTask={(list, task) => void handleDeleteTodoTask(task, list)}
+          onNewTaskFile={(list, task) => {
+            pendingFileListRef.current = list;
+            pendingFileTaskRef.current = task;
+            todoFileAtListRootRef.current = false;
+            openPalette("create-todo-file");
+          }}
           onNewListFile={(list) => {
             pendingFileListRef.current = list;
+            pendingFileTaskRef.current = undefined;
             todoFileAtListRootRef.current = true;
             openPalette("create-todo-file");
           }}
+          onDeleteFile={(list, relPath) => void handleDeleteTodoFile(relPath, list)}
+          onExitTodo={exitTodoView}
           onClose={() => {
             sidebarUserToggledRef.current = false;
             setTodoSidebarOpen(false);
@@ -2830,7 +2828,11 @@ function App() {
             pendingFileListRef.current?.name ??
             (todoSidebarOpen ? sidebarList?.name : undefined)
           }
-          activeTodoTaskName={activeTodoTask?.name}
+          activeTodoTaskName={
+            todoFileAtListRootRef.current
+              ? undefined
+              : (pendingFileTaskRef.current?.name ?? activeTodoTask?.name)
+          }
           onSelectFile={(filename) => {
             setPaletteMode(null);
             void switchTo(
@@ -2872,6 +2874,9 @@ function App() {
             void handleRenameTodoTask(newName);
           }}
           onClose={() => {
+            pendingFileListRef.current = undefined;
+            pendingFileTaskRef.current = undefined;
+            todoFileAtListRootRef.current = false;
             setPaletteMode(null);
             editor.current?.focus();
           }}

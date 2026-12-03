@@ -6,22 +6,31 @@ type TodoSidebarProps = {
   list?: TodoList;
   lists: readonly TodoList[];
   loading?: boolean;
+  inTodoView?: boolean;
   showShortcuts?: boolean;
   activeTask?: TodoTask;
   activeRelPath?: string;
   dirtyRelPaths: ReadonlySet<string>;
+  toggleShortcut?: string;
+  sidebarShortcut?: string;
+  openTodosShortcut?: string;
+  toggleDoneShortcut?: string;
   onSelectList: (listName: string) => void;
   onCreateList: (listName: string) => void;
+  onOpenTodoSwitcher: () => void;
   onToggleTaskDone: (list: TodoList, task: TodoTask) => void;
   onOpenRelPath: (relPath: string) => void;
   onQuickAddTask: (list: TodoList, taskName: string) => void;
   onDeleteTask: (list: TodoList, task: TodoTask) => void;
+  onNewTaskFile: (list: TodoList, task: TodoTask) => void;
   onNewListFile: (list: TodoList) => void;
+  onDeleteFile: (list: TodoList, relPath: string) => void;
+  onExitTodo: () => void;
   onClose: () => void;
 };
 
 /**
- * Simple, interactive left checklist sidebar for todos.
+ * Unified left checklist sidebar for todos.
  * Works both inside a todo list and alongside any scratch file, synced directly
  * with `- [ ]` / `- [x]` checkboxes inside `<list>.md`.
  */
@@ -29,17 +38,26 @@ export function TodoSidebar({
   list,
   lists,
   loading = false,
+  inTodoView = false,
   showShortcuts = false,
   activeTask,
   activeRelPath,
   dirtyRelPaths,
+  toggleShortcut,
+  sidebarShortcut,
+  openTodosShortcut,
+  toggleDoneShortcut,
   onSelectList,
   onCreateList,
+  onOpenTodoSwitcher,
   onToggleTaskDone,
   onOpenRelPath,
   onQuickAddTask,
   onDeleteTask,
+  onNewTaskFile,
   onNewListFile,
+  onDeleteFile,
+  onExitTodo,
   onClose,
 }: TodoSidebarProps) {
   const [newTaskName, setNewTaskName] = useState("");
@@ -48,6 +66,7 @@ export function TodoSidebar({
   const doneCount = list ? list.tasks.filter((t) => t.done).length : 0;
   const totalCount = list ? list.tasks.length : 0;
   const allDone = totalCount > 0 && doneCount === totalCount;
+  const hasMultipleLists = lists.length > 1;
 
   const submitNewTask = (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,13 +85,22 @@ export function TodoSidebar({
     onCreateList(trimmed);
   };
 
+  const switcherTitle = openTodosShortcut
+    ? `Switch or create todo list (${openTodosShortcut})`
+    : "Switch or create todo list";
+  const exitTitle = toggleShortcut ? `Back to scratch (${toggleShortcut})` : "Back to scratch file";
+  const closeTitle = sidebarShortcut
+    ? `Hide checklist sidebar (${sidebarShortcut})`
+    : "Hide checklist sidebar";
+  const doneTooltipSuffix = toggleDoneShortcut ? ` (${toggleDoneShortcut} when open)` : "";
+
   return (
     <aside
       className="todo-sidebar"
       aria-label={list ? `Checklist for ${list.name}` : "Todo checklist"}
     >
       <header className="todo-sidebar-header">
-        {list ? (
+        {list && !hasMultipleLists ? (
           <button
             type="button"
             className={
@@ -96,10 +124,32 @@ export function TodoSidebar({
             {doneCount}/{totalCount}
           </span>
         )}
+        {list && !hasMultipleLists && (
+          <button
+            type="button"
+            className="todo-text-action"
+            title={switcherTitle}
+            aria-label="Switch or create todo list"
+            onClick={onOpenTodoSwitcher}
+          >
+            lists
+          </button>
+        )}
+        {inTodoView && (
+          <button
+            type="button"
+            className="todo-icon-action"
+            title={exitTitle}
+            aria-label="Back to scratch file"
+            onClick={onExitTodo}
+          >
+            ↩
+          </button>
+        )}
         <button
           type="button"
           className="todo-icon-action"
-          title="Hide checklist sidebar (⌥B)"
+          title={closeTitle}
           aria-label="Hide checklist sidebar"
           onClick={onClose}
         >
@@ -107,7 +157,7 @@ export function TodoSidebar({
         </button>
       </header>
 
-      {lists.length > 1 && (
+      {hasMultipleLists && (
         <div className="todo-sidebar-lists" role="tablist" aria-label="Todo lists">
           {lists.map((item) => {
             const selected = item.name === list?.name;
@@ -118,13 +168,22 @@ export function TodoSidebar({
                 role="tab"
                 aria-selected={selected}
                 className={selected ? "todo-sidebar-list-pill active" : "todo-sidebar-list-pill"}
-                title={`Show ${item.name} in sidebar`}
-                onClick={() => onSelectList(item.name)}
+                title={selected ? `Open ${fileName(item.mainFile)}` : `Switch to ${item.name}`}
+                onClick={() => (selected ? onOpenRelPath(item.mainFile) : onSelectList(item.name))}
               >
                 {item.name}
               </button>
             );
           })}
+          <button
+            type="button"
+            className="todo-icon-action"
+            title={switcherTitle}
+            aria-label="Switch or create todo list"
+            onClick={onOpenTodoSwitcher}
+          >
+            +
+          </button>
         </div>
       )}
 
@@ -161,6 +220,7 @@ export function TodoSidebar({
               {list.tasks.map((task, idx) => {
                 const active = activeTask?.name === task.name;
                 const shortcutNum = showShortcuts && idx < 9 ? idx + 1 : undefined;
+                const taskMainDirty = dirtyRelPaths.has(task.mainFile);
                 const extraFiles = task.files.filter((f) => f !== task.mainFile);
                 return (
                   <li
@@ -183,7 +243,9 @@ export function TodoSidebar({
                         aria-label={`Mark ${task.name} ${task.done ? "not done" : "done"}`}
                         className={task.done ? "todo-checkbox checked" : "todo-checkbox"}
                         title={
-                          task.done ? "Mark undone (⌥D when open)" : "Mark done (⌥D when open)"
+                          task.done
+                            ? `Mark undone${doneTooltipSuffix}`
+                            : `Mark done${doneTooltipSuffix}`
                         }
                         onClick={(e) => {
                           e.stopPropagation();
@@ -201,7 +263,20 @@ export function TodoSidebar({
                         {shortcutNum !== undefined && (
                           <span className="todo-task-num">{shortcutNum}</span>
                         )}
+                        {taskMainDirty && <span className="todo-tab-dirty" title="Unsaved edits" />}
                         <span className="todo-check-name">{task.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="todo-row-add"
+                        aria-label={`Add file in ${task.name}`}
+                        title={`Add file in ${task.name}/`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onNewTaskFile(list, task);
+                        }}
+                      >
+                        +
                       </button>
                       <button
                         type="button"
@@ -221,8 +296,9 @@ export function TodoSidebar({
                         {extraFiles.map((relPath) => {
                           const fileActive = relPath === activeRelPath;
                           const dirty = dirtyRelPaths.has(relPath);
+                          const name = fileName(relPath);
                           return (
-                            <li key={relPath}>
+                            <li key={relPath} className="todo-file-row">
                               <button
                                 type="button"
                                 className={
@@ -231,8 +307,20 @@ export function TodoSidebar({
                                 title={relPath}
                                 onClick={() => onOpenRelPath(relPath)}
                               >
-                                {dirty && <span className="todo-tab-dirty" />}
-                                <span>{fileName(relPath)}</span>
+                                {dirty && <span className="todo-tab-dirty" title="Unsaved edits" />}
+                                <span className="todo-subfile-name">{name}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="todo-pill-del"
+                                aria-label={`Delete ${name}`}
+                                title={`Delete "${name}"`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteFile(list, relPath);
+                                }}
+                              >
+                                ×
                               </button>
                             </li>
                           );
@@ -283,17 +371,33 @@ export function TodoSidebar({
             {list.files.map((relPath) => {
               const active = relPath === activeRelPath;
               const dirty = dirtyRelPaths.has(relPath);
+              const isPrimary = relPath === list.mainFile;
+              const name = fileName(relPath);
               return (
-                <li key={relPath}>
+                <li key={relPath} className="todo-file-row">
                   <button
                     type="button"
                     className={active ? "todo-subfile-btn active" : "todo-subfile-btn"}
                     title={relPath}
                     onClick={() => onOpenRelPath(relPath)}
                   >
-                    {dirty && <span className="todo-tab-dirty" />}
-                    <span>{fileName(relPath)}</span>
+                    {dirty && <span className="todo-tab-dirty" title="Unsaved edits" />}
+                    <span className="todo-subfile-name">{name}</span>
                   </button>
+                  {!isPrimary && (
+                    <button
+                      type="button"
+                      className="todo-pill-del"
+                      aria-label={`Delete ${name}`}
+                      title={`Delete "${name}"`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteFile(list, relPath);
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
                 </li>
               );
             })}

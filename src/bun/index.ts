@@ -1045,6 +1045,7 @@ const MENU_ACTIONS = new Set<MenuAction>([
   "open-keybindings",
   "open-todos",
   "toggle-todos",
+  "toggle-todo-sidebar",
   "toggle-cloud",
   "toggle-preview",
   "toggle-word-wrap",
@@ -1088,6 +1089,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
       submenu: [
         menuItem("Switch File…", "open-palette", kb["file.switch"]),
         menuItem("Toggle Todos / Scratch", "toggle-todos", kb["todos.toggle"]),
+        menuItem("Toggle Todo Sidebar", "toggle-todo-sidebar", kb["todos.toggleSidebar"]),
         menuItem("Todos…", "open-todos", kb["todos.open"]),
         menuItem("Command Palette…", "open-commands", kb["palette.commands"]),
         menuItem("Go to Symbol…", "open-symbols", kb["palette.symbols"]),

@@ -53,7 +53,7 @@ export default {
   app: {
     name: appCheck ? "panqe-check" : "panqe",
     identifier: appCheck ? `dev.pk.panqe.check.${checkId}` : "dev.pk.panqe",
-    version: "0.3.2",
+    version: "0.3.3",
   },
   build: {
     mainProcess: "bun",
@@ -95,4 +95,9 @@ export default {
       bundleCEF: false,
     },
   },
+  ...(!appCheck && {
+    release: {
+      baseUrl: "https://github.com/panukettu/panqe/releases/latest/download",
+    },
+  }),
 } satisfies ElectrobunConfig;

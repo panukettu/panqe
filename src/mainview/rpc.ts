@@ -8,6 +8,7 @@ import type {
   RunExit,
   RunOutput,
   SettingsState,
+  UpdateState,
 } from "../shared/types";
 
 /** A set of listeners; `on` returns the matching unsubscribe. */
@@ -30,6 +31,7 @@ const cloud = channel<CloudState>();
 const cloudChanged = channel<CloudChange>();
 const runOutput = channel<RunOutput>();
 const runExit = channel<RunExit>();
+const update = channel<UpdateState>();
 
 /** The main process asks to switch to or from settings.json (app menu "Settings…"). */
 export const onToggleSettings = toggleSettings.on;
@@ -46,6 +48,8 @@ export const onCloudChanged = cloudChanged.on;
 /** A chunk of the current run's output, and how it ended. */
 export const onRunOutput = runOutput.on;
 export const onRunExit = runExit.on;
+/** App auto-update status changed. */
+export const onUpdate = update.on;
 
 let prepareClose: (() => Promise<boolean>) | undefined;
 export const onPrepareClose = (handler: () => Promise<boolean>) => {
@@ -73,6 +77,7 @@ export const rpc = Electroview.defineRPC<AppRPC>({
       cloudChanged: (change) => cloudChanged.emit(change),
       runOutput: (chunk) => runOutput.emit(chunk),
       runExit: (exit) => runExit.emit(exit),
+      update: (state) => update.emit(state),
     },
   },
 });

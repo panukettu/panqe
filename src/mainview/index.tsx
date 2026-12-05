@@ -39,6 +39,7 @@ import type {
   Opened,
   Settings,
   ThemeId,
+  UpdateState,
   Workspace,
 } from "../shared/types";
 import { copyText } from "./clipboard";
@@ -55,6 +56,7 @@ import {
   onPrepareClose,
   onSettings,
   onToggleSettings,
+  onUpdate,
   rpc,
 } from "./rpc";
 import { createSaver } from "./saver";
@@ -191,6 +193,8 @@ function App() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [error, setError] = useState<string>();
   const [toast, setToast] = useState<string>();
+  const [updateState, setUpdateState] = useState<UpdateState>();
+  const [updateDismissed, setUpdateDismissed] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [selectionStats, setSelectionStats] = useState<string>();
   const [jumpStatus, setJumpStatus] = useState<JumpStatus | null>(null);
@@ -1710,6 +1714,31 @@ function App() {
       case "zoom-reset":
         applyZoom("reset");
         break;
+      case "check-updates":
+        void checkForAppUpdates();
+        break;
+    }
+  };
+
+  const checkForAppUpdates = async () => {
+    try {
+      const next = await rpc.request.checkForUpdates(
+        { manual: true },
+        { maxRequestTime: Infinity },
+      );
+      setUpdateState(next);
+      if (next.phase === "ready") setUpdateDismissed(false);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const installAppUpdate = async () => {
+    try {
+      const res = await rpc.request.installUpdate({}, { maxRequestTime: Infinity });
+      if (!res.applied && res.error) setError(res.error);
+    } catch (err) {
+      setError(errorMessage(err));
     }
   };
 
@@ -1934,6 +1963,21 @@ function App() {
       setPendingCloudChange(undefined);
       rpc.send.cloudLoaded({ path, md5 });
     });
+    const stopUpdate = onUpdate((next) => {
+      setUpdateState(next);
+      if (next.phase === "ready") {
+        setUpdateDismissed(false);
+        return;
+      }
+      if (next.phase === "applying") {
+        flash(next.message ?? "Restarting to install update…");
+        return;
+      }
+      if (next.manual) {
+        if (next.phase === "error" && next.error) setError(next.error);
+        else if (next.message) flash(next.message);
+      }
+    });
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", autoSave);
     window.addEventListener("pagehide", autoSave);
@@ -1952,6 +1996,7 @@ function App() {
       stopKeybindings();
       stopCloud();
       stopCloudChanged();
+      stopUpdate();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", autoSave);
       window.removeEventListener("pagehide", autoSave);
@@ -2456,6 +2501,31 @@ function App() {
         editor.current?.focus();
       },
     },
+    ...(updateState?.phase === "ready"
+      ? [
+          {
+            id: "app:install-update",
+            label: updateState.version
+              ? `app: restart to update (v${updateState.version})`
+              : "app: restart to update",
+            keywords: "upgrade install release version",
+            run: () => {
+              setPaletteMode(null);
+              void installAppUpdate();
+            },
+          },
+        ]
+      : []),
+    {
+      id: "app:check-updates",
+      label: "app: check for updates",
+      keywords: "upgrade release version download",
+      run: () => {
+        setPaletteMode(null);
+        void checkForAppUpdates();
+        editor.current?.focus();
+      },
+    },
     {
       id: "edit:sort-lines-asc",
       label: "edit: sort lines ascending",
@@ -2757,9 +2827,29 @@ function App() {
           {toast}
         </p>
       )}
-      {!error && !jumpStatus && !toast && selectionStats && (
-        <p className="stats">{selectionStats}</p>
+      {!error && !jumpStatus && !toast && updateState?.phase === "ready" && !updateDismissed && (
+        <div className="notice update-banner" role="status">
+          <span className="notice-text">
+            {updateState.version ? `Update v${updateState.version} ready` : "Update ready"}
+          </span>
+          <button type="button" className="notice-action" onClick={() => void installAppUpdate()}>
+            Restart to update
+          </button>
+          <button
+            type="button"
+            className="notice-dismiss"
+            aria-label="Dismiss update notice"
+            onClick={() => setUpdateDismissed(true)}
+          >
+            ×
+          </button>
+        </div>
       )}
+      {!error &&
+        !jumpStatus &&
+        !toast &&
+        !(updateState?.phase === "ready" && !updateDismissed) &&
+        selectionStats && <p className="stats">{selectionStats}</p>}
       {cloud !== "off" && (
         <button
           disabled={closing}

@@ -18,6 +18,7 @@
   "runOnSave": "outputOpen",
   "toggleShortcut": "Shift+Ctrl+Opt+Cmd+<",
   "fullFrameRate": true,
+  "autoUpdate": true,
   "editor": {
     "fontFamily": "Erisevka, ui-monospace, monospace",
     "fontSize": 13,

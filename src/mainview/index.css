@@ -1000,6 +1000,9 @@ body {
   padding: 0 4px;
   color: var(--muted);
 }
+.update-banner {
+  color: var(--fg);
+}
 
 /* Quiet feedback toast (Copy All, Format JSON) and selection counter: zero chrome when idle. */
 .toast,

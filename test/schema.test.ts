@@ -48,6 +48,7 @@ describe("configuration JSON schemas", () => {
     expect(props.runShortcut.default).toBe(DEFAULT_SETTINGS.runShortcut);
     expect(props.toggleShortcut.default).toBe(DEFAULT_SETTINGS.toggleShortcut);
     expect(props.fullFrameRate.default).toBe(DEFAULT_SETTINGS.fullFrameRate);
+    expect(props.autoUpdate.default).toBe(DEFAULT_SETTINGS.autoUpdate);
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS.editor)) {
       if (key === "padding") continue;
       const prop = editorProps[key as keyof typeof editorProps];

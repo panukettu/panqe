@@ -1,6 +1,12 @@
 import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Utils } from "electrobun/main";
+import Electrobun, {
+  ApplicationMenu,
+  BrowserView,
+  BrowserWindow,
+  Updater,
+  Utils,
+} from "electrobun/main";
 import {
   CLOUD_ROOT,
   cloudChangedNotice,
@@ -80,6 +86,7 @@ import {
   updateThemeSetting,
 } from "./store";
 import { loadWindowFrame, saveWindowFrame } from "./window-state";
+import { createAppUpdater } from "./updater";
 
 const home = Utils.paths.home;
 const settingsFile = settingsPath(process.env, home, Utils.paths.userData);
@@ -874,6 +881,8 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         // The first open comes from the loaded page, so the WKWebView exists by now.
         applyFrameRate(now.settings.fullFrameRate);
         applyWindowOptions(now.settings);
+        appUpdater.setAutoUpdate(now.settings.autoUpdate);
+        if (appUpdater.state().phase === "ready") rpc.send.update(appUpdater.state());
         let opened: Opened;
         if (kind === "settings") {
           opened = {
@@ -949,6 +958,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             state = applySettingsText(content, (await loadState()).settings, home);
             applyFrameRate(state.settings.fullFrameRate);
             applyWindowOptions(state.settings);
+            appUpdater.setAutoUpdate(state.settings.autoUpdate);
             rpc.send.settings(state);
             // Re-evaluate keybindings in case legacy settings shortcuts changed and keybindings.json doesn't override them.
             keybindingsState = await readKeybindings(keybindingsFile, state.settings);
@@ -1000,6 +1010,8 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         if (path !== doc?.path) throw new Error(`Not the open document: ${path}`);
         await runner.runAll(id, path, blocks, doc.kind === "local");
       },
+      checkForUpdates: ({ manual }) => appUpdater.check({ manual: !!manual }),
+      installUpdate: () => appUpdater.install(),
     },
     messages: {
       retainDocuments: ({ paths }) => {
@@ -1061,6 +1073,7 @@ const MENU_ACTIONS = new Set<MenuAction>([
   "zoom-in",
   "zoom-out",
   "zoom-reset",
+  "check-updates",
 ]);
 
 const menuItem = (label: string, action: string, shortcut?: string) => {
@@ -1074,6 +1087,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
       label: "panqe",
       submenu: [
         { role: "about", label: "About panqe" },
+        menuItem("Check for Updates…", "check-updates"),
         { type: "separator" },
         menuItem("Settings…", "open-settings", kb["settings.open"]),
         menuItem("Keybindings…", "open-keybindings"),
@@ -1183,40 +1197,42 @@ const scheduleFrameSave = () => {
 win.on("resize", scheduleFrameSave);
 win.on("move", scheduleFrameSave);
 
-const closeGuard = createCloseGuard({
-  prepare: async () => {
-    // Allow immediate close if the webview hasn't finished booting yet.
-    if (!webviewReady) {
-      await runner.shutdown();
-      return true;
-    }
-    const allow = await new Promise<boolean>((resolve, reject) => {
-      let settled = false;
-      const watchdog = setInterval(() => {
-        if (settled || closePromptActive || inFlightSaves > 0) return;
+const prepareForClose = async (): Promise<boolean> => {
+  // Allow immediate close if the webview hasn't finished booting yet.
+  if (!webviewReady) {
+    await runner.shutdown();
+    return true;
+  }
+  const allow = await new Promise<boolean>((resolve, reject) => {
+    let settled = false;
+    const watchdog = setInterval(() => {
+      if (settled || closePromptActive || inFlightSaves > 0) return;
+      settled = true;
+      clearInterval(watchdog);
+      // Webview did not respond or start saving/prompting within 5s (frozen/crashed).
+      resolve(true);
+    }, 5000);
+    rpc.request
+      .prepareClose({}, { maxRequestTime: Infinity })
+      .then((result) => {
+        if (settled) return;
         settled = true;
         clearInterval(watchdog);
-        // Webview did not respond or start saving/prompting within 5s (frozen/crashed).
-        resolve(true);
-      }, 5000);
-      rpc.request
-        .prepareClose({}, { maxRequestTime: Infinity })
-        .then((result) => {
-          if (settled) return;
-          settled = true;
-          clearInterval(watchdog);
-          resolve(result);
-        })
-        .catch((err) => {
-          if (settled) return;
-          settled = true;
-          clearInterval(watchdog);
-          reject(err);
-        });
-    });
-    if (allow) await runner.shutdown();
-    return allow;
-  },
+        resolve(result);
+      })
+      .catch((err) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(watchdog);
+        reject(err);
+      });
+  });
+  if (allow) await runner.shutdown();
+  return allow;
+};
+
+const closeGuard = createCloseGuard({
+  prepare: prepareForClose,
   close: () => {
     persistWindowFrame();
     runner.stop();
@@ -1232,6 +1248,22 @@ const closeGuard = createCloseGuard({
     });
   },
 });
+
+const appUpdater = createAppUpdater(Updater, {
+  onState: (next) => {
+    if (webviewReady) rpc.send.update(next);
+  },
+  prepareApply: async () => {
+    const allow = await prepareForClose();
+    if (allow) persistWindowFrame();
+    return allow;
+  },
+  approveQuit: (approved) => {
+    if (approved) closeGuard.approve();
+    else closeGuard.reset();
+  },
+});
+process.on("exit", () => appUpdater.stop());
 type QuitEvent = ReturnType<typeof Electrobun.events.events.app.beforeQuit>;
 type CloseEvent = ReturnType<typeof Electrobun.events.events.window.willClose>;
 Electrobun.events.on("before-quit", (event: QuitEvent) => {

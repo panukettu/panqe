@@ -170,6 +170,8 @@ export type Settings = {
    * the smooth caret choppier than in VS Code. Uses more power while animating.
    */
   fullFrameRate: boolean;
+  /** Automatically check for and download panqe updates in the background. */
+  autoUpdate: boolean;
   /** Keep the scratchbook window floating above other windows. */
   alwaysOnTop?: boolean;
   /** Show panqe on whichever macOS Space is active when toggled. */
@@ -259,6 +261,25 @@ export type CloudChange = { path: string; md5: string; content: string };
 
 export type CloseChoice = "save" | "discard" | "cancel";
 
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "downloading"
+  | "ready"
+  | "applying"
+  | "up-to-date"
+  | "error";
+
+export type UpdateState = {
+  phase: UpdatePhase;
+  currentVersion: string;
+  version?: string;
+  message?: string;
+  error?: string;
+  /** True when triggered explicitly by the user (menu / command palette). */
+  manual?: boolean;
+};
+
 export type CheckResult = {
   ok: boolean;
   diagnostics: string;
@@ -290,7 +311,8 @@ export type MenuAction =
   | "next-placeholder"
   | "zoom-in"
   | "zoom-out"
-  | "zoom-reset";
+  | "zoom-reset"
+  | "check-updates";
 
 export type RunnableBlockInput = {
   code: string;
@@ -431,6 +453,10 @@ export type AppRPC = {
         params: { id: number; path: string; blocks: RunnableBlockInput[] };
         response: void;
       };
+      /** Check for app updates (and download automatically when available). */
+      checkForUpdates: { params: { manual?: boolean }; response: UpdateState };
+      /** Prepare unsaved changes, apply the downloaded update, and restart panqe. */
+      installUpdate: { params: {}; response: { applied: boolean; error?: string } };
     };
     messages: {
       /** Webview console errors, printed by the main process. */
@@ -474,6 +500,8 @@ export type AppRPC = {
       cloudChanged: CloudChange;
       runOutput: RunOutput;
       runExit: RunExit;
+      /** App auto-update state changed (checking, downloading, ready, up-to-date, error). */
+      update: UpdateState;
     };
   }>;
 };

@@ -8,7 +8,7 @@ a quick editor with gdrive/r2 sync
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.2` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.3` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 
@@ -125,6 +125,7 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 - **Template placeholders (`{{name}}`):** subtly highlighted in Markdown and plaintext; press `Cmd+Shift+]` / `Cmd+Shift+[` (or `Alt+Tab` / `Alt+Shift+Tab`) to jump to and select the next/previous placeholder.
 - **Prompt helpers:** `Cmd+Shift+C` copies the whole document without changing your selection (with word/char stats); `Cmd+Shift+E` wraps the selection in a fenced code block; selecting text in Markdown and typing `` ` `` wraps it in inline code.
 - **Window behavior:** window position and size persist across launches. Optional top-level settings `alwaysOnTop` (also in `Window → Toggle Float on Top`) and `allWorkspaces` let panqe float above other windows and follow you across macOS Spaces. Editing `settings.json` displays its active path on disk at the top (click to copy).
+- **Auto-updates:** stable builds check GitHub Releases in the background (`autoUpdate`, on by default) and download updates automatically, showing a quiet bottom-left **Restart to update** button when ready (respecting unsaved edits). You can also trigger a check anytime from `panqe → Check for Updates…` or `app: check for updates` in the Command Palette.
 
 ## Cloud storage (`gdrive` / `r2`)
 

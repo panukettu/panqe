@@ -52,3 +52,22 @@ test("cancel, failed saves, and failed RPCs keep the window open and permit retr
   await guard.settled();
   expect(closed).toBe(1);
 });
+
+test("approve allows synchronous quit (for auto-updater) and reset re-arms the guard", async () => {
+  let prompts = 0;
+  const guard = createCloseGuard({
+    prepare: async () => {
+      prompts++;
+      return false;
+    },
+    close: () => {},
+    onError: () => {},
+  });
+  guard.approve();
+  expect(guard.request()).toBe(true);
+  expect(prompts).toBe(0);
+  guard.reset();
+  expect(guard.request()).toBe(false);
+  await guard.settled();
+  expect(prompts).toBe(1);
+});

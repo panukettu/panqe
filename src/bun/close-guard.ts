@@ -26,6 +26,12 @@ export const createCloseGuard = (hooks: {
         });
       return false;
     },
+    approve: () => {
+      approved = true;
+    },
+    reset: () => {
+      approved = false;
+    },
     settled: () => pending ?? Promise.resolve(),
   };
 };

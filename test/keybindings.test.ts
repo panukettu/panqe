@@ -11,6 +11,7 @@ import {
 import {
   applyKeybindingsText,
   DEFAULT_KEYBINDINGS,
+  KEYBINDING_IDS,
   KEYBINDINGS_SCHEMA_URL,
   parseKeybindings,
 } from "../src/shared/keybindings";
@@ -62,23 +63,54 @@ describe("keybindings.json", () => {
     expect(overridden["window.toggle"]).toBe("");
   });
 
-  test("rejects unknown keybinding names, chords on single-stroke actions, and invalid JSON", () => {
+  test("rejects unknown keybinding names, chords on single-stroke actions, chord prefix collisions, and invalid JSON", () => {
     expect(() => parseKeybindings('{"unknown.action": "Cmd+P"}')).toThrow("isn't a known");
     expect(() => parseKeybindings('{"run.code": "Cmd+K Cmd+R"}')).toThrow("single keystroke");
     expect(() => parseKeybindings('{"run.code": 42}')).toThrow("must be a string");
+    expect(() => parseKeybindings('{"edit.deleteLine": "Cmd+K"}')).toThrow("chord prefix");
+    expect(() => parseKeybindings('{"edit.fold": "Cmd+F Cmd+1"}')).toThrow("chord prefix");
     const broken = applyKeybindingsText("{bad", DEFAULT_KEYBINDINGS);
     expect(broken.keybindings).toBe(DEFAULT_KEYBINDINGS);
     expect(broken.error).toContain("keybindings.json: not valid JSON");
   });
 
-  test("openKeybindingsFile seeds next to settings.json and readKeybindings loads it", async () => {
+  test("supports chords on all edit.* commands including folding", () => {
+    const parsed = parseKeybindings(
+      JSON.stringify({
+        "edit.toggleFold": "Cmd+K F",
+        "edit.fold": "Cmd+K 1",
+        "edit.unfold": "Cmd+K 2",
+        "edit.deduplicateLines": "Cmd+K D",
+        "view.toggleFloat": "Opt+Shift+P",
+      }),
+    );
+    expect(parsed["edit.toggleFold"]).toBe("Cmd+K F");
+    expect(parsed["edit.fold"]).toBe("Cmd+K 1");
+    expect(parsed["edit.unfold"]).toBe("Cmd+K 2");
+    expect(parsed["edit.deduplicateLines"]).toBe("Cmd+K D");
+    expect(parsed["view.toggleFloat"]).toBe("Opt+Shift+P");
+  });
+
+  test("default keybindings have no conflicting shortcuts", () => {
+    const seen = new Map<string, string>();
+    for (const id of KEYBINDING_IDS) {
+      const value = DEFAULT_KEYBINDINGS[id];
+      if (!value) continue;
+      expect(seen.has(value)).toBe(false);
+      seen.set(value, id);
+    }
+  });
+
+  test("openKeybindingsFile seeds active bindings next to settings.json and readKeybindings loads it", async () => {
     const file = join(dir, "keybindings.json");
     const doc = await openKeybindingsFile(file, DEFAULT_KEYBINDINGS);
     expect(doc.kind).toBe("keybindings");
-    expect(JSON.parse(doc.content)).toEqual({
-      $schema: KEYBINDINGS_SCHEMA_URL,
-      ...DEFAULT_KEYBINDINGS,
-    });
+    const seeded = JSON.parse(doc.content) as Record<string, string>;
+    expect(seeded["$schema"]).toBe(KEYBINDINGS_SCHEMA_URL);
+    expect(seeded["edit.toggleFold"]).toBe(DEFAULT_KEYBINDINGS["edit.toggleFold"]);
+    // Unbound optional actions stay out of the fresh seed so JSON schema autocomplete offers them.
+    expect("edit.fold" in seeded).toBe(false);
+    expect("view.toggleFloat" in seeded).toBe(false);
 
     await Bun.write(file, JSON.stringify({ "run.allBlocks": "Cmd+Shift+R" }));
     const loaded = await readKeybindings(file, DEFAULT_SETTINGS);

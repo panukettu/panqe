@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/keybindings.schema.json",
   "title": "panqe keybindings",
-  "description": "Keyboard shortcuts for panqe (keybindings.json, located next to settings.json). Set any keybinding to \"\" to disable it.",
+  "description": "Keyboard shortcuts for panqe (keybindings.json, located next to settings.json). Set any keybinding to \"\" to disable it. All edit.* commands also support two-stroke chords like \"Cmd+K Cmd+L\".",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -15,15 +15,40 @@
       "default": "Shift+Ctrl+Opt+Cmd+<",
       "description": "Global macOS shortcut to show/hide panqe from any app. Empty string disables it."
     },
+    "app.checkUpdates": {
+      "type": "string",
+      "default": "",
+      "description": "Check for application updates."
+    },
+    "app.installUpdate": {
+      "type": "string",
+      "default": "",
+      "description": "Restart panqe to install a downloaded update when ready."
+    },
     "settings.open": {
       "type": "string",
       "default": "Cmd+,",
       "description": "Toggle settings.json."
     },
+    "settings.keybindings": {
+      "type": "string",
+      "default": "",
+      "description": "Toggle keybindings.json."
+    },
     "settings.theme": {
       "type": "string",
       "default": "Opt+Cmd+T",
       "description": "Open the live-preview theme switcher."
+    },
+    "file.create": {
+      "type": "string",
+      "default": "",
+      "description": "Prompt to create a new file in the active workspace."
+    },
+    "file.rename": {
+      "type": "string",
+      "default": "",
+      "description": "Prompt to rename the currently open local or cloud file."
     },
     "file.save": {
       "type": "string",
@@ -55,6 +80,21 @@
       "default": "Cmd+Shift+O",
       "description": "Open Go to Symbol / Heading outline."
     },
+    "workspace.local": {
+      "type": "string",
+      "default": "",
+      "description": "Switch to the local workspace."
+    },
+    "workspace.r2": {
+      "type": "string",
+      "default": "",
+      "description": "Switch to the Cloudflare R2 cloud workspace."
+    },
+    "workspace.gdrive": {
+      "type": "string",
+      "default": "",
+      "description": "Switch to the Google Drive cloud workspace."
+    },
     "workspace.toggleCloud": {
       "type": "string",
       "default": "Cmd+Shift+D",
@@ -79,6 +119,11 @@
       "type": "string",
       "default": "Cmd+Shift+K",
       "description": "Type-check the open JS/TS file or Markdown code blocks with bun check."
+    },
+    "run.stop": {
+      "type": "string",
+      "default": "",
+      "description": "Stop the currently running script."
     },
     "view.markdownPreview": {
       "type": "string",
@@ -105,40 +150,180 @@
       "default": "Cmd+0",
       "description": "Reset editor font size to settings.json."
     },
+    "view.toggleFloat": {
+      "type": "string",
+      "default": "",
+      "description": "Toggle floating the panqe window on top of other windows."
+    },
     "edit.toggleComment": {
       "type": "string",
       "default": "Cmd+K Cmd+C",
       "description": "Toggle line comment (supports chords like \"Cmd+K Cmd+C\")."
     },
+    "edit.toggleBlockComment": {
+      "type": "string",
+      "default": "Ctrl+Shift+A",
+      "description": "Toggle block comment around the selection (supports chords)."
+    },
+    "edit.fold": {
+      "type": "string",
+      "default": "",
+      "description": "Fold the code or heading region at the cursor (supports chords)."
+    },
+    "edit.unfold": {
+      "type": "string",
+      "default": "",
+      "description": "Unfold the code or heading region at the cursor (supports chords)."
+    },
+    "edit.toggleFold": {
+      "type": "string",
+      "default": "Cmd+K Cmd+L",
+      "description": "Toggle folding of the region at the cursor (supports chords)."
+    },
+    "edit.foldAll": {
+      "type": "string",
+      "default": "Cmd+K Cmd+0",
+      "description": "Fold all foldable regions in the document (supports chords)."
+    },
+    "edit.unfoldAll": {
+      "type": "string",
+      "default": "Cmd+K Cmd+J",
+      "description": "Unfold all folded regions in the document (supports chords)."
+    },
+    "edit.find": {
+      "type": "string",
+      "default": "Cmd+F",
+      "description": "Open the Find & Replace panel (supports chords)."
+    },
+    "edit.findNext": {
+      "type": "string",
+      "default": "Cmd+G",
+      "description": "Jump to the next search match (supports chords)."
+    },
+    "edit.findPrev": {
+      "type": "string",
+      "default": "Cmd+Shift+G",
+      "description": "Jump to the previous search match (supports chords)."
+    },
+    "edit.gotoLine": {
+      "type": "string",
+      "default": "Opt+Cmd+G",
+      "description": "Jump to a specific line number (supports chords)."
+    },
+    "edit.selectNext": {
+      "type": "string",
+      "default": "Cmd+D",
+      "description": "Select the next occurrence of the current word or selection (supports chords)."
+    },
+    "edit.selectMatches": {
+      "type": "string",
+      "default": "Cmd+Shift+L",
+      "description": "Select all occurrences of the current selection (supports chords)."
+    },
+    "edit.moveLineUp": {
+      "type": "string",
+      "default": "Opt+Up",
+      "description": "Move the current line or selection up (supports chords)."
+    },
+    "edit.moveLineDown": {
+      "type": "string",
+      "default": "Opt+Down",
+      "description": "Move the current line or selection down (supports chords)."
+    },
+    "edit.copyLineUp": {
+      "type": "string",
+      "default": "Opt+Shift+Up",
+      "description": "Duplicate the current line or selection above (supports chords)."
+    },
+    "edit.copyLineDown": {
+      "type": "string",
+      "default": "Opt+Shift+Down",
+      "description": "Duplicate the current line or selection below (supports chords)."
+    },
+    "edit.deleteLine": {
+      "type": "string",
+      "default": "",
+      "description": "Delete the current line(s) (supports chords)."
+    },
+    "edit.indent": {
+      "type": "string",
+      "default": "",
+      "description": "Indent the current line or selection (Tab also indents; supports chords)."
+    },
+    "edit.outdent": {
+      "type": "string",
+      "default": "",
+      "description": "Outdent the current line or selection (Shift+Tab also outdents; supports chords)."
+    },
+    "edit.matchingBracket": {
+      "type": "string",
+      "default": "Ctrl+M",
+      "description": "Jump to the matching bracket (supports chords)."
+    },
+    "edit.trimWhitespace": {
+      "type": "string",
+      "default": "",
+      "description": "Delete trailing whitespace across the document (supports chords)."
+    },
+    "edit.selectLine": {
+      "type": "string",
+      "default": "Cmd+L",
+      "description": "Expand selection to the current line (supports chords)."
+    },
+    "edit.selectAll": {
+      "type": "string",
+      "default": "Cmd+A",
+      "description": "Select the entire document (supports chords)."
+    },
+    "edit.undo": {
+      "type": "string",
+      "default": "Cmd+Z",
+      "description": "Undo the last edit (supports chords)."
+    },
+    "edit.redo": {
+      "type": "string",
+      "default": "Cmd+Shift+Z",
+      "description": "Redo the last undone edit (supports chords)."
+    },
     "edit.wrapCodeBlock": {
       "type": "string",
       "default": "Cmd+Shift+E",
-      "description": "Wrap selection (or insert at cursor) in a fenced code block."
+      "description": "Wrap selection (or insert at cursor) in a fenced code block (supports chords)."
     },
     "edit.nextPlaceholder": {
       "type": "string",
       "default": "Cmd+Shift+]",
-      "description": "Jump to and select the next {{placeholder}} token."
+      "description": "Jump to and select the next {{placeholder}} token (supports chords)."
     },
     "edit.prevPlaceholder": {
       "type": "string",
       "default": "Cmd+Shift+[",
-      "description": "Jump to and select the previous {{placeholder}} token."
+      "description": "Jump to and select the previous {{placeholder}} token (supports chords)."
     },
     "edit.jumpForward": {
       "type": "string",
       "default": "Cmd+J",
-      "description": "Start multi-char Vim t-style jump motion forward to the unique match."
+      "description": "Start multi-char Vim t-style jump motion forward to the unique match (supports chords)."
     },
     "edit.jumpBackward": {
       "type": "string",
       "default": "Cmd+Shift+J",
-      "description": "Start multi-char Vim t-style jump motion backward to the unique match."
+      "description": "Start multi-char Vim t-style jump motion backward to the unique match (supports chords)."
     },
     "edit.sortLines": {
       "type": "string",
       "default": "Opt+Shift+S",
-      "description": "Sort selected lines (or entire document) ascending."
+      "description": "Sort selected lines (or entire document) ascending (supports chords)."
+    },
+    "edit.sortLinesDesc": {
+      "type": "string",
+      "default": "",
+      "description": "Sort selected lines (or entire document) descending (supports chords)."
+    },
+    "edit.deduplicateLines": {
+      "type": "string",
+      "default": "",
+      "description": "Remove duplicate lines from selection (or entire document) (supports chords)."
     },
     "todos.toggle": {
       "type": "string",
@@ -164,6 +349,46 @@
       "type": "string",
       "default": "Opt+B",
       "description": "Toggle the left todo checklist sidebar when viewing a todo list."
+    },
+    "todos.createList": {
+      "type": "string",
+      "default": "",
+      "description": "Prompt to create a new todo list."
+    },
+    "todos.createFile": {
+      "type": "string",
+      "default": "",
+      "description": "Prompt to create a sibling file inside the active todo list or task."
+    },
+    "todos.overview": {
+      "type": "string",
+      "default": "",
+      "description": "Open the active todo list's overview file."
+    },
+    "todos.renameList": {
+      "type": "string",
+      "default": "",
+      "description": "Prompt to rename the active todo list."
+    },
+    "todos.renameTask": {
+      "type": "string",
+      "default": "",
+      "description": "Prompt to rename the active todo task."
+    },
+    "todos.deleteTask": {
+      "type": "string",
+      "default": "",
+      "description": "Delete the active todo task."
+    },
+    "todos.deleteFile": {
+      "type": "string",
+      "default": "",
+      "description": "Delete the current sibling file inside a todo list or task."
+    },
+    "todos.deleteList": {
+      "type": "string",
+      "default": "",
+      "description": "Delete the active todo list."
     }
   }
 }

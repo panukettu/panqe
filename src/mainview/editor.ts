@@ -28,7 +28,6 @@ import {
   foldAll,
   foldCode,
   foldGutter,
-  foldKeymap,
   indentOnInput,
   indentUnit,
   syntaxHighlighting,
@@ -66,6 +65,7 @@ import {
   highlightActiveLineGutter,
   highlightSpecialChars,
   keymap,
+  type KeyBinding,
   lineNumbers,
   MatchDecorator,
   rectangularSelection,
@@ -75,6 +75,7 @@ import {
 } from "@codemirror/view";
 import { defaultJsonSchemaRegistry, type JsonSchemaRegistry } from "../shared/json-schema";
 import type { JumpDirection } from "../shared/jump";
+import type { KeybindingId } from "../shared/keybindings";
 import { languageForPath } from "../shared/languages";
 import { deduplicateLinesText, sortLinesText } from "../shared/lines";
 import { toCodeMirrorKey } from "../shared/shortcut";
@@ -349,80 +350,173 @@ const diff = (from: string, to: string) => {
 export type EditorCommandDef = {
   id: string;
   label: string;
-  shortcut?: string;
+  keybinding: KeybindingId;
+  /** Shown in the Command Palette when `keybinding` is unbound (e.g. Tab for indent). */
+  fallbackShortcut?: string;
+  scope?: string;
+  preventDefault?: boolean;
   run: (view: EditorView) => boolean;
 };
 
-/** CodeMirror editing, search, selection, and folding actions exposed in the Command Palette. */
+/** CodeMirror editing, search, selection, and folding actions exposed in the Command Palette and keybindings.json. */
 export const EDITOR_COMMANDS: readonly EditorCommandDef[] = [
-  { id: "cm:find", label: "editor: find & replace", shortcut: "⌘F", run: openSearchPanel },
-  { id: "cm:find-next", label: "editor: find next", shortcut: "⌘G", run: findNext },
-  { id: "cm:find-prev", label: "editor: find previous", shortcut: "⇧⌘G", run: findPrevious },
-  { id: "cm:goto-line", label: "editor: go to line", shortcut: "⌥⌘G", run: gotoLine },
+  {
+    id: "cm:find",
+    label: "editor: find & replace",
+    keybinding: "edit.find",
+    scope: "editor search-panel",
+    run: openSearchPanel,
+  },
+  {
+    id: "cm:find-next",
+    label: "editor: find next",
+    keybinding: "edit.findNext",
+    scope: "editor search-panel",
+    preventDefault: true,
+    run: findNext,
+  },
+  {
+    id: "cm:find-prev",
+    label: "editor: find previous",
+    keybinding: "edit.findPrev",
+    scope: "editor search-panel",
+    preventDefault: true,
+    run: findPrevious,
+  },
+  {
+    id: "cm:goto-line",
+    label: "editor: go to line",
+    keybinding: "edit.gotoLine",
+    run: gotoLine,
+  },
   {
     id: "cm:select-next",
     label: "editor: select next occurrence",
-    shortcut: "⌘D",
+    keybinding: "edit.selectNext",
+    preventDefault: true,
     run: selectNextOccurrence,
   },
   {
     id: "cm:select-matches",
     label: "editor: select all occurrences",
-    shortcut: "⇧⌘L",
+    keybinding: "edit.selectMatches",
     run: selectSelectionMatches,
   },
   {
     id: "cm:toggle-comment",
     label: "editor: toggle line comment",
-    shortcut: "⌘K ⌘C",
+    keybinding: "edit.toggleComment",
     run: toggleComment,
   },
   {
     id: "cm:toggle-block-comment",
     label: "editor: toggle block comment",
-    shortcut: "⌥⇧A",
+    keybinding: "edit.toggleBlockComment",
     run: toggleBlockComment,
   },
-  { id: "cm:fold", label: "editor: fold region", shortcut: "⌥⌘[", run: foldCode },
-  { id: "cm:unfold", label: "editor: unfold region", shortcut: "⌥⌘]", run: unfoldCode },
-  { id: "cm:toggle-fold", label: "editor: toggle fold", run: toggleFold },
-  { id: "cm:fold-all", label: "editor: fold all", shortcut: "⌃⌥[", run: foldAll },
-  { id: "cm:unfold-all", label: "editor: unfold all", shortcut: "⌃⌥]", run: unfoldAll },
-  { id: "cm:move-line-up", label: "editor: move line up", shortcut: "⌥↑", run: moveLineUp },
-  { id: "cm:move-line-down", label: "editor: move line down", shortcut: "⌥↓", run: moveLineDown },
+  { id: "cm:fold", label: "editor: fold region", keybinding: "edit.fold", run: foldCode },
+  { id: "cm:unfold", label: "editor: unfold region", keybinding: "edit.unfold", run: unfoldCode },
+  {
+    id: "cm:toggle-fold",
+    label: "editor: toggle fold",
+    keybinding: "edit.toggleFold",
+    run: toggleFold,
+  },
+  { id: "cm:fold-all", label: "editor: fold all", keybinding: "edit.foldAll", run: foldAll },
+  {
+    id: "cm:unfold-all",
+    label: "editor: unfold all",
+    keybinding: "edit.unfoldAll",
+    run: unfoldAll,
+  },
+  {
+    id: "cm:move-line-up",
+    label: "editor: move line up",
+    keybinding: "edit.moveLineUp",
+    run: moveLineUp,
+  },
+  {
+    id: "cm:move-line-down",
+    label: "editor: move line down",
+    keybinding: "edit.moveLineDown",
+    run: moveLineDown,
+  },
   {
     id: "cm:copy-line-up",
     label: "editor: duplicate line up",
-    shortcut: "⌥⇧↑",
+    keybinding: "edit.copyLineUp",
     run: copyLineUp,
   },
   {
     id: "cm:copy-line-down",
     label: "editor: duplicate line down",
-    shortcut: "⌥⇧↓",
+    keybinding: "edit.copyLineDown",
     run: copyLineDown,
   },
-  { id: "cm:delete-line", label: "editor: delete line", run: deleteLine },
-  { id: "cm:indent", label: "editor: indent line", shortcut: "⇥", run: indentMore },
-  { id: "cm:outdent", label: "editor: outdent line", shortcut: "⇧⇥", run: indentLess },
+  {
+    id: "cm:delete-line",
+    label: "editor: delete line",
+    keybinding: "edit.deleteLine",
+    run: deleteLine,
+  },
+  {
+    id: "cm:indent",
+    label: "editor: indent line",
+    keybinding: "edit.indent",
+    fallbackShortcut: "⇥",
+    run: indentMore,
+  },
+  {
+    id: "cm:outdent",
+    label: "editor: outdent line",
+    keybinding: "edit.outdent",
+    fallbackShortcut: "⇧⇥",
+    run: indentLess,
+  },
   {
     id: "cm:matching-bracket",
     label: "editor: jump to matching bracket",
-    shortcut: "⌃M",
+    keybinding: "edit.matchingBracket",
     run: cursorMatchingBracket,
   },
   {
     id: "cm:trim-whitespace",
     label: "editor: delete trailing whitespace",
+    keybinding: "edit.trimWhitespace",
     run: deleteTrailingWhitespace,
   },
-  { id: "cm:select-line", label: "editor: select line", shortcut: "⌘L", run: selectLine },
-  { id: "cm:select-all", label: "editor: select all", shortcut: "⌘A", run: selectAll },
-  { id: "cm:undo", label: "editor: undo", shortcut: "⌘Z", run: undo },
-  { id: "cm:redo", label: "editor: redo", shortcut: "⇧⌘Z", run: redo },
+  {
+    id: "cm:select-line",
+    label: "editor: select line",
+    keybinding: "edit.selectLine",
+    run: selectLine,
+  },
+  {
+    id: "cm:select-all",
+    label: "editor: select all",
+    keybinding: "edit.selectAll",
+    run: selectAll,
+  },
+  {
+    id: "cm:undo",
+    label: "editor: undo",
+    keybinding: "edit.undo",
+    preventDefault: true,
+    run: undo,
+  },
+  {
+    id: "cm:redo",
+    label: "editor: redo",
+    keybinding: "edit.redo",
+    preventDefault: true,
+    run: redo,
+  },
 ];
 
 const EDITOR_COMMAND_MAP = new Map(EDITOR_COMMANDS.map((cmd) => [cmd.id, cmd.run]));
+const MANAGED_CM_COMMANDS = new Set<unknown>(EDITOR_COMMANDS.map((cmd) => cmd.run));
+const filterManagedKeymap = (bindings: readonly KeyBinding[]): KeyBinding[] =>
+  bindings.filter((binding) => !MANAGED_CM_COMMANDS.has(binding.run));
 
 export type ScratchEditor = {
   /** Show another file; one it showed before keeps its unsaved text and undo history. */
@@ -566,60 +660,66 @@ export const createEditor = async (
   };
 
   const buildKeymapExtension = (kb: Keybindings): Extension => {
-    const bindings: {
-      key: string;
-      scope?: string;
-      run: (view: EditorView) => boolean;
-    }[] = [];
-
-    const saveKey = toCodeMirrorKey(kb["file.save"]);
-    if (saveKey) {
+    const bindings: KeyBinding[] = [];
+    const explicitKeys = new Set<string>();
+    const addBinding = (
+      raw: string,
+      run: (view: EditorView) => boolean,
+      extra?: { scope?: string; preventDefault?: boolean },
+    ) => {
+      const key = toCodeMirrorKey(raw);
+      if (!key) return;
+      explicitKeys.add(key);
       bindings.push({
-        key: saveKey,
-        scope: "editor search-panel",
-        run: () => {
-          on.save();
-          return true;
-        },
+        key,
+        ...(extra?.scope && { scope: extra.scope }),
+        ...(extra?.preventDefault && { preventDefault: true }),
+        run,
+      });
+    };
+
+    addBinding(
+      kb["file.save"],
+      () => {
+        on.save();
+        return true;
+      },
+      { scope: "editor search-panel" },
+    );
+
+    for (const cmd of EDITOR_COMMANDS) {
+      addBinding(kb[cmd.keybinding], cmd.run, {
+        scope: cmd.scope,
+        preventDefault: cmd.preventDefault,
       });
     }
 
-    const commentKey = toCodeMirrorKey(kb["edit.toggleComment"]);
-    if (commentKey) {
-      bindings.push({ key: commentKey, run: toggleComment });
-      if (commentKey === "Mod-k Mod-c") bindings.push({ key: "Mod-k c", run: toggleComment });
-    }
-
-    const nextPhKey = toCodeMirrorKey(kb["edit.nextPlaceholder"]);
-    if (nextPhKey) bindings.push({ key: nextPhKey, run: (v) => jumpToPlaceholder(v, true) });
-    const prevPhKey = toCodeMirrorKey(kb["edit.prevPlaceholder"]);
-    if (prevPhKey) bindings.push({ key: prevPhKey, run: (v) => jumpToPlaceholder(v, false) });
+    addBinding(kb["edit.nextPlaceholder"], (v) => jumpToPlaceholder(v, true));
+    addBinding(kb["edit.prevPlaceholder"], (v) => jumpToPlaceholder(v, false));
     bindings.push(
       { key: "Alt-Tab", run: (v) => jumpToPlaceholder(v, true) },
       { key: "Alt-Shift-Tab", run: (v) => jumpToPlaceholder(v, false) },
     );
 
-    const wrapKey = toCodeMirrorKey(kb["edit.wrapCodeBlock"]);
-    if (wrapKey) bindings.push({ key: wrapKey, run: wrapInCodeBlock });
+    addBinding(kb["edit.wrapCodeBlock"], wrapInCodeBlock);
+    addBinding(kb["edit.jumpForward"], (v) => startJumpMotion(v, "forward", options.jumpMode));
+    addBinding(kb["edit.jumpBackward"], (v) => startJumpMotion(v, "backward", options.jumpMode));
+    addBinding(kb["edit.sortLines"], (v) => sortLinesInView(v, "asc"));
+    addBinding(kb["edit.sortLinesDesc"], (v) => sortLinesInView(v, "desc"));
+    addBinding(kb["edit.deduplicateLines"], (v) => deduplicateLinesInView(v) > 0);
 
-    const jumpFwdKey = toCodeMirrorKey(kb["edit.jumpForward"]);
-    if (jumpFwdKey) {
-      bindings.push({
-        key: jumpFwdKey,
-        run: (v) => startJumpMotion(v, "forward", options.jumpMode),
-      });
+    // Allow releasing Cmd on the second stroke for Cmd+K chords (e.g. "Cmd+K Cmd+L" also accepts "Cmd+K L").
+    const relaxedBindings: KeyBinding[] = [];
+    for (const binding of bindings) {
+      const match = binding.key?.match(/^Mod-k Mod-([a-z0-9])$/);
+      if (!match) continue;
+      const relaxed = `Mod-k ${match[1]}`;
+      if (!explicitKeys.has(relaxed)) {
+        explicitKeys.add(relaxed);
+        relaxedBindings.push({ ...binding, key: relaxed });
+      }
     }
-
-    const jumpBwdKey = toCodeMirrorKey(kb["edit.jumpBackward"]);
-    if (jumpBwdKey) {
-      bindings.push({
-        key: jumpBwdKey,
-        run: (v) => startJumpMotion(v, "backward", options.jumpMode),
-      });
-    }
-
-    const sortKey = toCodeMirrorKey(kb["edit.sortLines"]);
-    if (sortKey) bindings.push({ key: sortKey, run: (v) => sortLinesInView(v, "asc") });
+    bindings.push(...relaxedBindings);
 
     return Prec.highest(keymap.of(bindings));
   };
@@ -652,10 +752,9 @@ export const createEditor = async (
     highlightSelectionMatches(),
     search({ top: true }),
     keymap.of([
-      ...defaultKeymap.filter((binding) => binding.key !== "Mod-/"),
-      ...searchKeymap,
-      ...historyKeymap,
-      ...foldKeymap,
+      ...filterManagedKeymap(defaultKeymap),
+      ...filterManagedKeymap(searchKeymap),
+      ...filterManagedKeymap(historyKeymap),
       indentWithTab,
     ]),
     EditorView.updateListener.of((update) => {

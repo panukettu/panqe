@@ -1,6 +1,6 @@
 import defaults from "./default-keybindings.json";
 import { isPlainObject } from "./objects";
-import { parseChord, parseShortcut } from "./shortcut";
+import { parseChord, parseShortcut, toCodeMirrorKey } from "./shortcut";
 
 export const KEYBINDINGS_SCHEMA_URL =
   "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/keybindings.schema.json";
@@ -13,16 +13,14 @@ export type KeybindingId = keyof Keybindings;
 export const DEFAULT_KEYBINDINGS: Keybindings = { ...defaultMap };
 export const KEYBINDING_IDS = Object.keys(DEFAULT_KEYBINDINGS) as KeybindingId[];
 
-/** Actions that support two-stroke chords (handled in CodeMirror). */
-const CHORD_ALLOWED = new Set<KeybindingId>([
-  "edit.toggleComment",
-  "edit.wrapCodeBlock",
-  "edit.nextPlaceholder",
-  "edit.prevPlaceholder",
-  "edit.jumpForward",
-  "edit.jumpBackward",
-  "edit.sortLines",
-]);
+/** Actions that support two-stroke chords (all CodeMirror-handled `edit.*` commands). */
+const CHORD_ALLOWED = new Set<KeybindingId>(KEYBINDING_IDS.filter((id) => id.startsWith("edit.")));
+
+/** Actions registered inside CodeMirror's keymap (must not collide a single shortcut with a chord prefix). */
+const CODEMIRROR_IDS: readonly KeybindingId[] = [
+  "file.save",
+  ...KEYBINDING_IDS.filter((id) => id.startsWith("edit.")),
+];
 
 const KNOWN_IDS = new Set<string>(KEYBINDING_IDS);
 
@@ -88,6 +86,33 @@ export const parseKeybindings = (
     }
   }
 
+  // CodeMirror throws if any key is registered both as a single-stroke shortcut and as a chord prefix.
+  const singleStrokes = new Map<string, KeybindingId>();
+  const chordPrefixes = new Map<string, KeybindingId>();
+  for (const id of CODEMIRROR_IDS) {
+    const cmKey = toCodeMirrorKey(result[id]);
+    if (!cmKey) continue;
+    const strokes = cmKey.split(" ");
+    if (strokes.length === 1) {
+      const existingChord = chordPrefixes.get(strokes[0]!);
+      if (existingChord) {
+        throw new Error(
+          `${id} ("${result[id]}") conflicts with chord prefix of ${existingChord} ("${result[existingChord]}").`,
+        );
+      }
+      singleStrokes.set(strokes[0]!, id);
+    } else if (strokes.length > 1) {
+      const prefix = strokes[0]!;
+      const existingSingle = singleStrokes.get(prefix);
+      if (existingSingle) {
+        throw new Error(
+          `${id} ("${result[id]}") uses chord prefix already bound to ${existingSingle} ("${result[existingSingle]}").`,
+        );
+      }
+      chordPrefixes.set(prefix, id);
+    }
+  }
+
   return result;
 };
 
@@ -106,6 +131,14 @@ export const applyKeybindingsText = (
   }
 };
 
-/** Seeded keybindings.json content with $schema and all active bindings. */
-export const seedKeybindings = (keybindings: Keybindings = DEFAULT_KEYBINDINGS): string =>
-  `${JSON.stringify({ $schema: KEYBINDINGS_SCHEMA_URL, ...keybindings }, null, 2)}\n`;
+/** Seeded keybindings.json content with $schema and all active bindings (unbound optional actions remain available via autocomplete). */
+export const seedKeybindings = (keybindings: Keybindings = DEFAULT_KEYBINDINGS): string => {
+  const active: Record<string, string> = { $schema: KEYBINDINGS_SCHEMA_URL };
+  for (const id of KEYBINDING_IDS) {
+    const value = keybindings[id];
+    if (value !== "" || DEFAULT_KEYBINDINGS[id] !== "") {
+      active[id] = value;
+    }
+  }
+  return `${JSON.stringify(active, null, 2)}\n`;
+};

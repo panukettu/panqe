@@ -194,6 +194,8 @@ function App() {
   const [error, setError] = useState<string>();
   const [toast, setToast] = useState<string>();
   const [updateState, setUpdateState] = useState<UpdateState>();
+  const updateStateRef = useRef<UpdateState | undefined>(undefined);
+  updateStateRef.current = updateState;
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [selectionStats, setSelectionStats] = useState<string>();
@@ -247,11 +249,14 @@ function App() {
   const pendingFileTaskRef = useRef<TodoTask | undefined>(undefined);
   const activeTodoListRef = useRef<TodoList | undefined>(undefined);
   const activeTodoTaskRef = useRef<TodoTask | undefined>(undefined);
+  const todoContextRef = useRef<ReturnType<typeof parseTodoContext>>(undefined);
   const sidebarListRef = useRef<TodoList | undefined>(undefined);
   const lastTodoRelPathRef = useRef(new Map<string, string>());
   const lastScratchFileRef = useRef(new Map<string, string>());
   const [outputHeight, setOutputHeight] = useState<number>();
   const runs = useRuns();
+  const runsRef = useRef(runs);
+  runsRef.current = runs;
   /** For handlers made in the first render: what kind/path the output panel currently shows. */
   const outputViewRef = useRef<{ kind: "run" | "check"; path: string } | undefined>(undefined);
   outputViewRef.current = runs.run ? { kind: runs.run.kind, path: runs.run.path } : undefined;
@@ -1834,16 +1839,72 @@ function App() {
         action();
       };
       if (matchesKeybinding(kb["file.close"], e)) return hit(() => closeCurrentView());
+      if (matchesKeybinding(kb["file.create"], e)) return hit(() => openPalette("create"));
+      if (matchesKeybinding(kb["file.rename"], e)) {
+        return hit(() => {
+          const inCfg = kindRef.current === "settings" || kindRef.current === "keybindings";
+          if (inCfg || !shownPath.current) {
+            setError("Open a local or cloud file to rename it.");
+            return;
+          }
+          openPalette("rename");
+        });
+      }
       if (matchesKeybinding(kb["settings.open"], e)) return hit(() => void toggleSettings());
+      if (matchesKeybinding(kb["settings.keybindings"], e)) {
+        return hit(() => void toggleKeybindings());
+      }
       if (matchesKeybinding(kb["file.switch"], e)) return hit(() => openPalette("files"));
       if (matchesKeybinding(kb["palette.commands"], e)) return hit(() => openPalette("commands"));
       if (matchesKeybinding(kb["palette.symbols"], e)) return hit(() => openPalette("symbols"));
       if (matchesKeybinding(kb["todos.open"], e)) return hit(() => openPalette("todos"));
       if (matchesKeybinding(kb["todos.toggle"], e)) return hit(() => void toggleTodosScratch());
+      if (matchesKeybinding(kb["todos.createList"], e)) {
+        return hit(() => openPalette("create-todo-list"));
+      }
       if (matchesKeybinding(kb["todos.newTask"], e)) {
         const hasTargetList =
           !!activeTodoListRef.current || (todoSidebarOpenRef.current && !!sidebarListRef.current);
         return hit(() => openPalette(hasTargetList ? "create-todo-task" : "todos"));
+      }
+      if (matchesKeybinding(kb["todos.createFile"], e)) {
+        const hasTargetList =
+          !!activeTodoListRef.current || (todoSidebarOpenRef.current && !!sidebarListRef.current);
+        return hit(() => {
+          if (!hasTargetList) {
+            setError("Open a todo list or task first to create a file inside it.");
+            return;
+          }
+          openPalette("create-todo-file");
+        });
+      }
+      if (matchesKeybinding(kb["todos.overview"], e)) {
+        if (activeTodoListRef.current) {
+          return hit(() => openTodoRelPath(activeTodoListRef.current!.mainFile));
+        }
+      }
+      if (matchesKeybinding(kb["todos.renameList"], e)) {
+        if (activeTodoListRef.current) return hit(() => openPalette("rename-todo-list"));
+      }
+      if (matchesKeybinding(kb["todos.renameTask"], e)) {
+        if (activeTodoTaskRef.current) return hit(() => openPalette("rename-todo-task"));
+      }
+      if (matchesKeybinding(kb["todos.deleteTask"], e)) {
+        if (activeTodoTaskRef.current) {
+          return hit(() => void handleDeleteTodoTask(activeTodoTaskRef.current!));
+        }
+      }
+      if (matchesKeybinding(kb["todos.deleteFile"], e)) {
+        const ctx = todoContextRef.current;
+        const list = activeTodoListRef.current;
+        if (ctx && list && ctx.relPath !== (activeTodoTaskRef.current?.mainFile ?? list.mainFile)) {
+          return hit(() => void handleDeleteTodoFile(ctx.relPath));
+        }
+      }
+      if (matchesKeybinding(kb["todos.deleteList"], e)) {
+        if (activeTodoListRef.current) {
+          return hit(() => void handleDeleteTodoList(activeTodoListRef.current!));
+        }
       }
       if (matchesKeybinding(kb["todos.toggleDone"], e)) {
         if (activeTodoTaskRef.current) {
@@ -1857,6 +1918,24 @@ function App() {
       }
       if (matchesKeybinding(kb["view.markdownPreview"], e)) return hit(() => togglePreview());
       if (matchesKeybinding(kb["view.toggleWordWrap"], e)) return hit(() => toggleWordWrap());
+      if (matchesKeybinding(kb["view.toggleFloat"], e)) {
+        return hit(() => {
+          rpc.send.toggleFloat({});
+          flash("Toggled float on top");
+        });
+      }
+      if (matchesKeybinding(kb["workspace.local"], e)) {
+        return hit(() => {
+          setPaletteMode(null);
+          void switchTo("local");
+        });
+      }
+      if (matchesKeybinding(kb["workspace.r2"], e)) {
+        return hit(() => switchCloudProvider("r2"));
+      }
+      if (matchesKeybinding(kb["workspace.gdrive"], e)) {
+        return hit(() => switchCloudProvider("gdrive"));
+      }
       if (matchesKeybinding(kb["workspace.toggleCloud"], e)) {
         if (cloudRef.current !== "off") return hit(() => pressCloud());
       }
@@ -1864,6 +1943,16 @@ function App() {
       if (matchesKeybinding(kb["settings.theme"], e)) return hit(() => openThemes());
       if (matchesKeybinding(kb["run.format"], e)) return hit(() => void formatShown());
       if (matchesKeybinding(kb["run.check"], e)) return hit(() => void checkShown());
+      if (matchesKeybinding(kb["run.stop"], e)) {
+        const activeRun = runsRef.current.run;
+        if (activeRun && !activeRun.exit && !activeRun.failed) {
+          return hit(() => runsRef.current.stop());
+        }
+      }
+      if (matchesKeybinding(kb["app.checkUpdates"], e)) return hit(() => void checkForAppUpdates());
+      if (matchesKeybinding(kb["app.installUpdate"], e)) {
+        if (updateStateRef.current?.phase === "ready") return hit(() => void installAppUpdate());
+      }
       if (matchesKeybinding(kb["view.zoomIn"], e)) return hit(() => applyZoom(1));
       if (matchesKeybinding(kb["view.zoomOut"], e)) return hit(() => applyZoom(-1));
       if (matchesKeybinding(kb["view.zoomReset"], e)) return hit(() => applyZoom("reset"));
@@ -2043,6 +2132,7 @@ function App() {
     todoLists.find((l) => l.name === selectedSidebarList) ?? activeTodoList ?? todoLists[0];
   activeTodoListRef.current = activeTodoList;
   activeTodoTaskRef.current = activeTodoTask;
+  todoContextRef.current = todoContext;
   sidebarListRef.current = sidebarList;
 
   const dirtyRelPaths = new Set(
@@ -2110,6 +2200,7 @@ function App() {
       id: "settings:keybindings",
       label: "settings: open keybindings",
       keywords: "shortcuts hotkeys keymap json",
+      shortcut: kbBadge("settings.keybindings"),
       current: inKeybindings,
       currentLabel: "open",
       run: () => {
@@ -2167,6 +2258,7 @@ function App() {
             id: "run:stop",
             label: "run: stop",
             keywords: "kill cancel script",
+            shortcut: kbBadge("run.stop"),
             run: () => {
               setPaletteMode(null);
               runs.stop();
@@ -2179,12 +2271,14 @@ function App() {
       id: "file:create",
       label: "file: create",
       keywords: "new scratch file",
+      shortcut: kbBadge("file.create"),
       run: () => {},
     },
     {
       id: "file:rename",
       label: "file: rename",
       keywords: "move filename",
+      shortcut: kbBadge("file.rename"),
       run: () => {
         setPaletteMode(null);
         setError("Open a local or cloud file to rename it.");
@@ -2269,6 +2363,7 @@ function App() {
       id: "todos:create-list",
       label: "todos: create list",
       keywords: "new todo sprint folder",
+      shortcut: kbBadge("todos.createList"),
       run: () => {},
     },
     {
@@ -2286,6 +2381,7 @@ function App() {
       id: "todos:create-file",
       label: "todos: create file",
       keywords: "add sibling json ts notes in todo",
+      shortcut: kbBadge("todos.createFile"),
       run: () => {
         setPaletteMode(null);
         setError("Open a todo list or task first to create a file inside it.");
@@ -2298,6 +2394,7 @@ function App() {
             id: "todos:overview",
             label: "todos: list overview",
             keywords: "main todo list notes",
+            shortcut: kbBadge("todos.overview"),
             run: () => {
               setPaletteMode(null);
               openTodoRelPath(activeTodoList.mainFile);
@@ -2307,6 +2404,7 @@ function App() {
             id: "todos:rename-list",
             label: "todos: rename list",
             keywords: "edit todo list name",
+            shortcut: kbBadge("todos.renameList"),
             run: () => {},
           } satisfies PaletteCommand,
           ...(activeTodoTask
@@ -2328,12 +2426,14 @@ function App() {
                   id: "todos:rename-task",
                   label: "todos: rename task",
                   keywords: "edit task name",
+                  shortcut: kbBadge("todos.renameTask"),
                   run: () => {},
                 } satisfies PaletteCommand,
                 {
                   id: "todos:delete-task",
                   label: "todos: delete task",
                   keywords: "remove task",
+                  shortcut: kbBadge("todos.deleteTask"),
                   run: () => {
                     setPaletteMode(null);
                     void handleDeleteTodoTask(activeTodoTask);
@@ -2348,6 +2448,7 @@ function App() {
                   id: "todos:delete-file",
                   label: "todos: delete current file",
                   keywords: "remove sibling file",
+                  shortcut: kbBadge("todos.deleteFile"),
                   run: () => {
                     setPaletteMode(null);
                     void handleDeleteTodoFile(todoContext.relPath);
@@ -2359,6 +2460,7 @@ function App() {
             id: "todos:delete-list",
             label: "todos: delete list",
             keywords: "remove todo list folder",
+            shortcut: kbBadge("todos.deleteList"),
             run: () => {
               setPaletteMode(null);
               void handleDeleteTodoList(activeTodoList);
@@ -2370,6 +2472,7 @@ function App() {
       id: "workspace:local",
       label: "workspace: local",
       keywords: "disk folder scratch",
+      shortcut: kbBadge("workspace.local"),
       current: !inConfig && workspace === "local",
       currentLabel: "open",
       run: () => {
@@ -2381,6 +2484,7 @@ function App() {
       id: "workspace:r2",
       label: "workspace: r2",
       keywords: "cloudflare cloud s3 bucket",
+      shortcut: kbBadge("workspace.r2"),
       current: !inConfig && workspace === "cloud" && cloudProvider === "r2",
       currentLabel: "open",
       run: () => switchCloudProvider("r2"),
@@ -2389,6 +2493,7 @@ function App() {
       id: "workspace:gdrive",
       label: "workspace: gdrive",
       keywords: "google drive cloud",
+      shortcut: kbBadge("workspace.gdrive"),
       current: !inConfig && workspace === "cloud" && cloudProvider === "gdrive",
       currentLabel: "open",
       run: () => switchCloudProvider("gdrive"),
@@ -2494,6 +2599,7 @@ function App() {
       id: "view:toggle-float",
       label: "view: toggle float on top",
       keywords: "always on top pin window",
+      shortcut: kbBadge("view.toggleFloat"),
       run: () => {
         setPaletteMode(null);
         rpc.send.toggleFloat({});
@@ -2509,6 +2615,7 @@ function App() {
               ? `app: restart to update (v${updateState.version})`
               : "app: restart to update",
             keywords: "upgrade install release version",
+            shortcut: kbBadge("app.installUpdate"),
             run: () => {
               setPaletteMode(null);
               void installAppUpdate();
@@ -2520,6 +2627,7 @@ function App() {
       id: "app:check-updates",
       label: "app: check for updates",
       keywords: "upgrade release version download",
+      shortcut: kbBadge("app.checkUpdates"),
       run: () => {
         setPaletteMode(null);
         void checkForAppUpdates();
@@ -2542,6 +2650,7 @@ function App() {
       id: "edit:sort-lines-desc",
       label: "edit: sort lines descending",
       keywords: "order reverse z-a",
+      shortcut: kbBadge("edit.sortLinesDesc"),
       run: () => {
         setPaletteMode(null);
         const changed = editor.current?.sortLines("desc");
@@ -2553,6 +2662,7 @@ function App() {
       id: "edit:dedupe-lines",
       label: "edit: remove duplicate lines",
       keywords: "unique deduplicate uniq",
+      shortcut: kbBadge("edit.deduplicateLines"),
       run: () => {
         setPaletteMode(null);
         const removed = editor.current?.deduplicateLines() ?? 0;
@@ -2601,7 +2711,7 @@ function App() {
       id: cmd.id,
       label: cmd.label,
       keywords: "codemirror",
-      shortcut: cmd.id === "cm:toggle-comment" ? kbBadge("edit.toggleComment") : cmd.shortcut,
+      shortcut: kbBadge(cmd.keybinding) ?? cmd.fallbackShortcut,
       run: () => {
         setPaletteMode(null);
         editor.current?.runCommand(cmd.id);

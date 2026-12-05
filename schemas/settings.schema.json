@@ -154,7 +154,7 @@
           "type": "string",
           "minLength": 1,
           "pattern": "^[^;{}]+$",
-          "default": "Erisevka SemiBold, ui-monospace, monospace",
+          "default": "Erisevka, ui-monospace, monospace",
           "description": "CSS font-family list."
         },
         "fontSize": {
@@ -167,7 +167,8 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1000,
-          "description": "Optional CSS font weight (1–1000; Erisevka provides 300–700)."
+          "default": 400,
+          "description": "CSS font weight (1–1000; bundled Erisevka provides 350, 400, 450, 600 and 700)."
         },
         "lineHeight": {
           "type": "number",
@@ -177,13 +178,19 @@
         },
         "letterSpacing": {
           "type": "number",
-          "default": 0.24,
+          "default": 0,
           "description": "Extra letter spacing in pixels (0 uses the font's default)."
         },
         "fontLigatures": {
           "type": "boolean",
           "default": true,
           "description": "Enable programming font ligatures."
+        },
+        "fontSmoothing": {
+          "type": "string",
+          "enum": ["auto", "antialiased"],
+          "default": "auto",
+          "description": "macOS WebKit font smoothing: \"auto\" uses CoreText font smoothing (matching VS Code and Ghostty), while \"antialiased\" uses thinner grayscale anti-aliasing."
         },
         "lineNumbers": {
           "type": "boolean",

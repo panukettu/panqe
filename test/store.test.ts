@@ -110,6 +110,12 @@ describe("parseSettings", () => {
     expect(() => parseSettings('{"editor": {"fontWeight": 450.5}}', "/h")).toThrow(
       "editor.fontWeight",
     );
+    expect(() => parseSettings('{"editor": {"fontSmoothing": "subpixel"}}', "/h")).toThrow(
+      'editor.fontSmoothing must be "auto" or "antialiased"',
+    );
+    expect(
+      parseSettings('{"editor": {"fontSmoothing": "antialiased"}}', "/h").editor.fontSmoothing,
+    ).toBe("antialiased");
     expect(() => parseSettings('{"editor": {"fontSize": 0}}', "/h")).toThrow(
       "editor.fontSize must be 1 or more",
     );

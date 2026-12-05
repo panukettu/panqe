@@ -159,14 +159,14 @@ const validateEditor = (editor: EditorOptions) => {
   if (!["full", "directional", "auto"].includes(editor.jumpMode)) {
     throw new Error('editor.jumpMode must be "full", "directional" or "auto".');
   }
+  if (!["auto", "antialiased"].includes(editor.fontSmoothing)) {
+    throw new Error('editor.fontSmoothing must be "auto" or "antialiased".');
+  }
   // It goes into the editor's CSS as is.
   if (!editor.fontFamily.trim() || /[{};]/.test(editor.fontFamily)) {
     throw new Error('editor.fontFamily must be a CSS font list, e.g. "Erisevka, monospace".');
   }
-  if (
-    fontWeight !== undefined &&
-    (!Number.isInteger(fontWeight) || fontWeight < 1 || fontWeight > 1000)
-  ) {
+  if (!Number.isInteger(fontWeight) || fontWeight < 1 || fontWeight > 1000) {
     throw new Error("editor.fontWeight must be a whole number from 1 to 1000.");
   }
   if (!Number.isInteger(tabSize) || tabSize < 1 || tabSize > 16) {
@@ -239,6 +239,7 @@ const EDITOR_SHAPE: Shape = {
   lineHeight: "number",
   letterSpacing: "number",
   fontLigatures: "boolean",
+  fontSmoothing: "string",
   lineNumbers: "boolean",
   wordWrap: "boolean",
   tabSize: "number",

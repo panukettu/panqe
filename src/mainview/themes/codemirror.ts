@@ -209,7 +209,7 @@ const tagStyle = (tag: Tag | Tag[], { color, background, fontStyle }: Resolved):
     ...(background && { backgroundColor: background }),
     ...(fontStyle !== undefined && {
       fontStyle: style.includes("italic") ? "italic" : "normal",
-      fontWeight: style.includes("bold") ? "bold" : "normal",
+      fontWeight: style.includes("bold") ? "bold" : "var(--panqe-font-weight, inherit)",
       textDecoration:
         [
           style.includes("underline") && "underline",

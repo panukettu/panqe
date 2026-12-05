@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { history, redo, undo } from "@codemirror/commands";
 import { type ChangeSpec, EditorState, Transaction } from "@codemirror/state";
 import { versionHistory, versions } from "../src/mainview/editor";
+import { jsonLanguage, shellLanguage } from "../src/mainview/languages";
 import { THEMES } from "../src/mainview/themes";
-import { resolveScope } from "../src/mainview/themes/codemirror";
+import { codemirrorTheme, resolveScope } from "../src/mainview/themes/codemirror";
 import { THEME_IDS } from "../src/shared/themes";
 
 describe("resolveScope", () => {
@@ -36,6 +37,13 @@ describe("resolveScope", () => {
         expect(resolveScope(THEMES[id], ["source.ts", scope]).color).toMatch(/^#[0-9a-f]{3,8}$/i);
       }
     }
+  });
+  test("non-bold syntax tokens inherit editor fontWeight instead of resetting to normal", () => {
+    const { styles } = codemirrorTheme(violet, { json: jsonLanguage, shell: shellLanguage });
+    const rules = styles.map((style) => style.module?.getRules() ?? "").join("\n");
+    expect(rules).not.toContain("font-weight: normal");
+    expect(rules).toContain("font-weight: var(--panqe-font-weight, inherit)");
+    expect(rules).toContain("font-weight: bold");
   });
 });
 

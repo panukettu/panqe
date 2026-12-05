@@ -10,20 +10,25 @@ export type ThemeId = (typeof THEME_IDS)[number];
 /** How the Vim `t`-style multi-char jump motion scopes its search. */
 export type JumpMode = "full" | "directional" | "auto";
 
+/** macOS WebKit font smoothing mode: "auto" (CoreText smoothing) or "antialiased" (thin grayscale). */
+export type FontSmoothing = "auto" | "antialiased";
+
 /** settings.json's "editor" section: how the editor looks and behaves. Every key is required after merging over the defaults. */
 export type EditorOptions = {
   /** CSS font-family list. */
   fontFamily: string;
   /** Pixels. */
   fontSize: number;
-  /** Optional CSS weight, 1–1000 (Erisevka has 300 to 700). */
-  fontWeight?: number;
+  /** CSS font weight, 1–1000 (Erisevka bundles 350, 400, 450, 600 and 700). */
+  fontWeight: number;
   /** Pixels per line. */
   lineHeight: number;
   /** Pixels between characters; 0 is the font's own spacing. */
   letterSpacing: number;
   /** The font's programming ligatures (=>, !==, …). */
   fontLigatures: boolean;
+  /** macOS font smoothing: "auto" (CoreText smoothing) or "antialiased" (thin grayscale). */
+  fontSmoothing: FontSmoothing;
   lineNumbers: boolean;
   /** Wrap long lines at the window edge instead of scrolling sideways. */
   wordWrap: boolean;

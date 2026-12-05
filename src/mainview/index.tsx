@@ -472,6 +472,7 @@ function App() {
     }
     settingsRef.current = settings;
     document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
+    document.documentElement.style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
     keybindingsRef.current = nextKb;
     setKeybindings(nextKb);
     setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
@@ -1879,6 +1880,7 @@ function App() {
       }
       settingsRef.current = settings;
       document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
+      document.documentElement.style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
       setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
       saver.configure(autoSaveFor(settings, kindRef.current));
       editor.current?.setTheme(settings.theme);

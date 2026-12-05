@@ -173,11 +173,13 @@ const buildOptionExtensions = (o: EditorOptions): Extension => [
     ".cm-scroller": {
       fontFamily: o.fontFamily,
       fontSize: px(o.fontSize),
-      ...(o.fontWeight !== undefined && { fontWeight: String(o.fontWeight) }),
+      fontWeight: String(o.fontWeight),
+      "--panqe-font-weight": String(o.fontWeight),
       lineHeight: px(o.lineHeight),
       letterSpacing: px(o.letterSpacing),
       fontVariantLigatures: o.fontLigatures ? "normal" : "none",
       fontFeatureSettings: o.fontLigatures ? "normal" : '"calt" 0, "liga" 0',
+      "-webkit-font-smoothing": o.fontSmoothing,
     },
     ".cm-content": { padding: `${px(o.padding.top)} 0 ${px(o.padding.bottom)}` },
     ".cm-line": { padding: "0 6px" },
@@ -478,14 +480,16 @@ export type EditorEvents = {
 };
 
 /** The faces the editor draws with, at the set weight and bold; failures are ignored. */
-const loadFonts = ({ fontFamily, fontSize, fontWeight }: EditorOptions) =>
-  Promise.allSettled(
+const loadFonts = ({ fontFamily, fontSize, fontWeight }: EditorOptions) => {
+  const weights = new Set([fontWeight, 700]);
+  return Promise.allSettled(
     ["", "italic "].flatMap((style) =>
-      [fontWeight ?? 400, 700].map((weight) =>
+      [...weights].map((weight) =>
         document.fonts.load(`${style}${weight} ${fontSize}px ${fontFamily}`),
       ),
     ),
   );
+};
 
 declare global {
   interface Window {

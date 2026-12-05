@@ -8,7 +8,7 @@ a quick editor with gdrive/r2 sync
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.0` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.1` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 
@@ -153,29 +153,30 @@ Electrobun API docs: <https://framework.blackboard.sh/electrobun/apis/> (not Ele
 
 settings.json's `editor` section; any other key is an error. Defaults are in `src/shared/default-settings.json`.
 
-| Key                   | Default                                        |                                                          |
-| --------------------- | ---------------------------------------------- | -------------------------------------------------------- |
-| `fontFamily`          | `"Erisevka SemiBold, ui-monospace, monospace"` | CSS font-family list                                     |
-| `fontSize`            | `13`                                           | pixels                                                   |
-| `fontWeight`          | _(unset)_                                      | optional 1–1000 (Erisevka has 300–700)                   |
-| `lineHeight`          | `23`                                           | pixels per line                                          |
-| `letterSpacing`       | `0.24`                                         | pixels between characters                                |
-| `fontLigatures`       | `true`                                         | the font's programming ligatures                         |
-| `lineNumbers`         | `true`                                         |                                                          |
-| `wordWrap`            | `true`                                         | wrap long lines at the window edge                       |
-| `tabSize`             | `2`                                            | columns per tab and indent level, 1–16                   |
-| `insertSpaces`        | `true`                                         | indent with spaces, or tabs when `false`                 |
-| `padding`             | `{ "top": 6, "bottom": 30 }`                   | pixels above the first line and below the last           |
-| `highlightActiveLine` | `true`                                         | shade the cursor's line                                  |
-| `cursorStyle`         | `"underline"`                                  | `"line"`, `"underline"` or `"block"`                     |
-| `cursorWidth`         | `2`                                            | pixels: the line's width or the underline's thickness    |
-| `cursorBlinkRate`     | `1200`                                         | milliseconds per blink; `0` doesn't blink                |
-| `smoothCaret`         | `true`                                         | glide the cursor (80 ms) instead of jumping              |
-| `scrollPastEnd`       | `false`                                        | let the last line scroll to the top                      |
-| `closeBrackets`       | `true`                                         | type the closing bracket or quote too                    |
-| `autocomplete`        | `true`                                         | suggest keywords and names from the file                 |
-| `jumpMode`            | `"auto"`                                       | jump motion scope: `"auto"`, `"full"` or `"directional"` |
-| `scrollbarSize`       | `8`                                            | pixels; `0` hides scrollbars                             |
+| Key                   | Default                               |                                                              |
+| --------------------- | ------------------------------------- | ------------------------------------------------------------ |
+| `fontFamily`          | `"Erisevka, ui-monospace, monospace"` | CSS font-family list                                         |
+| `fontSize`            | `13`                                  | pixels                                                       |
+| `fontWeight`          | `400`                                 | 1–1000 (bundled Erisevka has 350, 400, 450, 600 and 700)     |
+| `lineHeight`          | `23`                                  | pixels per line                                              |
+| `letterSpacing`       | `0`                                   | pixels between characters                                    |
+| `fontLigatures`       | `true`                                | the font's programming ligatures                             |
+| `fontSmoothing`       | `"auto"`                              | `"auto"` (CoreText smoothing) or `"antialiased"` (grayscale) |
+| `lineNumbers`         | `true`                                |                                                              |
+| `wordWrap`            | `true`                                | wrap long lines at the window edge                           |
+| `tabSize`             | `2`                                   | columns per tab and indent level, 1–16                       |
+| `insertSpaces`        | `true`                                | indent with spaces, or tabs when `false`                     |
+| `padding`             | `{ "top": 6, "bottom": 30 }`          | pixels above the first line and below the last               |
+| `highlightActiveLine` | `true`                                | shade the cursor's line                                      |
+| `cursorStyle`         | `"underline"`                         | `"line"`, `"underline"` or `"block"`                         |
+| `cursorWidth`         | `2`                                   | pixels: the line's width or the underline's thickness        |
+| `cursorBlinkRate`     | `1200`                                | milliseconds per blink; `0` doesn't blink                    |
+| `smoothCaret`         | `true`                                | glide the cursor (80 ms) instead of jumping                  |
+| `scrollPastEnd`       | `false`                               | let the last line scroll to the top                          |
+| `closeBrackets`       | `true`                                | type the closing bracket or quote too                        |
+| `autocomplete`        | `true`                                | suggest keywords and names from the file                     |
+| `jumpMode`            | `"auto"`                              | jump motion scope: `"auto"`, `"full"` or `"directional"`     |
+| `scrollbarSize`       | `8`                                   | pixels; `0` hides scrollbars                                 |
 
 Keys: Cmd+S saves, Cmd+K Cmd+C (or Cmd+K C) toggles a line comment, Cmd+F opens find and replace, Cmd+G / Cmd+Shift+G go to the next and previous match, Cmd+D selects the next occurrence, Cmd+Alt+G goes to a line, Cmd+Z / Cmd+Shift+Z undo and redo, Tab indents.
 

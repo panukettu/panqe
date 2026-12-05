@@ -82,6 +82,22 @@ export const stepPaletteIndex = (current: number, delta: -1 | 1, length: number)
   return Math.max(0, Math.min(length - 1, current + delta));
 };
 
+export type HoverPointer = { x: number; y: number } | null;
+
+/**
+ * Only accept a `mousemove` hover selection when we already have a prior pointer
+ * coordinate and it actually changed — prevents synthetic `mousemove` events on
+ * palette open or `scrollIntoView` from hijacking keyboard/initial selection.
+ */
+export const shouldAcceptHoverMove = (
+  prev: HoverPointer,
+  next: { x: number; y: number },
+): { accept: boolean; pointer: { x: number; y: number } } => {
+  if (!prev) return { accept: false, pointer: next };
+  if (prev.x === next.x && prev.y === next.y) return { accept: false, pointer: prev };
+  return { accept: true, pointer: next };
+};
+
 export type PromptMode =
   | "create"
   | "rename"
@@ -174,8 +190,7 @@ export function Palette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const scrollNeededRef = useRef(true);
-  const pointerRef = useRef<{ x: number; y: number } | null>(null);
-  const ignoreHoverUntilMoveRef = useRef(false);
+  const pointerRef = useRef<HoverPointer>(null);
 
   const parsed = useMemo(() => parsePaletteQuery(query), [query]);
   const mode: "files" | "commands" | "symbols" | "todos" | PromptMode =
@@ -406,7 +421,6 @@ export function Palette({
       e.preventDefault();
       if (!itemCount) return;
       const next = stepPaletteIndex(activeIndex, 1, itemCount);
-      ignoreHoverUntilMoveRef.current = true;
       scrollNeededRef.current = true;
       if (next === activeIndex) scrollSelected();
       else setSelected(next);
@@ -414,7 +428,6 @@ export function Palette({
       e.preventDefault();
       if (!itemCount) return;
       const next = stepPaletteIndex(activeIndex, -1, itemCount);
-      ignoreHoverUntilMoveRef.current = true;
       scrollNeededRef.current = true;
       if (next === activeIndex) scrollSelected();
       else setSelected(next);
@@ -439,13 +452,9 @@ export function Palette({
   };
 
   const onHoverIndex = (index: number, e: React.MouseEvent) => {
-    const prev = pointerRef.current;
-    if (prev && prev.x === e.clientX && prev.y === e.clientY) return;
-    pointerRef.current = { x: e.clientX, y: e.clientY };
-    if (ignoreHoverUntilMoveRef.current) {
-      ignoreHoverUntilMoveRef.current = false;
-      if (!prev) return;
-    }
+    const res = shouldAcceptHoverMove(pointerRef.current, { x: e.clientX, y: e.clientY });
+    pointerRef.current = res.pointer;
+    if (!res.accept) return;
     if (index !== activeIndex) {
       scrollNeededRef.current = false;
       setSelected(index);
@@ -519,6 +528,9 @@ export function Palette({
   return (
     <div
       className="palette-backdrop"
+      onMouseMove={(e) => {
+        pointerRef.current = { x: e.clientX, y: e.clientY };
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

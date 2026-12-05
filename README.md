@@ -8,7 +8,7 @@ a quick editor with gdrive/r2 sync
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.3` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.4` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 

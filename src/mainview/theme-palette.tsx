@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { THEME_IDS } from "../shared/themes";
 import type { ThemeId } from "../shared/types";
-import { filterFiles, stepPaletteIndex } from "./palette";
+import { filterFiles, shouldAcceptHoverMove, stepPaletteIndex, type HoverPointer } from "./palette";
 
 type ThemePaletteProps = {
   currentTheme: ThemeId;
@@ -19,8 +19,7 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const scrollNeededRef = useRef(true);
-  const pointerRef = useRef<{ x: number; y: number } | null>(null);
-  const ignoreHoverUntilMoveRef = useRef(false);
+  const pointerRef = useRef<HoverPointer>(null);
   const previewRef = useRef(onPreview);
   previewRef.current = onPreview;
   const activeIndex = items.length ? Math.min(selected, items.length - 1) : 0;
@@ -55,7 +54,6 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
       e.preventDefault();
       if (!items.length) return;
       const next = stepPaletteIndex(activeIndex, 1, items.length);
-      ignoreHoverUntilMoveRef.current = true;
       scrollNeededRef.current = true;
       if (next === activeIndex) scrollSelected();
       else setSelected(next);
@@ -63,7 +61,6 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
       e.preventDefault();
       if (!items.length) return;
       const next = stepPaletteIndex(activeIndex, -1, items.length);
-      ignoreHoverUntilMoveRef.current = true;
       scrollNeededRef.current = true;
       if (next === activeIndex) scrollSelected();
       else setSelected(next);
@@ -76,6 +73,9 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
   return (
     <div
       className="palette-backdrop"
+      onMouseMove={(e) => {
+        pointerRef.current = { x: e.clientX, y: e.clientY };
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -116,13 +116,12 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
                 aria-selected={active}
                 className={active ? "palette-item active" : "palette-item"}
                 onMouseMove={(e) => {
-                  const prev = pointerRef.current;
-                  if (prev && prev.x === e.clientX && prev.y === e.clientY) return;
-                  pointerRef.current = { x: e.clientX, y: e.clientY };
-                  if (ignoreHoverUntilMoveRef.current) {
-                    ignoreHoverUntilMoveRef.current = false;
-                    if (!prev) return;
-                  }
+                  const res = shouldAcceptHoverMove(pointerRef.current, {
+                    x: e.clientX,
+                    y: e.clientY,
+                  });
+                  pointerRef.current = res.pointer;
+                  if (!res.accept) return;
                   if (index !== activeIndex) {
                     scrollNeededRef.current = false;
                     setSelected(index);

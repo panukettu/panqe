@@ -3,6 +3,7 @@ import {
   filterCommands,
   filterFiles,
   parsePaletteQuery,
+  shouldAcceptHoverMove,
   stepPaletteIndex,
   type PaletteCommand,
 } from "../src/mainview/palette";
@@ -41,5 +42,16 @@ describe("palette navigation", () => {
     expect(filterCommands(commands, "")).toHaveLength(3);
     expect(filterCommands(commands, "cloudflare").map((c) => c.id)).toEqual(["workspace:r2"]);
     expect(filterCommands(commands, "run:").map((c) => c.id)).toEqual(["run:code"]);
+  });
+
+  test("shouldAcceptHoverMove ignores initial and stationary synthetic mousemove events", () => {
+    const first = shouldAcceptHoverMove(null, { x: 200, y: 150 });
+    expect(first).toEqual({ accept: false, pointer: { x: 200, y: 150 } });
+
+    const same = shouldAcceptHoverMove(first.pointer, { x: 200, y: 150 });
+    expect(same).toEqual({ accept: false, pointer: { x: 200, y: 150 } });
+
+    const moved = shouldAcceptHoverMove(same.pointer, { x: 202, y: 150 });
+    expect(moved).toEqual({ accept: true, pointer: { x: 202, y: 150 } });
   });
 });

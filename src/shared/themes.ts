@@ -20,6 +20,7 @@ export const THEME_IDS = [
   "overload-jade",
   "overload-moss",
   "overload-nebula",
+  "overload-nemesis",
   "overload-ocean",
   "overload-oxide",
   "overload-pink",

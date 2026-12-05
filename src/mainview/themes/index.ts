@@ -16,6 +16,7 @@ import graphite from "./overload-graphite.json";
 import jade from "./overload-jade.json";
 import moss from "./overload-moss.json";
 import nebula from "./overload-nebula.json";
+import nemesis from "./overload-nemesis.json";
 import ocean from "./overload-ocean.json";
 import oxide from "./overload-oxide.json";
 import pink from "./overload-pink.json";
@@ -43,6 +44,7 @@ const sources: Record<ThemeId, object> = {
   "overload-jade": jade,
   "overload-moss": moss,
   "overload-nebula": nebula,
+  "overload-nemesis": nemesis,
   "overload-ocean": ocean,
   "overload-oxide": oxide,
   "overload-pink": pink,

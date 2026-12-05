@@ -8,7 +8,7 @@ a quick editor with gdrive/r2 sync
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.4` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.5` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 
@@ -58,7 +58,7 @@ src/
 │   ├── rpc.ts           # Electroview RPC
 │   ├── saver.ts         # saving: autosave (autoSave/autoSaveDelay), Cmd+S, unsaved-edits state
 │   ├── output.tsx       # run/check output panel: streamed stdout/stderr, stop, exit code
-│   └── themes/          # the 24 overload VS Code themes (JSON, MIT); codemirror.ts turns them into CodeMirror themes
+│   └── themes/          # the 25 overload VS Code themes (JSON, MIT); codemirror.ts turns them into CodeMirror themes
 └── shared/              # RPC types, default-settings.json, theme ids, extension -> language map, cloud paths, shortcuts
 assets/fonts/            # Erisevka subset used by the editor (OFL)
 assets/icon.svg          # app icon source; assets/icon.iconset is rendered from it
@@ -119,7 +119,7 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 - **Collapsible test output:** `bun:test` runs render a green/red collapsible summary panel (e.g. `2/2`) with single-line test items that expand to show failure diffs and stack excerpts (plus a `raw` toggle).
 - **Code folding (`Opt+Cmd+[` / `Opt+Cmd+]`):** collapse and expand functions, JSON objects, and Markdown sections via subtle hover-revealed fold gutter chevrons or Command Palette fold actions.
 - **Word wrap toggle & line sorting (`Opt+Z` / `Opt+Shift+S`):** toggle soft word wrap on the fly without editing `settings.json`, and sort lines ascending/descending or remove duplicate lines in the current selection (or entire file).
-- **Theme switcher (`Opt+Cmd+T`):** search and live-preview all 24 Overload themes; `Enter` persists to `settings.json`, `Esc` reverts.
+- **Theme switcher (`Opt+Cmd+T`):** search and live-preview all 25 Overload themes; `Enter` persists to `settings.json`, `Esc` reverts.
 - **Format & type-check (`Cmd+Shift+F` / `Cmd+Shift+K`):** `Cmd+Shift+F` formats `.md`/`.mdx` (including embedded code blocks), `.ts`/`.js`/`.tsx`/`.jsx`, `.json`/`.jsonc`, `.css`, `.html`, `.yaml` via `bun fmt` (and pretty-prints JSON selections); `Cmd+Shift+K` runs `bun check` on JS/TS files and embedded Markdown code blocks with line numbers mapped back to the `.md` file.
 - **Font size zoom & UI font size (`Cmd+=` / `Cmd+-` / `Cmd+0`, `uiFontSize`):** temporarily scale editor font size and line height proportionally, or reset to `settings.json`. Top-level `uiFontSize` (default `12`) scales all UI chrome (palette, todo sidebar, output panel, and status indicators).
 - **Template placeholders (`{{name}}`):** subtly highlighted in Markdown and plaintext; press `Cmd+Shift+]` / `Cmd+Shift+[` (or `Alt+Tab` / `Alt+Shift+Tab`) to jump to and select the next/previous placeholder.

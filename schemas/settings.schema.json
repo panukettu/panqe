@@ -288,6 +288,81 @@
         }
       }
     },
+    "formatter": {
+      "type": "object",
+      "description": "Optional bun fmt options: shared defaults at top level and per-language overrides (empty by default).",
+      "default": {},
+      "additionalProperties": false,
+      "properties": {
+        "printWidth": { "$ref": "#/definitions/formatterRule/properties/printWidth" },
+        "tabWidth": { "$ref": "#/definitions/formatterRule/properties/tabWidth" },
+        "useTabs": { "$ref": "#/definitions/formatterRule/properties/useTabs" },
+        "semi": { "$ref": "#/definitions/formatterRule/properties/semi" },
+        "singleQuote": { "$ref": "#/definitions/formatterRule/properties/singleQuote" },
+        "jsxSingleQuote": { "$ref": "#/definitions/formatterRule/properties/jsxSingleQuote" },
+        "quoteProps": { "$ref": "#/definitions/formatterRule/properties/quoteProps" },
+        "trailingComma": { "$ref": "#/definitions/formatterRule/properties/trailingComma" },
+        "bracketSpacing": { "$ref": "#/definitions/formatterRule/properties/bracketSpacing" },
+        "bracketSameLine": { "$ref": "#/definitions/formatterRule/properties/bracketSameLine" },
+        "arrowParens": { "$ref": "#/definitions/formatterRule/properties/arrowParens" },
+        "objectWrap": { "$ref": "#/definitions/formatterRule/properties/objectWrap" },
+        "singleAttributePerLine": {
+          "$ref": "#/definitions/formatterRule/properties/singleAttributePerLine"
+        },
+        "htmlWhitespaceSensitivity": {
+          "$ref": "#/definitions/formatterRule/properties/htmlWhitespaceSensitivity"
+        },
+        "proseWrap": { "$ref": "#/definitions/formatterRule/properties/proseWrap" },
+        "embeddedLanguageFormatting": {
+          "$ref": "#/definitions/formatterRule/properties/embeddedLanguageFormatting"
+        },
+        "endOfLine": { "$ref": "#/definitions/formatterRule/properties/endOfLine" },
+        "insertFinalNewline": {
+          "$ref": "#/definitions/formatterRule/properties/insertFinalNewline"
+        },
+        "sortImports": { "$ref": "#/definitions/formatterRule/properties/sortImports" },
+        "sortTailwindcss": { "$ref": "#/definitions/formatterRule/properties/sortTailwindcss" },
+        "sortPackageJson": { "$ref": "#/definitions/formatterRule/properties/sortPackageJson" },
+        "jsdoc": { "$ref": "#/definitions/formatterRule/properties/jsdoc" },
+        "flavor": { "$ref": "#/definitions/formatterRule/properties/flavor" },
+        "typescript": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for TypeScript (.ts, .mts, .cts) and base for .tsx."
+        },
+        "tsx": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for TSX (.tsx), layered over typescript."
+        },
+        "javascript": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for JavaScript (.js, .mjs, .cjs) and base for .jsx."
+        },
+        "jsx": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for JSX (.jsx), layered over javascript."
+        },
+        "markdown": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for Markdown (.md, .markdown, .mdx)."
+        },
+        "json": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for JSON (.json, .jsonc)."
+        },
+        "css": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for CSS (.css)."
+        },
+        "html": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for HTML (.html)."
+        },
+        "yaml": {
+          "$ref": "#/definitions/formatterRule",
+          "description": "Formatter overrides for YAML (.yaml, .yml)."
+        }
+      }
+    },
     "workingDirectory": {
       "type": "string",
       "deprecated": true,
@@ -297,6 +372,118 @@
       "type": "string",
       "deprecated": true,
       "description": "Deprecated: use local.defaultFilename instead."
+    }
+  },
+  "definitions": {
+    "formatterRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "printWidth": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Line length to wrap at (bun fmt default: 80)."
+        },
+        "tabWidth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "description": "Spaces per indentation level (falls back to editor.tabSize)."
+        },
+        "useTabs": {
+          "type": "boolean",
+          "description": "Indent with tabs instead of spaces (falls back to !editor.insertSpaces)."
+        },
+        "semi": {
+          "type": "boolean",
+          "description": "Print semicolons at the ends of statements (false passes --no-semi)."
+        },
+        "singleQuote": {
+          "type": "boolean",
+          "description": "Use single quotes instead of double quotes."
+        },
+        "jsxSingleQuote": {
+          "type": "boolean",
+          "description": "Use single quotes in JSX."
+        },
+        "quoteProps": {
+          "type": "string",
+          "enum": ["as-needed", "consistent", "preserve"],
+          "description": "When to quote object property names."
+        },
+        "trailingComma": {
+          "type": "string",
+          "enum": ["all", "es5", "none"],
+          "description": "Print trailing commas in multi-line comma-separated syntax."
+        },
+        "bracketSpacing": {
+          "type": "boolean",
+          "description": "Print spaces between brackets in object literals."
+        },
+        "bracketSameLine": {
+          "type": "boolean",
+          "description": "Put the closing > of a multi-line JSX/HTML element at the end of the last line."
+        },
+        "arrowParens": {
+          "type": "string",
+          "enum": ["always", "avoid"],
+          "description": "Include parentheses around a sole arrow function parameter."
+        },
+        "objectWrap": {
+          "type": "string",
+          "enum": ["preserve", "collapse"],
+          "description": "How to wrap object literals."
+        },
+        "singleAttributePerLine": {
+          "type": "boolean",
+          "description": "Enforce single attribute per line in HTML and JSX."
+        },
+        "htmlWhitespaceSensitivity": {
+          "type": "string",
+          "enum": ["css", "strict", "ignore"],
+          "description": "Global whitespace sensitivity for HTML files."
+        },
+        "proseWrap": {
+          "type": "string",
+          "enum": ["preserve", "always", "never"],
+          "description": "How to wrap prose in Markdown files."
+        },
+        "embeddedLanguageFormatting": {
+          "type": "string",
+          "enum": ["auto", "off"],
+          "description": "Control formatting of embedded code blocks (e.g. Markdown fences)."
+        },
+        "endOfLine": {
+          "type": "string",
+          "enum": ["lf", "crlf", "cr", "auto"],
+          "description": "Line ending style."
+        },
+        "insertFinalNewline": {
+          "type": "boolean",
+          "description": "End files with a trailing newline."
+        },
+        "sortImports": {
+          "type": "boolean",
+          "description": "Sort and group imports."
+        },
+        "sortTailwindcss": {
+          "type": "boolean",
+          "description": "Sort Tailwind CSS classes."
+        },
+        "sortPackageJson": {
+          "type": "boolean",
+          "description": "Sort the keys of package.json."
+        },
+        "jsdoc": {
+          "type": "boolean",
+          "description": "Format JSDoc comments."
+        },
+        "flavor": {
+          "type": "string",
+          "enum": ["prettier", "oxfmt"],
+          "description": "Built-in formatting preset when no config file is used."
+        }
+      }
     }
   }
 }

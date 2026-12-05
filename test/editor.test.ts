@@ -11,21 +11,21 @@ describe("resolveScope", () => {
   const violet = THEMES["overload-violet"];
   test("the most specific matching rule wins, property by property", () => {
     expect(resolveScope(violet, ["source.ts", "keyword.control.flow.ts"]).color).toBe("#fb6394");
-    expect(resolveScope(violet, ["source.ts", "string.quoted.double.ts"]).color).toBe("#fe9b67");
+    expect(resolveScope(violet, ["source.ts", "string.quoted.double.ts"]).color).toBe("#fe8c7f");
     expect(resolveScope(violet, ["source.ts", "constant.numeric.decimal.ts"]).color).toBe(
-      "#a7aafe",
+      "#ffd06d",
     );
     expect(resolveScope(violet, ["source.ts", "variable.language.this.ts"])).toMatchObject({
-      color: "#71aef8",
+      color: "#47b8ec",
       fontStyle: "italic",
     });
   });
   test("selectors with ancestors need those ancestors", () => {
     const param = ["source.ts", "meta.parameters.ts", "variable.parameter.ts"];
-    expect(resolveScope(violet, param)).toMatchObject({ color: "#adffd3", fontStyle: "italic" });
-    expect(resolveScope(violet, ["source.ts", "variable.parameter.ts"]).color).not.toBe("#adffd3");
+    expect(resolveScope(violet, param)).toMatchObject({ color: "#adffd4", fontStyle: "italic" });
+    expect(resolveScope(violet, ["source.ts", "variable.parameter.ts"]).color).not.toBe("#adffd4");
     // "source.solidity …" rules don't apply to TypeScript.
-    expect(resolveScope(violet, ["source.ts", "storage.type.function.ts"]).color).toBe("#e589ea");
+    expect(resolveScope(violet, ["source.ts", "storage.type.function.ts"]).color).toBe("#ec86df");
   });
   test("every theme gives comments, strings and keywords a colour", () => {
     for (const id of THEME_IDS) {

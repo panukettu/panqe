@@ -3,7 +3,12 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkCode, rewriteDiagnostics } from "../src/bun/checker";
-import { formatWithBun, isBunFormattable } from "../src/bun/format";
+import {
+  buildBunFmtArgs,
+  formatWithBun,
+  isBunFormattable,
+  resolveFormatterRule,
+} from "../src/bun/format";
 
 let dir: string;
 beforeEach(async () => {
@@ -56,6 +61,80 @@ describe("formatWithBun", () => {
       insertSpaces: true,
     });
     expect(dashed).toEqual({ ok: true, formatted: "const a = 1;\n" });
+  });
+
+  test("resolves shared and per-language formatter settings (with tsx/jsx inheritance)", () => {
+    const formatter = {
+      printWidth: 100,
+      semi: false,
+      typescript: { singleQuote: true, semi: true },
+      tsx: { jsxSingleQuote: true },
+      javascript: { singleQuote: false },
+      jsx: { bracketSameLine: true },
+      markdown: { printWidth: 72, proseWrap: "always" as const },
+    };
+
+    expect(resolveFormatterRule("/a/app.ts", formatter)).toEqual({
+      printWidth: 100,
+      semi: true,
+      singleQuote: true,
+    });
+    expect(resolveFormatterRule("/a/App.tsx", formatter)).toEqual({
+      printWidth: 100,
+      semi: true,
+      singleQuote: true,
+      jsxSingleQuote: true,
+    });
+    expect(resolveFormatterRule("/a/App.jsx", formatter)).toEqual({
+      printWidth: 100,
+      semi: false,
+      singleQuote: false,
+      bracketSameLine: true,
+    });
+    expect(resolveFormatterRule("/a/notes.md", formatter)).toEqual({
+      printWidth: 72,
+      semi: false,
+      proseWrap: "always",
+    });
+
+    const args = buildBunFmtArgs(
+      "bun",
+      "App.tsx",
+      { tabSize: 2, insertSpaces: true },
+      { tabWidth: 4, useTabs: true, semi: false, singleQuote: true, trailingComma: "none" },
+    );
+    expect(args).toContain("--tab-width=4");
+    expect(args).toContain("--use-tabs");
+    expect(args).toContain("--no-semi");
+    expect(args).toContain("--single-quote");
+    expect(args).toContain("--trailing-comma=none");
+  });
+
+  test("applies per-language formatter settings when invoking bun fmt", async () => {
+    const formatter = {
+      singleQuote: true,
+      typescript: { semi: false, trailingComma: "none" as const },
+      markdown: { printWidth: 30, proseWrap: "always" as const },
+    };
+
+    const ts = await formatWithBun(
+      "/a/scratch.ts",
+      'const obj = { a: "hi", b: "yo" }\n',
+      { tabSize: 2, insertSpaces: true },
+      formatter,
+    );
+    expect(ts).toEqual({ ok: true, formatted: "const obj = { a: 'hi', b: 'yo' }\n" });
+
+    const md = await formatWithBun(
+      "/a/notes.md",
+      "one two three four five six seven eight nine ten\n",
+      { tabSize: 2, insertSpaces: true },
+      formatter,
+    );
+    expect(md.ok).toBe(true);
+    if (md.ok) {
+      expect(md.formatted.split("\n").filter(Boolean).length).toBeGreaterThan(1);
+    }
   });
 });
 

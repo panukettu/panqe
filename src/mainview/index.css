@@ -276,11 +276,11 @@
 /* Fallbacks match overload violet; editor.ts overwrites them from the loaded theme. */
 :root {
   color-scheme: dark;
-  --bg: #14101b;
+  --bg: #14101c;
   --fg: #e3dfea;
   --muted: #9d97b2;
-  --panel: #1b1722;
-  --border: #2f2b37cc;
+  --panel: #1e1a26;
+  --border: #35303dcc;
   --accent: #b4abfd;
   --focus: #b4abfdb3;
   --error: #fa5e75;

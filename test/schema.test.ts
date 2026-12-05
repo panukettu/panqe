@@ -10,6 +10,7 @@ import {
   parseSettings,
   SETTINGS_SCHEMA_URL,
 } from "../src/bun/store";
+import { FORMATTER_LANGUAGES } from "../src/shared/languages";
 import { THEME_IDS } from "../src/shared/themes";
 
 describe("configuration JSON schemas", () => {
@@ -29,6 +30,10 @@ describe("configuration JSON schemas", () => {
     );
     expect(props.theme.enum).toEqual([...THEME_IDS]);
     expect(props.cloud.properties.provider.enum).toEqual(["gdrive", "r2"]);
+    expect(props.formatter.default).toEqual({});
+    for (const lang of FORMATTER_LANGUAGES) {
+      expect(lang in props.formatter.properties).toBe(true);
+    }
 
     expect(props.local.properties.workingDirectory.default).toBe(
       DEFAULT_SETTINGS.local.workingDirectory,

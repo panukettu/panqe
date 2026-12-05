@@ -8,7 +8,7 @@ a quick editor with gdrive/r2 sync
 curl -fsSL https://2p.gs/panqe.sh | bash
 ```
 
-_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.1` or `PANQE_INSTALL_DIR=~/Applications`.)_
+_(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Applications/panqe.app`. Override with `PANQE_VERSION=v0.3.2` or `PANQE_INSTALL_DIR=~/Applications`.)_
 
 ## Requirements (building from source)
 
@@ -177,6 +177,21 @@ settings.json's `editor` section; any other key is an error. Defaults are in `sr
 | `autocomplete`        | `true`                                | suggest keywords and names from the file                     |
 | `jumpMode`            | `"auto"`                              | jump motion scope: `"auto"`, `"full"` or `"directional"`     |
 | `scrollbarSize`       | `8`                                   | pixels; `0` hides scrollbars                                 |
+
+### Formatter options (`formatter`)
+
+Optional `formatter` section in `settings.json` (empty `{}` by default) configures `bun fmt` (`Cmd+Shift+F`). Shared options go at the top level and can be overridden per language (`typescript`, `tsx`, `javascript`, `jsx`, `markdown`, `json`, `css`, `html`, `yaml`; `tsx` inherits from `typescript` and `jsx` from `javascript`). Indentation defaults to `editor.tabSize` / `editor.insertSpaces` unless `tabWidth` or `useTabs` is set.
+
+```json
+{
+  "formatter": {
+    "printWidth": 100,
+    "singleQuote": true,
+    "typescript": { "semi": false },
+    "markdown": { "proseWrap": "always", "printWidth": 80 }
+  }
+}
+```
 
 Keys: Cmd+S saves, Cmd+K Cmd+C (or Cmd+K C) toggles a line comment, Cmd+F opens find and replace, Cmd+G / Cmd+Shift+G go to the next and previous match, Cmd+D selects the next occurrence, Cmd+Alt+G goes to a line, Cmd+Z / Cmd+Shift+Z undo and redo, Tab indents.
 

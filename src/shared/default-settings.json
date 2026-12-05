@@ -44,5 +44,6 @@
     "autocomplete": true,
     "jumpMode": "auto",
     "scrollbarSize": 8
-  }
+  },
+  "formatter": {}
 }

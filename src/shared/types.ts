@@ -1,9 +1,10 @@
 import type { RPCSchema } from "electrobun";
 import type { Keybindings, KeybindingsState } from "./keybindings";
+import type { FormatterLanguage } from "./languages";
 import type { THEME_IDS } from "./themes";
 import type { TodoList } from "./todos";
 
-export type { Keybindings, KeybindingsState, TodoList };
+export type { FormatterLanguage, Keybindings, KeybindingsState, TodoList };
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
@@ -59,6 +60,63 @@ export type EditorOptions = {
   /** Pixels; 0 hides the scrollbars. */
   scrollbarSize: number;
 };
+
+/** Per-language or shared `bun fmt` options under `settings.json`'s `formatter` section. */
+export type FormatterRule = {
+  /** Line length to wrap at (bun fmt default: 80). */
+  printWidth?: number;
+  /** Spaces per indentation level (falls back to editor.tabSize). */
+  tabWidth?: number;
+  /** Indent with tabs instead of spaces (falls back to !editor.insertSpaces). */
+  useTabs?: boolean;
+  /** Print semicolons at the ends of statements (false passes --no-semi). */
+  semi?: boolean;
+  /** Use single quotes instead of double quotes. */
+  singleQuote?: boolean;
+  /** Use single quotes in JSX. */
+  jsxSingleQuote?: boolean;
+  /** When to quote object property names. */
+  quoteProps?: "as-needed" | "consistent" | "preserve";
+  /** Print trailing commas in multi-line comma-separated syntax. */
+  trailingComma?: "all" | "es5" | "none";
+  /** Print spaces between brackets in object literals (false passes --no-bracket-spacing). */
+  bracketSpacing?: boolean;
+  /** Put the closing > of a multi-line JSX/HTML element at the end of the last line. */
+  bracketSameLine?: boolean;
+  /** Include parentheses around a sole arrow function parameter. */
+  arrowParens?: "always" | "avoid";
+  /** How to wrap object literals. */
+  objectWrap?: "preserve" | "collapse";
+  /** Enforce single attribute per line in HTML and JSX. */
+  singleAttributePerLine?: boolean;
+  /** Global whitespace sensitivity for HTML files. */
+  htmlWhitespaceSensitivity?: "css" | "strict" | "ignore";
+  /** How to wrap prose in Markdown files. */
+  proseWrap?: "preserve" | "always" | "never";
+  /** Control formatting of embedded code blocks (e.g. Markdown fences). */
+  embeddedLanguageFormatting?: "auto" | "off";
+  /** Line ending style. */
+  endOfLine?: "lf" | "crlf" | "cr" | "auto";
+  /** End files with a trailing newline (false passes --no-insert-final-newline). */
+  insertFinalNewline?: boolean;
+  /** Sort and group imports. */
+  sortImports?: boolean;
+  /** Sort Tailwind CSS classes. */
+  sortTailwindcss?: boolean;
+  /** Sort the keys of package.json. */
+  sortPackageJson?: boolean;
+  /** Format JSDoc comments. */
+  jsdoc?: boolean;
+  /** Built-in formatting preset when no config file is used. */
+  flavor?: "prettier" | "oxfmt";
+};
+
+/**
+ * Formatter settings (`bun fmt`): shared options at top level with optional
+ * per-language overrides (`typescript`, `tsx`, `javascript`, `jsx`, `markdown`,
+ * `json`, `css`, `html`, `yaml`). Empty by default.
+ */
+export type FormatterSettings = FormatterRule & Partial<Record<FormatterLanguage, FormatterRule>>;
 
 /** Where the scratch file lives: a folder and the file opened in it. */
 export type FileLocation = {
@@ -117,6 +175,8 @@ export type Settings = {
   /** Show panqe on whichever macOS Space is active when toggled. */
   allWorkspaces?: boolean;
   editor: EditorOptions;
+  /** Optional `bun fmt` options: shared defaults at top level and per-language overrides. */
+  formatter: FormatterSettings;
 };
 
 export type AutoSave = Pick<Settings, "autoSave" | "autoSaveDelay">;

@@ -139,6 +139,41 @@ describe("parseSettings", () => {
       "editor.fontFamily",
     );
   });
+  test("formatter defaults to empty and validates shared and per-language options", () => {
+    expect(DEFAULT_SETTINGS.formatter).toEqual({});
+    const parsed = parseSettings(
+      JSON.stringify({
+        formatter: {
+          printWidth: 100,
+          singleQuote: true,
+          typescript: { semi: false, trailingComma: "none" },
+          markdown: { proseWrap: "always", printWidth: 80 },
+        },
+      }),
+      "/h",
+    );
+    expect(parsed.formatter).toEqual({
+      printWidth: 100,
+      singleQuote: true,
+      typescript: { semi: false, trailingComma: "none" },
+      markdown: { proseWrap: "always", printWidth: 80 },
+    });
+    expect(() => parseSettings('{"formatter": {"unknownKey": true}}', "/h")).toThrow(
+      "formatter.unknownKey isn't a setting here",
+    );
+    expect(() => parseSettings('{"formatter": {"markdown": {"nope": 1}}}', "/h")).toThrow(
+      "formatter.markdown.nope isn't a setting here",
+    );
+    expect(() => parseSettings('{"formatter": {"printWidth": 0}}', "/h")).toThrow(
+      "formatter.printWidth must be a whole number of 1 or more",
+    );
+    expect(() => parseSettings('{"formatter": {"typescript": {"tabWidth": 20}}}', "/h")).toThrow(
+      "formatter.typescript.tabWidth must be a whole number from 1 to 16",
+    );
+    expect(() => parseSettings('{"formatter": {"markdown": {"proseWrap": "hard"}}}', "/h")).toThrow(
+      "formatter.markdown.proseWrap must be one of: preserve, always, never",
+    );
+  });
   test("autosave defaults to off with 2000 ms delay, and can be overridden", () => {
     expect(DEFAULT_SETTINGS).toMatchObject({ autoSave: false, autoSaveDelay: 2000 });
     expect(parseSettings('{"autoSave": true, "autoSaveDelay": 0}', "/h")).toMatchObject({

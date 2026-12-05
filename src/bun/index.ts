@@ -974,8 +974,10 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           inFlightSaves = Math.max(0, inFlightSaves - 1);
         }
       },
-      format: ({ path, content, tabSize, insertSpaces }) =>
-        formatWithBun(path, content, { tabSize, insertSpaces }),
+      format: async ({ path, content, tabSize, insertSpaces }) => {
+        const { settings } = await loadState();
+        return formatWithBun(path, content, { tabSize, insertSpaces }, settings.formatter);
+      },
       check: async ({ path, content, cursorOffset }) => {
         const doc = current;
         if (path !== doc?.path) throw new Error(`Not the open document: ${path}`);

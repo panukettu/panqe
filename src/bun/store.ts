@@ -12,6 +12,7 @@ import {
   type Keybindings,
   type KeybindingsState,
 } from "../shared/keybindings";
+import { FORMATTER_LANGUAGES } from "../shared/languages";
 import { isPlainObject, mergeDeep, type PlainObject } from "../shared/objects";
 import { parseShortcut } from "../shared/shortcut";
 import { THEME_IDS } from "../shared/themes";
@@ -36,6 +37,8 @@ import type {
   CloudProvider,
   Doc,
   FileLocation,
+  FormatterRule,
+  FormatterSettings,
   Settings,
   SettingsState,
   ThemeId,
@@ -174,6 +177,47 @@ const validateEditor = (editor: EditorOptions) => {
   }
 };
 
+const FORMATTER_ENUMS = {
+  quoteProps: ["as-needed", "consistent", "preserve"],
+  trailingComma: ["all", "es5", "none"],
+  arrowParens: ["always", "avoid"],
+  objectWrap: ["preserve", "collapse"],
+  htmlWhitespaceSensitivity: ["css", "strict", "ignore"],
+  proseWrap: ["preserve", "always", "never"],
+  embeddedLanguageFormatting: ["auto", "off"],
+  endOfLine: ["lf", "crlf", "cr", "auto"],
+  flavor: ["prettier", "oxfmt"],
+} as const;
+
+const validateFormatterRule = (rule: FormatterRule, prefix: string) => {
+  if (
+    rule.printWidth !== undefined &&
+    (!Number.isInteger(rule.printWidth) || rule.printWidth < 1)
+  ) {
+    throw new Error(`${prefix}printWidth must be a whole number of 1 or more.`);
+  }
+  if (
+    rule.tabWidth !== undefined &&
+    (!Number.isInteger(rule.tabWidth) || rule.tabWidth < 1 || rule.tabWidth > 16)
+  ) {
+    throw new Error(`${prefix}tabWidth must be a whole number from 1 to 16.`);
+  }
+  for (const [key, allowed] of Object.entries(FORMATTER_ENUMS)) {
+    const value = rule[key as keyof typeof FORMATTER_ENUMS];
+    if (value !== undefined && !(allowed as readonly string[]).includes(value)) {
+      throw new Error(`${prefix}${key} must be one of: ${allowed.join(", ")}.`);
+    }
+  }
+};
+
+const validateFormatter = (formatter: FormatterSettings) => {
+  validateFormatterRule(formatter, "formatter.");
+  for (const lang of FORMATTER_LANGUAGES) {
+    const langRule = formatter[lang];
+    if (langRule !== undefined) validateFormatterRule(langRule, `formatter.${lang}.`);
+  }
+};
+
 /** Trim and check the app keys; throws an Error whose message is shown under the editor. */
 export const validateSettings = (input: Settings, home: string): Settings => {
   const local = validateLocal(input.local, home);
@@ -187,6 +231,7 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     alwaysOnTop,
     allWorkspaces,
     editor,
+    formatter,
   } = input;
   const { runOnSave } = input;
   if (runOnSave !== undefined && typeof runOnSave !== "boolean" && runOnSave !== "outputOpen") {
@@ -205,6 +250,7 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     throw new Error(`toggleShortcut: ${message(error)}`);
   }
   validateEditor(editor);
+  validateFormatter(formatter);
   if (!Number.isFinite(autoSaveDelay) || autoSaveDelay < 0) {
     throw new Error("autoSaveDelay must be 0 or more milliseconds.");
   }
@@ -226,10 +272,43 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     ...(alwaysOnTop !== undefined && { alwaysOnTop }),
     ...(allWorkspaces !== undefined && { allWorkspaces }),
     editor,
+    formatter,
   };
 };
 
 type Shape = { [key: string]: "string" | "number" | "boolean" | "object" | Shape };
+
+/** settings.json's "formatter" option keys (shared or per-language). */
+const FORMATTER_RULE_SHAPE: Shape = {
+  printWidth: "number",
+  tabWidth: "number",
+  useTabs: "boolean",
+  semi: "boolean",
+  singleQuote: "boolean",
+  jsxSingleQuote: "boolean",
+  quoteProps: "string",
+  trailingComma: "string",
+  bracketSpacing: "boolean",
+  bracketSameLine: "boolean",
+  arrowParens: "string",
+  objectWrap: "string",
+  singleAttributePerLine: "boolean",
+  htmlWhitespaceSensitivity: "string",
+  proseWrap: "string",
+  embeddedLanguageFormatting: "string",
+  endOfLine: "string",
+  insertFinalNewline: "boolean",
+  sortImports: "boolean",
+  sortTailwindcss: "boolean",
+  sortPackageJson: "boolean",
+  jsdoc: "boolean",
+  flavor: "string",
+};
+
+const FORMATTER_SHAPE: Shape = {
+  ...FORMATTER_RULE_SHAPE,
+  ...Object.fromEntries(FORMATTER_LANGUAGES.map((lang) => [lang, FORMATTER_RULE_SHAPE])),
+};
 
 /** settings.json's "editor" keys: no others are allowed. */
 const EDITOR_SHAPE: Shape = {
@@ -274,6 +353,7 @@ const SETTINGS_SHAPE: Shape = {
   alwaysOnTop: "boolean",
   allWorkspaces: "boolean",
   editor: EDITOR_SHAPE,
+  formatter: FORMATTER_SHAPE,
 };
 
 /** Shapes whose objects may only have the keys listed. */
@@ -282,6 +362,8 @@ const CLOSED = new Set<Shape>([
   CLOUD_SHAPE,
   EDITOR_SHAPE,
   EDITOR_SHAPE["padding"] as Shape,
+  FORMATTER_RULE_SHAPE,
+  FORMATTER_SHAPE,
 ]);
 
 /** Throws on the first key of `saved` that isn't the JSON type `shape` gives it. */

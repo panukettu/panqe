@@ -8,6 +8,7 @@ import {
   fileName,
 } from "../shared/cloud";
 import { findRunnableFences, resolveRunnableTarget } from "../shared/fences";
+import { resolveFormatterRule } from "../shared/formatter";
 import { DEFAULT_KEYBINDINGS } from "../shared/keybindings";
 import { isFormattable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
 import { formatShortcutDisplay, matchesKeybinding } from "../shared/shortcut";
@@ -1412,9 +1413,13 @@ function App() {
     if (!path || !ed) return;
     const isJsonFile =
       kindRef.current === "settings" || kindRef.current === "keybindings" || /\.json$/i.test(path);
+    const useJsonPretty =
+      !isFormattable(path) ||
+      (isJsonFile &&
+        Object.keys(resolveFormatterRule(path, settingsRef.current?.formatter)).length === 0);
     const selected = editor.current.selectionText();
     if (selected) {
-      if (isJsonFile || !isFormattable(path)) {
+      if (useJsonPretty) {
         const result = editor.current.formatJson();
         if (result.ok) {
           setError(undefined);
@@ -1458,7 +1463,7 @@ function App() {
       return;
     }
 
-    if (isJsonFile || !isFormattable(path)) {
+    if (useJsonPretty) {
       const result = editor.current.formatJson();
       if (result.ok) {
         setError(undefined);

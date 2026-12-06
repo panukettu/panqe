@@ -261,14 +261,25 @@ function TestResultsView({ parsed, exitFailed }: { parsed: ParsedTestRun; exitFa
 type OutputProps = {
   run: RunView;
   log: RefObject<RunLog>;
-  shortcut: string;
+  runShortcut?: string;
+  checkShortcut?: string;
+  closeShortcut?: string;
   onStop: () => void;
   onClose: () => void;
   onResize: (height: number) => void;
 };
 
 /** The bottom panel: structured collapsible test output, or streamed stdout/stderr. */
-export function Output({ run, log, shortcut, onStop, onClose, onResize }: OutputProps) {
+export function Output({
+  run,
+  log,
+  runShortcut,
+  checkShortcut,
+  closeShortcut,
+  onStop,
+  onClose,
+  onResize,
+}: OutputProps) {
   const body = useRef<HTMLPreElement>(null);
   /** The run's text, appended outside React (keyed by run, so each run starts empty). */
   const text = useRef<HTMLSpanElement>(null);
@@ -352,6 +363,16 @@ export function Output({ run, log, shortcut, onStop, onClose, onResize }: Output
     window.addEventListener("mouseup", up);
   };
 
+  const closeHint = [closeShortcut, "Esc"].filter(Boolean).join(" / ");
+  const headerTitle =
+    run.kind === "check"
+      ? checkShortcut
+        ? `Check again (${checkShortcut})`
+        : "Check again"
+      : runShortcut
+        ? `Run again (${runShortcut})`
+        : "Run again";
+
   return (
     <section
       className="output"
@@ -372,10 +393,7 @@ export function Output({ run, log, shortcut, onStop, onClose, onResize }: Output
         onMouseDown={startResize}
       />
       <header>
-        <span
-          className="output-name"
-          title={run.kind === "check" ? "Check again: ⇧⌘K" : `Run again: ${shortcut}`}
-        >
+        <span className="output-name" title={headerTitle}>
           {run.name}
         </span>
         <span
@@ -414,7 +432,7 @@ export function Output({ run, log, shortcut, onStop, onClose, onResize }: Output
           type="button"
           className="output-button"
           aria-label="Close output"
-          title={running ? "Stop and close (Esc)" : "Close (Esc)"}
+          title={running ? `Stop and close (${closeHint})` : `Close (${closeHint})`}
           onClick={onClose}
         >
           ×

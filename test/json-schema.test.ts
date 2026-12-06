@@ -60,6 +60,9 @@ describe("JSON Schema extraction and pluggable registry", () => {
     expect(builtInJsonSchemaLoader({ path: "/tmp/custom.json", docKind: "keybindings" })).toBe(
       BUILTIN_JSON_SCHEMAS.keybindings,
     );
+    expect(builtInJsonSchemaLoader({ path: "/tmp/custom.json", docKind: "snips" })).toBe(
+      BUILTIN_JSON_SCHEMAS.snips,
+    );
     expect(builtInJsonSchemaLoader({ path: "/Users/me/.config/panqe/providers.json" })).toBe(
       BUILTIN_JSON_SCHEMAS.providers,
     );

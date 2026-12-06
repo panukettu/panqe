@@ -126,9 +126,11 @@ describe("shortcut helpers for keybindings", () => {
     expect(toCodeMirrorKey("Opt+Shift+R")).toBe("Alt-Shift-r");
     expect(toCodeMirrorKey("")).toBeUndefined();
 
-    expect(toMenuAccelerator("Cmd+Shift+P")).toBe("Shift+p");
-    expect(toMenuAccelerator("Cmd+,")).toBe(",");
+    expect(toMenuAccelerator("Cmd+Shift+P")).toBe("Cmd+Shift+p");
+    expect(toMenuAccelerator("Cmd+,")).toBe("Cmd+,");
+    expect(toMenuAccelerator("Cmd+Plus")).toBe("Cmd+plus");
     expect(toMenuAccelerator("Opt+R")).toBeUndefined();
+    expect(toMenuAccelerator("Ctrl+W")).toBeUndefined();
     expect(toMenuAccelerator("Cmd+K Cmd+C")).toBeUndefined();
 
     expect(formatShortcutDisplay("Cmd+K Cmd+C")).toBe("⌘K ⌘C");

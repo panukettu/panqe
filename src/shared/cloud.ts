@@ -3,6 +3,9 @@ import type { CloudLocation, CloudProvider } from "./types";
 /** Virtual root for cloud files' paths, which name their editor models and window titles. */
 export const CLOUD_ROOT = "/cloud";
 
+/** Whether `path` is a virtual cloud document path under `/cloud/...`. */
+export const isCloudPath = (path: string): boolean => path.startsWith(`${CLOUD_ROOT}/`);
+
 const CLOUD_LABELS: Record<CloudProvider, string> = {
   gdrive: "Google Drive",
   r2: "Cloudflare R2",

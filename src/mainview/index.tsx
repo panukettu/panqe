@@ -6,12 +6,15 @@ import {
   cloudLabel,
   cloudProviderFromPath,
   fileName,
+  isCloudPath,
 } from "../shared/cloud";
+import { isConfigDocKind, resolveCloseAction } from "../shared/close-action";
 import { findRunnableFences, resolveRunnableTarget } from "../shared/fences";
 import { resolveFormatterRule } from "../shared/formatter";
 import { DEFAULT_KEYBINDINGS } from "../shared/keybindings";
 import { isFormattable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
 import { formatShortcutDisplay, matchesKeybinding } from "../shared/shortcut";
+import { SNIPS_FILENAME } from "../shared/snips";
 import { extractSymbols } from "../shared/symbols";
 import { formatStats } from "../shared/templates";
 import { formatTimeAgo } from "../shared/time";
@@ -72,9 +75,21 @@ const CLOUD_MIN_AUTOSAVE_MS = 2000;
 const workspaceKey = (kind: Workspace, provider?: CloudProvider): string =>
   kind === "cloud" ? `cloud:${provider ?? ""}` : "local";
 
-const autoSaveFor = ({ autoSave, autoSaveDelay }: Settings, kind: DocKind): AutoSave => ({
+const isConfigKind = isConfigDocKind;
+
+const snipsSourceForPath = (path?: string): SnipsLayerSource =>
+  path ? (cloudProviderFromPath(path) ?? "local") : "local";
+
+const autoSaveFor = (
+  { autoSave, autoSaveDelay }: Settings,
+  kind: DocKind,
+  path?: string,
+): AutoSave => ({
   autoSave,
-  autoSaveDelay: kind === "cloud" ? Math.max(autoSaveDelay, CLOUD_MIN_AUTOSAVE_MS) : autoSaveDelay,
+  autoSaveDelay:
+    kind === "cloud" || (path ? isCloudPath(path) : false)
+      ? Math.max(autoSaveDelay, CLOUD_MIN_AUTOSAVE_MS)
+      : autoSaveDelay,
 });
 
 // Lucide "settings" icon (ISC license).
@@ -175,15 +190,22 @@ function App() {
   const switching = useRef(false);
   const switchPending = useRef<Promise<void>>(Promise.resolve());
   const queuedSwitchRef = useRef<
-    | { next: DocKind; filename?: string; provider?: CloudProvider; relativePath?: string }
+    | {
+        next: DocKind;
+        filename?: string;
+        provider?: CloudProvider;
+        relativePath?: string;
+        snipsSource?: SnipsLayerSource;
+      }
     | undefined
   >(undefined);
   const closingRef = useRef(false);
+  const hidingRef = useRef(false);
+  const hidePending = useRef<Promise<void>>(Promise.resolve());
   const [closing, setClosing] = useState(false);
   const settingsPath = useRef<string>(undefined);
   const keybindingsFilePathRef = useRef<string>(undefined);
-  const [settingsFilePath, setSettingsFilePath] = useState<string>();
-  const [keybindingsFilePath, setKeybindingsFilePath] = useState<string>();
+  const snipsPathsRef = useRef(new Set<string>());
   const [kind, setKind] = useState<DocKind>("local");
   const [workspace, setWorkspace] = useState<Workspace>("local");
   const [cloud, setCloud] = useState<CloudStatus>("off");
@@ -332,11 +354,7 @@ function App() {
     ) {
       return;
     }
-    if (
-      path !== shownPath.current ||
-      kindRef.current === "settings" ||
-      kindRef.current === "keybindings"
-    ) {
+    if (path !== shownPath.current || isConfigKind(kindRef.current)) {
       return;
     }
     const target = resolveRunnableTarget(
@@ -367,7 +385,7 @@ function App() {
   const [saver] = useState(() =>
     createSaver({
       write: async (path, content, manual) => {
-        const isCloud = path.startsWith(`${CLOUD_ROOT}/`);
+        const isCloud = isCloudPath(path);
         const cursorAtSave = path === shownPath.current ? (editor.current?.cursorOffset() ?? 0) : 0;
         const { saved } = await withCloudOp(isCloud, () =>
           rpc.request.save({ path, content, manual }),
@@ -410,6 +428,7 @@ function App() {
       shownPath.current,
       settingsPath.current,
       keybindingsFilePathRef.current,
+      ...snipsPathsRef.current,
       ...Object.values(lastPath.current),
     ].filter((path): path is string => path !== undefined);
     const retained = saver.retain(paths);
@@ -473,10 +492,10 @@ function App() {
   }: Opened) => {
     if (doc.kind === "settings") {
       settingsPath.current = doc.path;
-      setSettingsFilePath(doc.path);
     } else if (doc.kind === "keybindings") {
       keybindingsFilePathRef.current = doc.path;
-      setKeybindingsFilePath(doc.path);
+    } else if (doc.kind === "snips") {
+      snipsPathsRef.current.add(doc.path);
     }
     kindRef.current = doc.kind;
     setKind(doc.kind);
@@ -498,13 +517,21 @@ function App() {
       setWorkspace(doc.kind);
       lastPath.current[doc.kind] = doc.path;
     }
+    const preserveCloud =
+      isConfigKind(doc.kind) &&
+      cloudProviderRef.current !== undefined &&
+      cloudProviderRef.current !== cloud.provider;
     const nextProvider =
-      doc.kind === "cloud" ? (cloudProviderFromPath(doc.path) ?? cloud.provider) : cloud.provider;
-    setCloudStatus(cloud.status);
+      doc.kind === "cloud"
+        ? (cloudProviderFromPath(doc.path) ?? cloud.provider)
+        : preserveCloud
+          ? cloudProviderRef.current
+          : cloud.provider;
+    if (!preserveCloud) setCloudStatus(cloud.status);
     setActiveCloudProvider(nextProvider);
     setError(notice ?? error ?? keybindingsError ?? snipsError ?? cloud.error);
     setPendingCloudChange(cloudChange);
-    saver.configure(autoSaveFor(settings, doc.kind));
+    saver.configure(autoSaveFor(settings, doc.kind, doc.path));
     // Unsaved text from before a switch wins over the file's.
     const content = saver.show(doc.path, doc.content);
     const dirtyNow = saver.isDirty(doc.path);
@@ -606,16 +633,29 @@ function App() {
     }
   };
 
-  /** Open a workspace's file, settings.json, or keybindings.json; a failed switch stays put. */
+  const dismissPalette = () => {
+    paletteModeRef.current = null;
+    setPaletteMode(null);
+  };
+
+  const closePalette = () => {
+    pendingFileListRef.current = undefined;
+    pendingFileTaskRef.current = undefined;
+    todoFileAtListRootRef.current = false;
+    dismissPalette();
+  };
+
+  /** Open a workspace's file, settings.json, keybindings.json, or snips.json; a failed switch stays put. */
   const switchTo = (
     next: DocKind,
     filename?: string,
     provider?: CloudProvider,
     relativePath?: string,
+    snipsSource?: SnipsLayerSource,
   ): Promise<void> => {
-    if (closingRef.current) return switchPending.current;
+    if (closingRef.current || hidingRef.current) return switchPending.current;
     if (switching.current) {
-      queuedSwitchRef.current = { next, filename, provider, relativePath };
+      queuedSwitchRef.current = { next, filename, provider, relativePath, snipsSource };
       return switchPending.current;
     }
     const task = async () => {
@@ -624,20 +664,32 @@ function App() {
         // Autosave on: land pending edits (and so settings changes) first.
         // Autosave off: nothing is written; unsaved edits stay in the editor.
         await saver.autoSaveNow();
-        const previous =
-          next === "settings" || next === "keybindings" ? undefined : lastPath.current[next];
+        if (next === "snips") {
+          const source = snipsSource ?? "local";
+          const keep =
+            source !== "local" &&
+            saver
+              .dirtyPaths()
+              .some(
+                (path) =>
+                  path.startsWith(`${CLOUD_ROOT}/${source}/`) &&
+                  fileName(path).toLowerCase() === SNIPS_FILENAME,
+              );
+          const opened = await withCloudOp(source !== "local", () =>
+            rpc.request.openSnips({ source, keep }),
+          );
+          await show(opened);
+          return;
+        }
+        const previous = isConfigKind(next) ? undefined : lastPath.current[next];
         const keep = relativePath
           ? next === "cloud" &&
             saver
               .dirtyPaths()
-              .some(
-                (path) => path.startsWith(`${CLOUD_ROOT}/`) && path.endsWith(`/${relativePath}`),
-              )
+              .some((path) => isCloudPath(path) && path.endsWith(`/${relativePath}`))
           : filename
             ? next === "cloud" &&
-              saver
-                .dirtyPaths()
-                .some((path) => path.startsWith(`${CLOUD_ROOT}/`) && fileName(path) === filename)
+              saver.dirtyPaths().some((path) => isCloudPath(path) && fileName(path) === filename)
             : !!previous && saver.isDirty(previous);
         const opened = await withCloudOp(next === "cloud", () =>
           rpc.request.open({
@@ -650,13 +702,23 @@ function App() {
         );
         await show(opened);
       } catch (err) {
-        setError(errorMessage(err));
+        if (next === "snips") {
+          setError(`Could not open snips.json (${snipsSource ?? "local"}): ${errorMessage(err)}`);
+        } else {
+          setError(errorMessage(err));
+        }
       } finally {
         switching.current = false;
         const queued = queuedSwitchRef.current;
         queuedSwitchRef.current = undefined;
         if (queued && !closingRef.current) {
-          void switchTo(queued.next, queued.filename, queued.provider, queued.relativePath);
+          void switchTo(
+            queued.next,
+            queued.filename,
+            queued.provider,
+            queued.relativePath,
+            queued.snipsSource,
+          );
         } else {
           editor.current?.focus();
         }
@@ -666,10 +728,21 @@ function App() {
     return switchPending.current;
   };
 
+  const returnToWorkspace = () =>
+    switchTo(
+      workspaceRef.current,
+      undefined,
+      workspaceRef.current === "cloud" ? cloudProviderRef.current : undefined,
+    );
+
   const switchCloudProvider = (provider: CloudProvider) => {
-    if (switching.current || closingRef.current) return;
-    setPaletteMode(null);
+    if (closingRef.current || hidingRef.current) return;
+    closePalette();
     closeThemes(true);
+    if (switching.current) {
+      queuedSwitchRef.current = { next: "cloud", provider };
+      return;
+    }
     if (
       provider === "gdrive" &&
       (cloudProviderRef.current !== "gdrive" || cloudRef.current !== "connected")
@@ -692,7 +765,19 @@ function App() {
           }
         } finally {
           switching.current = false;
-          editor.current?.focus();
+          const queued = queuedSwitchRef.current;
+          queuedSwitchRef.current = undefined;
+          if (queued && !closingRef.current) {
+            void switchTo(
+              queued.next,
+              queued.filename,
+              queued.provider,
+              queued.relativePath,
+              queued.snipsSource,
+            );
+          } else {
+            editor.current?.focus();
+          }
         }
       };
       switchPending.current = task();
@@ -705,7 +790,7 @@ function App() {
     if (closingRef.current || switching.current || !editor.current) return;
     const oldPath = shownPath.current;
     if (!oldPath) return;
-    if (kindRef.current === "settings" || kindRef.current === "keybindings") {
+    if (isConfigKind(kindRef.current)) {
       setError(`${fileName(oldPath)} cannot be renamed.`);
       return;
     }
@@ -714,7 +799,7 @@ function App() {
       editor.current.focus();
       return;
     }
-    const isCloud = oldPath.startsWith(`${CLOUD_ROOT}/`);
+    const isCloud = isCloudPath(oldPath);
     try {
       // Wait for any in-flight write to `oldPath` to finish before renaming on disk/cloud.
       await saver.flush();
@@ -762,7 +847,7 @@ function App() {
 
   const toggleTodoSidebar = () => {
     if (closingRef.current) return;
-    if (kindRef.current === "settings" || kindRef.current === "keybindings") return;
+    if (isConfigKind(kindRef.current)) return;
     const next = !todoSidebarOpenRef.current;
     sidebarUserToggledRef.current = next;
     setTodoSidebarOpen(next);
@@ -1240,36 +1325,107 @@ function App() {
     void switchTo(target, scratch, provider);
   };
 
+  /** Hide the window like the global toggle hotkey, autosaving or prompting if dirty. */
+  const hideCurrentView = (): Promise<void> => {
+    if (closingRef.current || hidingRef.current) return hidePending.current;
+    const task = async () => {
+      hidingRef.current = true;
+      try {
+        await switchPending.current;
+        if (closingRef.current) return;
+        editor.current?.setLocked(true);
+        await saver.autoSaveNow();
+        await saver.flush();
+        if (closingRef.current) return;
+        const paths = saver.dirtyPaths();
+        if (!paths.length) {
+          rpc.send.hideWindow({});
+          return;
+        }
+        const choice = await rpc.request.confirmHide({ paths }, { maxRequestTime: Infinity });
+        if (closingRef.current) return;
+        if (choice === "cancel") {
+          editor.current?.focus();
+          return;
+        }
+        if (choice === "save") {
+          const savedAll = await saver.saveAll();
+          if (closingRef.current) return;
+          if (!savedAll) {
+            setError((previous) =>
+              [previous, "Some changes could not be saved."].filter(Boolean).join(" "),
+            );
+            editor.current?.focus();
+            return;
+          }
+        }
+        rpc.send.hideWindow({});
+      } catch (err) {
+        if (!closingRef.current) setError(errorMessage(err));
+      } finally {
+        hidingRef.current = false;
+        if (!closingRef.current) editor.current?.setLocked(false);
+      }
+    };
+    const pending = task();
+    hidePending.current = pending;
+    return pending;
+  };
+
   /**
-   * Close the active non-scratch view (settings.json, keybindings.json, or todos)
-   * and return to the workspace's scratch file; on a scratch file, close the window safely.
+   * Close the topmost transient view (palette, theme picker, output panel, markdown preview),
+   * return from config (settings, keybindings, snips) or todos back to scratch,
+   * or hide panqe when already on scratch.
    */
   const closeCurrentView = () => {
-    if (closingRef.current) return;
-    setPaletteMode(null);
-    closeThemes(true);
-    const inConfigNow = kindRef.current === "settings" || kindRef.current === "keybindings";
-    if (inConfigNow) {
-      void switchTo(workspaceRef.current);
-      return;
+    if (closingRef.current || hidingRef.current) return;
+    const action = resolveCloseAction({
+      overlayOpen: paletteModeRef.current !== null || themeOpenRef.current,
+      outputOpen: !!runsRef.current.run,
+      previewVisible:
+        previewOpenRef.current &&
+        !isConfigKind(kindRef.current) &&
+        !!shownPath.current &&
+        languageForPath(shownPath.current) === "markdown",
+      kind: kindRef.current,
+      inTodo: !!parseTodoContext(shownPath.current, workspaceRootRef.current),
+    });
+    switch (action) {
+      case "close-overlay":
+        closePalette();
+        closeThemes(true);
+        editor.current?.focus();
+        break;
+      case "close-output":
+        runsRef.current.close();
+        editor.current?.focus();
+        break;
+      case "close-preview":
+        previewOpenRef.current = false;
+        setPreviewOpen(false);
+        editor.current?.focus();
+        break;
+      case "return-from-config":
+        void returnToWorkspace();
+        break;
+      case "exit-todo":
+        exitTodoView();
+        break;
+      case "hide-window":
+        void hideCurrentView();
+        break;
     }
-    const inTodoNow = !!parseTodoContext(shownPath.current, workspaceRootRef.current);
-    if (inTodoNow) {
-      exitTodoView();
-      return;
-    }
-    rpc.send.closeWindow({});
   };
 
   /** Toggle cleanly between the active workspace's todos and scratch file (Cmd+Shift+T). */
   const toggleTodosScratch = async () => {
     if (closingRef.current) return;
-    setPaletteMode(null);
+    closePalette();
     closeThemes(true);
     const target = workspaceRef.current;
     const provider = activeTodoProvider();
     const wsKey = workspaceKey(target, provider);
-    const inConfigNow = kindRef.current === "settings" || kindRef.current === "keybindings";
+    const inConfigNow = isConfigKind(kindRef.current);
     const currentTodoCtx = !inConfigNow
       ? parseTodoContext(shownPath.current, workspaceRootRef.current)
       : undefined;
@@ -1302,7 +1458,7 @@ function App() {
     if (closingRef.current) return;
     const path = shownPath.current;
     if (!path || !editor.current) return;
-    if (kindRef.current === "settings" || kindRef.current === "keybindings") {
+    if (isConfigKind(kindRef.current)) {
       setError(`${fileName(path)} doesn't run: only .${RUNNABLE_EXTENSIONS.join(", .")} files do.`);
       return;
     }
@@ -1332,11 +1488,7 @@ function App() {
     if (closingRef.current) return;
     const path = shownPath.current;
     if (!path || !editor.current) return;
-    if (
-      kindRef.current === "settings" ||
-      kindRef.current === "keybindings" ||
-      languageForPath(path) !== "markdown"
-    ) {
+    if (isConfigKind(kindRef.current) || languageForPath(path) !== "markdown") {
       setError("Run all code blocks is only available in Markdown (.md / .mdx) files.");
       return;
     }
@@ -1359,18 +1511,20 @@ function App() {
 
   const closeThemes = (revert = true) => {
     if (!themeOpenRef.current) return;
+    themeOpenRef.current = false;
     setThemeOpen(false);
     if (revert && settingsRef.current) editor.current?.setTheme(settingsRef.current.theme);
   };
 
   const openThemes = () => {
     if (closingRef.current) return;
-    setPaletteMode(null);
+    closePalette();
     if (themeOpenRef.current) {
       closeThemes(true);
       editor.current?.focus();
       return;
     }
+    themeOpenRef.current = true;
     setThemeOpen(true);
   };
 
@@ -1430,8 +1584,7 @@ function App() {
     const path = shownPath.current;
     const ed = settingsRef.current?.editor;
     if (!path || !ed) return;
-    const isJsonFile =
-      kindRef.current === "settings" || kindRef.current === "keybindings" || /\.json$/i.test(path);
+    const isJsonFile = isConfigKind(kindRef.current) || /\.json$/i.test(path);
     const useJsonPretty =
       !isFormattable(path) ||
       (isJsonFile &&
@@ -1523,7 +1676,7 @@ function App() {
     if (closingRef.current || !editor.current) return;
     const path = shownPath.current;
     if (!path) return;
-    if (kindRef.current === "settings" || kindRef.current === "keybindings") {
+    if (isConfigKind(kindRef.current)) {
       setError(`${fileName(path)} is checked automatically on save.`);
       return;
     }
@@ -1548,31 +1701,36 @@ function App() {
   };
 
   const toggleSettings = () => {
-    setPaletteMode(null);
+    closePalette();
     closeThemes(true);
-    return switchTo(kindRef.current === "settings" ? workspaceRef.current : "settings");
+    return kindRef.current === "settings" ? returnToWorkspace() : switchTo("settings");
   };
 
   const toggleKeybindings = () => {
-    setPaletteMode(null);
+    closePalette();
     closeThemes(true);
-    return switchTo(kindRef.current === "keybindings" ? workspaceRef.current : "keybindings");
+    return kindRef.current === "keybindings" ? returnToWorkspace() : switchTo("keybindings");
+  };
+
+  const toggleSnips = (source: SnipsLayerSource = "local") => {
+    closePalette();
+    closeThemes(true);
+    if (kindRef.current === "snips" && snipsSourceForPath(shownPath.current) === source) {
+      return returnToWorkspace();
+    }
+    return switchTo("snips", undefined, undefined, undefined, source);
   };
 
   const togglePreview = () => {
     if (closingRef.current) return;
     const path = shownPath.current;
-    if (
-      kindRef.current === "settings" ||
-      kindRef.current === "keybindings" ||
-      !path ||
-      languageForPath(path) !== "markdown"
-    ) {
+    if (isConfigKind(kindRef.current) || !path || languageForPath(path) !== "markdown") {
       flash("Markdown preview is available for .md / .mdx files");
       return;
     }
     setPreviewOpen((open) => {
       const next = !open;
+      previewOpenRef.current = next;
       if (next && editor.current) setPreviewText(editor.current.text());
       return next;
     });
@@ -1580,7 +1738,7 @@ function App() {
 
   const pressCloud = () => {
     if (closingRef.current) return;
-    setPaletteMode(null);
+    closePalette();
     closeThemes(true);
     if (cloudRef.current === "connected") {
       void switchTo(workspaceRef.current === "cloud" ? "local" : "cloud");
@@ -1595,7 +1753,7 @@ function App() {
     if (closingRef.current) return;
     closeThemes(true);
     if (paletteModeRef.current === mode) {
-      setPaletteMode(null);
+      closePalette();
       editor.current?.focus();
       return;
     }
@@ -1605,6 +1763,7 @@ function App() {
     const target = workspaceRef.current;
     const activeProvider = target === "cloud" ? cloudProviderRef.current : undefined;
     const wsKey = workspaceKey(target, activeProvider);
+    paletteModeRef.current = mode;
     setPaletteMode(mode);
     if (mode === "todos") {
       setPaletteLoading(todoLoadedKeyRef.current !== wsKey);
@@ -1637,7 +1796,7 @@ function App() {
         .catch((err: unknown) => {
           if (seq !== paletteFilesSeqRef.current) return;
           if (mode === "files") {
-            setPaletteMode(null);
+            closePalette();
             setError(errorMessage(err));
           }
         })
@@ -1659,7 +1818,7 @@ function App() {
   };
 
   const runMenuAction = (action: MenuAction) => {
-    if (closingRef.current) return;
+    if (closingRef.current || hidingRef.current) return;
     switch (action) {
       case "close-file":
         closeCurrentView();
@@ -1678,6 +1837,9 @@ function App() {
         break;
       case "open-keybindings":
         void toggleKeybindings();
+        break;
+      case "open-snips":
+        void toggleSnips("local");
         break;
       case "open-todos":
         openPalette("todos");
@@ -1757,30 +1919,6 @@ function App() {
     }
   };
 
-  const openSnipsFile = (source: SnipsLayerSource = "local") => {
-    if (closingRef.current || switching.current) return switchPending.current;
-    setPaletteMode(null);
-    closeThemes(true);
-    const task = async () => {
-      switching.current = true;
-      try {
-        await saver.autoSaveNow();
-        const opened = await withCloudOp(source !== "local", () =>
-          rpc.request.openSnips({ source }),
-        );
-        await show(opened);
-        editor.current?.focus();
-      } catch (err) {
-        setError(`Could not open snips.json (${source}): ${errorMessage(err)}`);
-      } finally {
-        switching.current = false;
-      }
-    };
-    const pending = switchPending.current.then(task, task);
-    switchPending.current = pending;
-    return pending;
-  };
-
   const reloadSnipsNow = async () => {
     try {
       const state = await rpc.request.reloadSnips({});
@@ -1823,12 +1961,13 @@ function App() {
     const stopClose = onPrepareClose(async () => {
       closingRef.current = true;
       setClosing(true);
-      setPaletteMode(null);
+      closePalette();
       closeThemes(true);
       saver.pause(true);
       let allow = false;
       try {
         await switchPending.current;
+        await hidePending.current;
         editor.current?.setLocked(true);
         await saver.flush();
         const paths = saver.dirtyPaths();
@@ -1880,7 +2019,7 @@ function App() {
 
     // App-level shortcuts read dynamically from keybindings.json before CodeMirror or WKWebView handles them.
     const onKey = (e: KeyboardEvent) => {
-      if (closingRef.current) return;
+      if (closingRef.current || hidingRef.current) return;
       const kb = keybindingsRef.current;
       const hit = (action: () => void) => {
         e.preventDefault();
@@ -1891,8 +2030,7 @@ function App() {
       if (matchesKeybinding(kb["file.create"], e)) return hit(() => openPalette("create"));
       if (matchesKeybinding(kb["file.rename"], e)) {
         return hit(() => {
-          const inCfg = kindRef.current === "settings" || kindRef.current === "keybindings";
-          if (inCfg || !shownPath.current) {
+          if (isConfigKind(kindRef.current) || !shownPath.current) {
             setError("Open a local or cloud file to rename it.");
             return;
           }
@@ -1961,7 +2099,7 @@ function App() {
         }
       }
       if (matchesKeybinding(kb["todos.toggleSidebar"], e)) {
-        if (kindRef.current !== "settings" && kindRef.current !== "keybindings") {
+        if (!isConfigKind(kindRef.current)) {
           return hit(() => toggleTodoSidebar());
         }
       }
@@ -1975,7 +2113,8 @@ function App() {
       }
       if (matchesKeybinding(kb["workspace.local"], e)) {
         return hit(() => {
-          setPaletteMode(null);
+          closePalette();
+          closeThemes(true);
           void switchTo("local");
         });
       }
@@ -2002,10 +2141,10 @@ function App() {
       if (matchesKeybinding(kb["app.installUpdate"], e)) {
         if (updateStateRef.current?.phase === "ready") return hit(() => void installAppUpdate());
       }
-      if (matchesKeybinding(kb["snips.open"], e)) return hit(() => void openSnipsFile("local"));
-      if (matchesKeybinding(kb["snips.openR2"], e)) return hit(() => void openSnipsFile("r2"));
+      if (matchesKeybinding(kb["snips.open"], e)) return hit(() => void toggleSnips("local"));
+      if (matchesKeybinding(kb["snips.openR2"], e)) return hit(() => void toggleSnips("r2"));
       if (matchesKeybinding(kb["snips.openGdrive"], e)) {
-        return hit(() => void openSnipsFile("gdrive"));
+        return hit(() => void toggleSnips("gdrive"));
       }
       if (matchesKeybinding(kb["snips.reload"], e)) return hit(() => void reloadSnipsNow());
       if (matchesKeybinding(kb["view.zoomIn"], e)) return hit(() => applyZoom(1));
@@ -2030,7 +2169,7 @@ function App() {
     };
     const autoSave = () => void saver.autoSaveNow();
     const onFocus = () => {
-      if (kindRef.current === "cloud") rpc.send.checkCloud({});
+      if (shownPath.current && isCloudPath(shownPath.current)) rpc.send.checkCloud({});
       // Summoning panqe with window.toggle should let the user type immediately.
       if (paletteModeRef.current !== null || themeOpenRef.current) return;
       const active = document.activeElement;
@@ -2060,7 +2199,7 @@ function App() {
       document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
       document.documentElement.style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
       setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
-      saver.configure(autoSaveFor(settings, kindRef.current));
+      saver.configure(autoSaveFor(settings, kindRef.current, shownPath.current));
       editor.current?.setTheme(settings.theme);
       void editor.current?.setOptions(effectiveOptions(settings.editor));
     });
@@ -2075,22 +2214,36 @@ function App() {
       snipsRef.current = nextSnips;
       editor.current?.setSnips(nextSnips);
       if (error) setError(error);
+      else setError((shown) => (shown?.startsWith(`${SNIPS_FILENAME} (`) ? undefined : shown));
     });
     const stopCloud = onCloud(({ status, provider, error }) => {
-      setCloudStatus(status);
-      setActiveCloudProvider(provider);
-      if (error) setError(error);
-      if (status === "connecting") return;
       const requested = openCloudWhenConnected.current;
       const open = !!requested && status === "connected";
+      const matchesActiveProvider =
+        !provider || !cloudProviderRef.current || provider === cloudProviderRef.current;
+      if (matchesActiveProvider || open || status === "connecting") {
+        setCloudStatus(status);
+        setActiveCloudProvider(provider);
+      }
+      if (error) setError(error);
+      if (status === "connecting") return;
       openCloudWhenConnected.current = false;
       if (open) {
         void switchTo("cloud", undefined, typeof requested === "string" ? requested : undefined);
-      } else if (status !== "connected" && workspaceRef.current === "cloud") {
-        // Cloud turned off or signed out: back to the local file.
-        workspaceRef.current = "local";
-        setWorkspace("local");
-        if (kindRef.current === "cloud") void switchTo("local");
+      } else if (status !== "connected") {
+        const viewingDisconnectedSnips =
+          kindRef.current === "snips" &&
+          shownPath.current !== undefined &&
+          isCloudPath(shownPath.current) &&
+          (!provider || cloudProviderFromPath(shownPath.current) === provider);
+        if (workspaceRef.current === "cloud" && matchesActiveProvider) {
+          // Cloud turned off or signed out: back to the local file.
+          workspaceRef.current = "local";
+          setWorkspace("local");
+          if (kindRef.current === "cloud" || viewingDisconnectedSnips) void switchTo("local");
+        } else if (viewingDisconnectedSnips) {
+          void returnToWorkspace();
+        }
       }
     });
     const stopCloudChanged = onCloudChanged((change) => {
@@ -2156,12 +2309,10 @@ function App() {
 
   const inSettings = kind === "settings";
   const inKeybindings = kind === "keybindings";
-  const inConfig = inSettings || inKeybindings;
-  const activeConfigPath = inSettings
-    ? settingsFilePath
-    : inKeybindings
-      ? keybindingsFilePath
-      : undefined;
+  const inSnips = kind === "snips";
+  const inConfig = isConfigKind(kind);
+  const snipsSource = inSnips ? snipsSourceForPath(shownFilePath) : undefined;
+  const activeConfigPath = inConfig ? shownFilePath : undefined;
   const isMarkdownFile =
     !inConfig && !!shownFilePath && languageForPath(shownFilePath) === "markdown";
   const isMdxFile = isMarkdownFile && !!shownFilePath && /\.mdx$/i.test(shownFilePath);
@@ -2253,7 +2404,7 @@ function App() {
       current: inSettings,
       currentLabel: "open",
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         void toggleSettings();
       },
     },
@@ -2265,7 +2416,7 @@ function App() {
       current: inKeybindings,
       currentLabel: "open",
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         void toggleKeybindings();
       },
     },
@@ -2274,9 +2425,11 @@ function App() {
       label: "snips: open (local)",
       keywords: "snippets expand template json local disk",
       shortcut: kbBadge("snips.open"),
+      current: inSnips && snipsSource === "local",
+      currentLabel: "open",
       run: () => {
-        setPaletteMode(null);
-        void openSnipsFile("local");
+        closePalette();
+        void toggleSnips("local");
       },
     },
     {
@@ -2284,9 +2437,11 @@ function App() {
       label: "snips: open (r2)",
       keywords: "snippets expand template json cloudflare cloud r2",
       shortcut: kbBadge("snips.openR2"),
+      current: inSnips && snipsSource === "r2",
+      currentLabel: "open",
       run: () => {
-        setPaletteMode(null);
-        void openSnipsFile("r2");
+        closePalette();
+        void toggleSnips("r2");
       },
     },
     {
@@ -2294,9 +2449,11 @@ function App() {
       label: "snips: open (gdrive)",
       keywords: "snippets expand template json google drive cloud gdrive",
       shortcut: kbBadge("snips.openGdrive"),
+      current: inSnips && snipsSource === "gdrive",
+      currentLabel: "open",
       run: () => {
-        setPaletteMode(null);
-        void openSnipsFile("gdrive");
+        closePalette();
+        void toggleSnips("gdrive");
       },
     },
     {
@@ -2305,7 +2462,7 @@ function App() {
       keywords: "snippets refresh cloud local gdrive r2",
       shortcut: kbBadge("snips.reload"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         void reloadSnipsNow();
         editor.current?.focus();
       },
@@ -2316,7 +2473,7 @@ function App() {
       keywords: "execute bun script test",
       shortcut: kbBadge("run.code"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         runShown();
         editor.current?.focus();
       },
@@ -2327,7 +2484,7 @@ function App() {
       keywords: "execute markdown md mdx embed fences test",
       shortcut: kbBadge("run.allBlocks"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         runAllBlocksShown();
         editor.current?.focus();
       },
@@ -2338,7 +2495,7 @@ function App() {
       keywords: "bun fmt pretty print json markdown",
       shortcut: kbBadge("run.format"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         void formatShown();
         editor.current?.focus();
       },
@@ -2349,7 +2506,7 @@ function App() {
       keywords: "typecheck typescript diagnostics bun check",
       shortcut: kbBadge("run.check"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         void checkShown();
         editor.current?.focus();
       },
@@ -2362,7 +2519,7 @@ function App() {
             keywords: "kill cancel script",
             shortcut: kbBadge("run.stop"),
             run: () => {
-              setPaletteMode(null);
+              closePalette();
               runs.stop();
               editor.current?.focus();
             },
@@ -2382,7 +2539,7 @@ function App() {
       keywords: "move filename",
       shortcut: kbBadge("file.rename"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         setError("Open a local or cloud file to rename it.");
         editor.current?.focus();
       },
@@ -2400,7 +2557,7 @@ function App() {
       keywords: "write disk upload",
       shortcut: kbBadge("file.save"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         if (!closingRef.current) void saver.save(true);
         editor.current?.focus();
       },
@@ -2410,9 +2567,13 @@ function App() {
           {
             id: "file:close",
             label: "file: close (back to scratch)",
-            keywords: "exit return settings keybindings todos",
+            keywords: "exit return settings keybindings snips snippets todos",
             shortcut: kbBadge("file.close"),
-            run: () => closeCurrentView(),
+            run: () => {
+              closePalette();
+              if (isConfigKind(kindRef.current)) void returnToWorkspace();
+              else exitTodoView();
+            },
           } satisfies PaletteCommand,
         ]
       : []),
@@ -2422,7 +2583,7 @@ function App() {
       keywords: "clipboard document",
       shortcut: kbBadge("file.copyAll"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         copyAll();
         editor.current?.focus();
       },
@@ -2435,7 +2596,7 @@ function App() {
       current: !!activeTodoList,
       currentLabel: activeTodoList ? "todos" : undefined,
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         void toggleTodosScratch();
       },
     },
@@ -2447,7 +2608,7 @@ function App() {
       current: todoSidebarOpen,
       currentLabel: "open",
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         toggleTodoSidebar();
         editor.current?.focus();
       },
@@ -2474,7 +2635,7 @@ function App() {
       keywords: "new todo item subtask",
       shortcut: kbBadge("todos.newTask"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         setError("Open a todo list first to create a task.");
         editor.current?.focus();
       },
@@ -2485,7 +2646,7 @@ function App() {
       keywords: "add sibling json ts notes in todo",
       shortcut: kbBadge("todos.createFile"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         setError("Open a todo list or task first to create a file inside it.");
         editor.current?.focus();
       },
@@ -2498,7 +2659,7 @@ function App() {
             keywords: "main todo list notes",
             shortcut: kbBadge("todos.overview"),
             run: () => {
-              setPaletteMode(null);
+              closePalette();
               openTodoRelPath(activeTodoList.mainFile);
             },
           } satisfies PaletteCommand,
@@ -2519,7 +2680,7 @@ function App() {
                   current: activeTodoTask.done,
                   currentLabel: "done",
                   run: () => {
-                    setPaletteMode(null);
+                    closePalette();
                     void handleToggleTodoDone(activeTodoTask);
                     editor.current?.focus();
                   },
@@ -2537,7 +2698,7 @@ function App() {
                   keywords: "remove task",
                   shortcut: kbBadge("todos.deleteTask"),
                   run: () => {
-                    setPaletteMode(null);
+                    closePalette();
                     void handleDeleteTodoTask(activeTodoTask);
                   },
                 } satisfies PaletteCommand,
@@ -2552,7 +2713,7 @@ function App() {
                   keywords: "remove sibling file",
                   shortcut: kbBadge("todos.deleteFile"),
                   run: () => {
-                    setPaletteMode(null);
+                    closePalette();
                     void handleDeleteTodoFile(todoContext.relPath);
                   },
                 } satisfies PaletteCommand,
@@ -2564,7 +2725,7 @@ function App() {
             keywords: "remove todo list folder",
             shortcut: kbBadge("todos.deleteList"),
             run: () => {
-              setPaletteMode(null);
+              closePalette();
               void handleDeleteTodoList(activeTodoList);
             },
           } satisfies PaletteCommand,
@@ -2578,7 +2739,7 @@ function App() {
       current: !inConfig && workspace === "local",
       currentLabel: "open",
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         void switchTo("local");
       },
     },
@@ -2619,7 +2780,7 @@ function App() {
       current: previewVisible,
       currentLabel: "open",
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         togglePreview();
         editor.current?.focus();
       },
@@ -2632,7 +2793,7 @@ function App() {
       current: wordWrapActive,
       currentLabel: "on",
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         toggleWordWrap();
         editor.current?.focus();
       },
@@ -2650,7 +2811,7 @@ function App() {
       keywords: "vim t motion sneak leap flash find",
       shortcut: kbBadge("edit.jumpForward"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         editor.current?.startJump("forward");
       },
     },
@@ -2660,7 +2821,7 @@ function App() {
       keywords: "vim T motion sneak leap flash find",
       shortcut: kbBadge("edit.jumpBackward"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         editor.current?.startJump("backward");
       },
     },
@@ -2670,7 +2831,7 @@ function App() {
       keywords: "font size larger bigger",
       shortcut: kbBadge("view.zoomIn"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         applyZoom(1);
         editor.current?.focus();
       },
@@ -2681,7 +2842,7 @@ function App() {
       keywords: "font size smaller",
       shortcut: kbBadge("view.zoomOut"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         applyZoom(-1);
         editor.current?.focus();
       },
@@ -2692,7 +2853,7 @@ function App() {
       keywords: "font size default",
       shortcut: kbBadge("view.zoomReset"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         applyZoom("reset");
         editor.current?.focus();
       },
@@ -2703,7 +2864,7 @@ function App() {
       keywords: "always on top pin window",
       shortcut: kbBadge("view.toggleFloat"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         rpc.send.toggleFloat({});
         flash("Toggled float on top");
         editor.current?.focus();
@@ -2719,7 +2880,7 @@ function App() {
             keywords: "upgrade install release version",
             shortcut: kbBadge("app.installUpdate"),
             run: () => {
-              setPaletteMode(null);
+              closePalette();
               void installAppUpdate();
             },
           },
@@ -2731,7 +2892,7 @@ function App() {
       keywords: "upgrade release version download",
       shortcut: kbBadge("app.checkUpdates"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         void checkForAppUpdates();
         editor.current?.focus();
       },
@@ -2742,7 +2903,7 @@ function App() {
       keywords: "order alphabetize a-z",
       shortcut: kbBadge("edit.sortLines"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         const changed = editor.current?.sortLines("asc");
         flash(changed ? "Sorted lines (A→Z)" : "Lines already sorted");
         editor.current?.focus();
@@ -2754,7 +2915,7 @@ function App() {
       keywords: "order reverse z-a",
       shortcut: kbBadge("edit.sortLinesDesc"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         const changed = editor.current?.sortLines("desc");
         flash(changed ? "Sorted lines (Z→A)" : "Lines already sorted");
         editor.current?.focus();
@@ -2766,7 +2927,7 @@ function App() {
       keywords: "unique deduplicate uniq",
       shortcut: kbBadge("edit.deduplicateLines"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         const removed = editor.current?.deduplicateLines() ?? 0;
         flash(
           removed > 0
@@ -2782,7 +2943,7 @@ function App() {
       keywords: "markdown fence backticks",
       shortcut: kbBadge("edit.wrapCodeBlock"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         editor.current?.wrapCodeBlock();
         editor.current?.focus();
       },
@@ -2793,7 +2954,7 @@ function App() {
       keywords: "template jump variable",
       shortcut: kbBadge("edit.nextPlaceholder"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         if (!editor.current?.jumpPlaceholder(true)) flash("No {{placeholders}} in file");
         editor.current?.focus();
       },
@@ -2804,7 +2965,7 @@ function App() {
       keywords: "template jump variable",
       shortcut: kbBadge("edit.prevPlaceholder"),
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         if (!editor.current?.jumpPlaceholder(false)) flash("No {{placeholders}} in file");
         editor.current?.focus();
       },
@@ -2815,7 +2976,7 @@ function App() {
       keywords: "codemirror",
       shortcut: kbBadge(cmd.keybinding) ?? cmd.fallbackShortcut,
       run: () => {
-        setPaletteMode(null);
+        closePalette();
         editor.current?.runCommand(cmd.id);
       },
     })),
@@ -2838,7 +2999,15 @@ function App() {
   const copyConfigPath = () => {
     if (!activeConfigPath) return;
     void copyText(activeConfigPath).then((ok) => {
-      if (ok) flash(inKeybindings ? "Copied keybindings path" : "Copied config path");
+      if (ok) {
+        flash(
+          inKeybindings
+            ? "Copied keybindings path"
+            : inSnips
+              ? "Copied snips path"
+              : "Copied config path",
+        );
+      }
     });
   };
 
@@ -2852,9 +3021,20 @@ function App() {
   const settingsShortcut = kbBadge("settings.open");
 
   const headerMode = inConfig && activeConfigPath ? "config" : undefined;
+  const configBadgeLabel = inKeybindings
+    ? "keybindings"
+    : inSnips
+      ? snipsSource === "local"
+        ? "snips"
+        : `snips · ${snipsSource}`
+      : "config";
   const sidebarVisible = !inConfig && todoSidebarOpen;
+  const shownIsCloud = !!shownFilePath && isCloudPath(shownFilePath);
+  const shownCloudProvider = shownFilePath
+    ? (cloudProviderFromPath(shownFilePath) ?? cloudProvider)
+    : cloudProvider;
   const saveStatusText =
-    cloudBusy && workspace === "cloud"
+    cloudBusy && shownIsCloud
       ? "syncing…"
       : lastSavedAt !== undefined
         ? shownDirty
@@ -2862,8 +3042,8 @@ function App() {
           : `saved ${formatTimeAgo(lastSavedAt, nowMs)}`
         : undefined;
   const saveStatusTitle =
-    cloudBusy && workspace === "cloud"
-      ? `Syncing with ${cloudLabel(cloudProvider)}…`
+    cloudBusy && shownIsCloud
+      ? `Syncing with ${cloudLabel(shownCloudProvider)}…`
       : lastSavedAt !== undefined
         ? `${shownDirty ? "Unsaved edits — last" : "Last"} saved ${new Date(lastSavedAt).toLocaleString()}`
         : undefined;
@@ -2881,7 +3061,7 @@ function App() {
         <div
           className="cloud-progress"
           role="progressbar"
-          aria-label={`Syncing with ${cloudLabel(cloudProvider)}`}
+          aria-label={`Syncing with ${cloudLabel(shownCloudProvider)}`}
         />
       )}
       {inConfig && activeConfigPath && (
@@ -2890,7 +3070,7 @@ function App() {
           role="region"
           aria-label="Configuration file location"
         >
-          <span className="config-label">{inKeybindings ? "keybindings" : "config"}</span>
+          <span className="config-label">{configBadgeLabel}</span>
           <button
             type="button"
             className="config-path"
@@ -2908,7 +3088,7 @@ function App() {
                 : "Close and return to scratch"
             }
             aria-label="Close configuration file"
-            onClick={() => void switchTo(workspaceRef.current)}
+            onClick={() => void returnToWorkspace()}
           >
             ×
           </button>
@@ -2978,8 +3158,10 @@ function App() {
           content={previewText}
           isMdx={isMdxFile}
           full={previewFull}
+          closeShortcut={kbBadge("view.markdownPreview")}
           onToggleFull={() => setPreviewFull((f) => !f)}
           onClose={() => {
+            previewOpenRef.current = false;
             setPreviewOpen(false);
             editor.current?.focus();
           }}
@@ -3080,7 +3262,7 @@ function App() {
       {!error && saveStatusText && (
         <span
           className={
-            cloudBusy && workspace === "cloud"
+            cloudBusy && shownIsCloud
               ? "save-status syncing"
               : shownDirty
                 ? "save-status dirty"
@@ -3143,7 +3325,13 @@ function App() {
               : (pendingFileTaskRef.current?.name ?? activeTodoTask?.name)
           }
           onSelectFile={(filename) => {
-            setPaletteMode(null);
+            closePalette();
+            if (filename.toLowerCase() === SNIPS_FILENAME) {
+              const source: SnipsLayerSource =
+                workspace === "cloud" ? (cloudProviderRef.current ?? "r2") : "local";
+              void switchTo("snips", undefined, undefined, undefined, source);
+              return;
+            }
             void switchTo(
               workspace,
               filename,
@@ -3151,42 +3339,39 @@ function App() {
             );
           }}
           onRenameFile={(newFilename) => {
-            setPaletteMode(null);
+            closePalette();
             void renameShown(newFilename);
           }}
           onSelectSymbol={(line) => {
-            setPaletteMode(null);
+            closePalette();
             editor.current?.gotoLine(line);
           }}
           onOpenTodoList={(list) => {
-            setPaletteMode(null);
+            closePalette();
             openTodoRelPath(list.mainFile);
           }}
           onCreateTodoList={(name) => {
-            setPaletteMode(null);
+            closePalette();
             void handleCreateTodoList(name);
           }}
           onCreateTodoTask={(name) => {
-            setPaletteMode(null);
+            closePalette();
             void handleCreateTodoTask(name);
           }}
           onCreateTodoFile={(filename) => {
-            setPaletteMode(null);
+            dismissPalette();
             void handleCreateTodoFile(filename);
           }}
           onRenameTodoList={(newName) => {
-            setPaletteMode(null);
+            closePalette();
             void handleRenameTodoList(newName);
           }}
           onRenameTodoTask={(newName) => {
-            setPaletteMode(null);
+            closePalette();
             void handleRenameTodoTask(newName);
           }}
           onClose={() => {
-            pendingFileListRef.current = undefined;
-            pendingFileTaskRef.current = undefined;
-            todoFileAtListRootRef.current = false;
-            setPaletteMode(null);
+            closePalette();
             editor.current?.focus();
           }}
         />
@@ -3206,7 +3391,9 @@ function App() {
         <Output
           run={runs.run}
           log={runs.log}
-          shortcut={keybindings["run.code"]}
+          runShortcut={kbBadge("run.code")}
+          checkShortcut={kbBadge("run.check")}
+          closeShortcut={kbBadge("file.close")}
           onStop={runs.stop}
           onClose={() => {
             runs.close();

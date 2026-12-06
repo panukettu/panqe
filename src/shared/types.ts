@@ -227,8 +227,8 @@ export type SettingsState = { settings: Settings; error?: string };
 /** Where the scratch file is: on disk (`settings.local`) or in the cloud (`settings.cloud`). */
 export type Workspace = "local" | "cloud";
 
-/** A workspace's scratch file, settings.json, or keybindings.json. */
-export type DocKind = Workspace | "settings" | "keybindings";
+/** A workspace's scratch file, settings.json, keybindings.json, or snips.json. */
+export type DocKind = Workspace | "settings" | "keybindings" | "snips";
 
 /** The file currently open in the editor. */
 export type Doc = {
@@ -271,6 +271,7 @@ export type Opened = SettingsState & {
 export type CloudChange = { path: string; md5: string; content: string };
 
 export type CloseChoice = "save" | "discard" | "cancel";
+export type HideChoice = "save" | "hide" | "cancel";
 
 export type UpdatePhase =
   | "idle"
@@ -307,6 +308,7 @@ export type MenuAction =
   | "open-symbols"
   | "open-themes"
   | "open-keybindings"
+  | "open-snips"
   | "open-todos"
   | "toggle-todos"
   | "toggle-todo-sidebar"
@@ -336,6 +338,7 @@ export type AppRPC = {
   bun: RPCSchema<{
     requests: {
       confirmClose: { params: { paths: string[] }; response: CloseChoice };
+      confirmHide: { params: { paths: string[] }; response: HideChoice };
       /**
        * Open a workspace's scratch file or settings.json, creating either one if
        * missing. `filename` picks a specific file inside that workspace's folder.
@@ -345,7 +348,7 @@ export type AppRPC = {
        */
       open: {
         params: {
-          kind: DocKind;
+          kind: Exclude<DocKind, "snips">;
           keep?: boolean;
           filename?: string;
           /** Optional workspace-relative path (e.g. `todos/sprint-a/do-task-a/do-task-a.md`). */
@@ -471,7 +474,7 @@ export type AppRPC = {
       /** Re-fetch and merge snips.json across gdrive, r2, and local. */
       reloadSnips: { params: {}; response: SnipsState };
       /** Seed snips.json if missing/empty and open it from local, r2, or gdrive. */
-      openSnips: { params: { source?: SnipsLayerSource }; response: Opened };
+      openSnips: { params: { source?: SnipsLayerSource; keep?: boolean }; response: Opened };
     };
     messages: {
       /** Webview console errors, printed by the main process. */
@@ -494,8 +497,8 @@ export type AppRPC = {
       cloudLoaded: { path: string; md5: string };
       /** Stop the current run. */
       stopRun: {};
-      /** Close the window (safe close guard) when Cmd+W is pressed on a scratch file. */
-      closeWindow: {};
+      /** Hide the window (same as global toggle hotkey) when `file.close` is pressed on scratch. */
+      hideWindow: {};
     };
   }>;
   webview: RPCSchema<{

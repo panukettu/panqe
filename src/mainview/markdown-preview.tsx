@@ -190,6 +190,7 @@ type MarkdownPreviewProps = {
   content: string;
   isMdx: boolean;
   full: boolean;
+  closeShortcut?: string;
   onToggleFull: () => void;
   onClose: () => void;
   onOpenLink: (url: string) => void;
@@ -201,6 +202,7 @@ export function MarkdownPreview({
   content,
   isMdx,
   full,
+  closeShortcut,
   onToggleFull,
   onClose,
   onOpenLink,
@@ -237,7 +239,7 @@ export function MarkdownPreview({
           type="button"
           className="output-button"
           aria-label="Close preview"
-          title="Close preview (⇧⌘V)"
+          title={closeShortcut ? `Close preview (${closeShortcut})` : "Close preview"}
           onClick={onClose}
         >
           ×

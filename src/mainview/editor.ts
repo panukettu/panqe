@@ -847,7 +847,16 @@ export const createEditor = async (
   const scrolls = new Map<string, StateEffect<unknown>>();
 
   const open = (nextPath: string, content: string, nextKind?: DocKind) => {
-    if (nextPath === path && view.state.doc.toString() === content) return;
+    if (nextPath === path && view.state.doc.toString() === content) {
+      if (nextKind !== docKind) {
+        docKind = nextKind;
+        const lang = languageForPath(nextPath);
+        if (lang === "json") {
+          view.dispatch({ effects: schemaSlot.reconfigure(schemaExt(nextPath, lang, nextKind)) });
+        }
+      }
+      return;
+    }
     states.set(path, view.state);
     scrolls.set(path, view.scrollSnapshot());
     let state = states.get(nextPath);

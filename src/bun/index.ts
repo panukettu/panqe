@@ -15,6 +15,7 @@ import {
   cloudPath,
   cloudProviderFromPath,
   fileName,
+  isCloudPath,
 } from "../shared/cloud";
 import { toMenuAccelerator } from "../shared/shortcut";
 import { seedSnips, SNIPS_FILENAME, type SnipsState } from "../shared/snips";
@@ -182,6 +183,26 @@ const applyFrameRate = (full: boolean) => {
   }
 };
 
+/** Hide panqe (giving keyboard focus back to the previously active app). */
+export const hideWindow = () =>
+  withPool(() => {
+    const app = send.id(cls("NSApplication"), sel("sharedApplication"));
+    if (!app) return;
+    onMainThread(app, "hide:", [{ id: null }]);
+  });
+
+/** Bring panqe to the front (unhiding/unminimizing if needed). */
+const showWindow = () =>
+  withPool(() => {
+    const app = send.id(cls("NSApplication"), sel("sharedApplication"));
+    if (!app) return;
+    onMainThread(app, "unhide:", [{ id: null }]);
+    if (win.isMinimized()) win.unminimize();
+    win.show();
+    win.activate();
+    onMainThread(app, "activateIgnoringOtherApps:", [{ bool: true }]);
+  });
+
 /** settings.toggleShortcut: show panqe from any app, or hide it when it is in front. */
 export const toggleWindow = () =>
   withPool(() => {
@@ -193,12 +214,8 @@ export const toggleWindow = () =>
       win.isVisible() &&
       !win.isMinimized();
     // hide: also gives the keyboard back to the app that was in front before.
-    if (front) return void onMainThread(app, "hide:", [{ id: null }]);
-    onMainThread(app, "unhide:", [{ id: null }]);
-    if (win.isMinimized()) win.unminimize();
-    win.show();
-    win.activate();
-    onMainThread(app, "activateIgnoringOtherApps:", [{ bool: true }]);
+    if (front) hideWindow();
+    else showWindow();
   });
 
 const hotkey = createHotkey(toggleWindow);
@@ -226,8 +243,9 @@ const applyToggleShortcut = (shortcut: string) => {
 /** The open file's name, marked with ● while it has unsaved edits. */
 const setTitle = (dirty = false) => {
   if (!current) return;
-  const where =
-    current.kind === "cloud" ? ` — ${cloudLabel(cloudProviderFromPath(current.path))}` : "";
+  const where = isCloudPath(current.path)
+    ? ` — ${cloudLabel(cloudProviderFromPath(current.path))}`
+    : "";
   win.setTitle(`${dirty ? "● " : ""}${fileName(current.path)}${where}`);
 };
 
@@ -367,7 +385,7 @@ const connectCloud = async (requestedProvider?: CloudProvider) => {
 let lastCheck = 0;
 const checkCloud = async () => {
   const doc = current;
-  if (doc?.kind !== "cloud" || Date.now() - lastCheck < CLOUD_CHECK_MIN_MS) return;
+  if (!doc || !isCloudPath(doc.path) || Date.now() - lastCheck < CLOUD_CHECK_MIN_MS) return;
   await syncProviders();
   const store = cloudFilesFor(cloudProviderFromPath(doc.path));
   if (!store) return;
@@ -522,18 +540,28 @@ const purgePathPrefix = (prefix: string, kind: Workspace) => {
 
 let webviewReady = false;
 let inFlightSaves = 0;
-let closePromptActive = false;
+let activeClosePrompts = 0;
 
 const rpc = BrowserView.defineRPC<AppRPC>({
   maxRequestTime: 10_000,
   handlers: {
     requests: {
       confirmClose: async ({ paths }) => {
-        closePromptActive = true;
+        activeClosePrompts += 1;
         try {
+          // If quitting while hidden (e.g. from Dock), bring the window forward so the prompt is visible.
+          showWindow();
           return await dialogs.confirmClose(paths);
         } finally {
-          closePromptActive = false;
+          activeClosePrompts = Math.max(0, activeClosePrompts - 1);
+        }
+      },
+      confirmHide: async ({ paths }) => {
+        activeClosePrompts += 1;
+        try {
+          return await dialogs.confirmHide(paths);
+        } finally {
+          activeClosePrompts = Math.max(0, activeClosePrompts - 1);
         }
       },
       listFiles: async ({ kind, provider }) => {
@@ -894,7 +922,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       renameFile: async ({ path, newFilename }) => {
         const doc = openedDocuments.get(path);
         if (!doc) throw new Error(`Not an open document: ${path}`);
-        if (doc.kind === "settings" || doc.kind === "keybindings") {
+        if (doc.kind === "settings" || doc.kind === "keybindings" || doc.kind === "snips") {
           throw new Error(`${fileName(path)} cannot be renamed.`);
         }
         const cleanName = plainFilename(newFilename, "filename");
@@ -910,11 +938,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         openedDocuments.delete(path);
         openedDocuments.set(renamed.path, { path: renamed.path, kind: renamed.kind });
         if (current?.path === path) current = { path: renamed.path, kind: renamed.kind };
-        if (
-          renamed.kind !== "settings" &&
-          renamed.kind !== "keybindings" &&
-          last[renamed.kind] === path
-        ) {
+        if ((renamed.kind === "local" || renamed.kind === "cloud") && last[renamed.kind] === path) {
           last[renamed.kind] = renamed.path;
         }
         setTitle();
@@ -998,12 +1022,17 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           // Hidden dirty documents must also be saved during shutdown.
           const doc = openedDocuments.get(path);
           if (!doc) throw new Error(`Not an open document: ${path}`);
-          if (doc.kind === "cloud") {
+          if (isCloudPath(path)) {
             const provider = cloudProviderFromPath(path);
             const store = cloudFilesFor(provider);
             if (!store) throw new Error(`${cloudLabel(provider)} isn't available`);
             const saved = await withCloud(() => store.save(path, content, !!manual));
-            if (saved && fileName(path).toLowerCase() === SNIPS_FILENAME) void refreshSnips(true);
+            if (
+              saved &&
+              (doc.kind === "snips" || fileName(path).toLowerCase() === SNIPS_FILENAME)
+            ) {
+              void refreshSnips(true);
+            }
             return { saved };
           }
           await Bun.write(path, content);
@@ -1033,7 +1062,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
             applyApplicationMenu(keybindingsState.keybindings);
             rpc.send.keybindings(keybindingsState);
-          } else if (fileName(path).toLowerCase() === SNIPS_FILENAME) {
+          } else if (doc.kind === "snips" || fileName(path).toLowerCase() === SNIPS_FILENAME) {
             void refreshSnips(true);
           }
           return { saved: true };
@@ -1070,38 +1099,57 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       checkForUpdates: ({ manual }) => appUpdater.check({ manual: !!manual }),
       installUpdate: () => appUpdater.install(),
       reloadSnips: () => refreshSnips(true),
-      openSnips: async ({ source = "local" }) => {
+      openSnips: async ({ source = "local", keep = false }) => {
         const now = await loadState();
         const kb = await loadKeybindings();
         if (!snipsState) snipsState = await loadLocalSnipsOnly(now.settings);
         let opened: Opened;
         if (source === "local") {
-          const localRoot = resolve(expandHome(now.settings.local.workingDirectory, home));
           const file = localSnipsPath(now.settings.local.workingDirectory, home);
           await ensureLocalSnipsFile(file);
-          const doc = await openDoc(file);
+          const raw = await openDoc(file);
           opened = {
             ...now,
-            doc,
-            workspaceRoot: localRoot,
+            doc: { ...raw, kind: "snips" },
             cloud: await cloudState(),
             keybindings: kb.keybindings,
             ...(kb.error && { keybindingsError: kb.error }),
           };
         } else {
-          opened = await openCloud(now, kb, false, SNIPS_FILENAME, source);
-          if (!opened.doc.content.trim()) {
-            const seeded = seedSnips();
-            const store = cloudFilesFor(source);
-            if (store) {
-              await withCloud(() => store.save(opened.doc.path, seeded, true));
-              opened = { ...opened, doc: { ...opened.doc, content: seeded } };
-            }
+          const location = resolveCloudLocation(now.settings, source);
+          if (!location) throw new Error("Cloud storage isn't set up: add cloud to settings.json.");
+          await syncProviders();
+          const store = cloudFilesFor(source);
+          if (!store) throw new Error(missingProviderMessage(source));
+          if (source === "gdrive" && !(await auth?.connected().catch(() => false))) {
+            throw new Error("Google Drive isn't signed in yet: sign in first.");
           }
+          const targetLocation = { ...location, defaultFilename: SNIPS_FILENAME };
+          const targetPath = cloudPath(targetLocation);
+          const {
+            doc: rawDoc,
+            changed,
+            md5,
+          } = await withCloud(() => store.open(targetLocation, keep ? targetPath : undefined));
+          let doc: Doc = { ...rawDoc, kind: "snips" };
+          if (!doc.content.trim() && !keep) {
+            const seeded = seedSnips();
+            await withCloud(() => store.save(doc.path, seeded, true));
+            doc = { ...doc, content: seeded };
+          }
+          const cloudChange = changed ? { path: doc.path, md5, content: doc.content } : undefined;
+          opened = {
+            ...now,
+            doc,
+            cloud: await cloudState(),
+            keybindings: kb.keybindings,
+            ...(kb.error && { keybindingsError: kb.error }),
+            ...(changed && { notice: cloudChangedNotice(doc.path) }),
+            ...(cloudChange && { cloudChange }),
+          };
         }
         current = { path: opened.doc.path, kind: opened.doc.kind };
         openedDocuments.set(current.path, current);
-        if (current.kind === "local" || current.kind === "cloud") last[current.kind] = current.path;
         setTitle();
         return {
           ...opened,
@@ -1136,10 +1184,13 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       },
       connectCloud: ({ provider }) => void connectCloud(provider),
       checkCloud: () => void checkCloud(),
-      cloudLoaded: ({ path, md5 }) => cloudFilesFor(cloudProviderFromPath(path))?.loaded(path, md5),
+      cloudLoaded: ({ path, md5 }) => {
+        cloudFilesFor(cloudProviderFromPath(path))?.loaded(path, md5);
+        if (fileName(path).toLowerCase() === SNIPS_FILENAME) void refreshSnips(true);
+      },
       stopRun: () => runner.stop(),
-      closeWindow: () => {
-        closeGuard.request();
+      hideWindow: () => {
+        hideWindow();
       },
     },
   },
@@ -1154,6 +1205,7 @@ const MENU_ACTIONS = new Set<MenuAction>([
   "open-symbols",
   "open-themes",
   "open-keybindings",
+  "open-snips",
   "open-todos",
   "toggle-todos",
   "toggle-todo-sidebar",
@@ -1188,13 +1240,14 @@ const applyApplicationMenu = (kb: Keybindings) => {
         { type: "separator" },
         menuItem("Settings…", "open-settings", kb["settings.open"]),
         menuItem("Keybindings…", "open-keybindings", kb["settings.keybindings"]),
+        menuItem("Snippets…", "open-snips", kb["snips.open"]),
         { label: "Disconnect Google Drive", action: "disconnect-cloud" },
         { type: "separator" },
-        { role: "hide", label: "Hide panqe" },
-        { role: "hideOthers", label: "Hide Others" },
+        { role: "hide", label: "Hide panqe", accelerator: "Cmd+H" },
+        { role: "hideOthers", label: "Hide Others", accelerator: "Alt+Cmd+H" },
         { role: "showAll", label: "Show All" },
         { type: "separator" },
-        { role: "quit", label: "Quit panqe" },
+        { role: "quit", label: "Quit panqe", accelerator: "Cmd+Q" },
       ],
     },
     {
@@ -1243,7 +1296,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
         { type: "separator" },
         menuItem("Toggle Float on Top", "toggle-float", kb["view.toggleFloat"]),
         { type: "separator" },
-        { role: "minimize", label: "Minimize" },
+        { role: "minimize", label: "Minimize", accelerator: "Cmd+M" },
         { role: "zoom", label: "Zoom" },
         menuItem("Close", "close-file", kb["file.close"]),
       ],
@@ -1264,7 +1317,7 @@ ApplicationMenu.on("application-menu-clicked", (event) => {
     signingIn = undefined;
     void (auth?.disconnect() ?? Promise.resolve())
       .catch((error: unknown) => console.error(`disconnect: ${message(error)}`))
-      .then(() => sendCloud("gdrive"));
+      .then(() => sendCloud(undefined, "gdrive"));
   } else if (MENU_ACTIONS.has(action as MenuAction)) {
     rpc.send.menuAction({ action: action as MenuAction });
   }
@@ -1303,7 +1356,7 @@ const prepareForClose = async (): Promise<boolean> => {
   const allow = await new Promise<boolean>((resolve, reject) => {
     let settled = false;
     const watchdog = setInterval(() => {
-      if (settled || closePromptActive || inFlightSaves > 0) return;
+      if (settled || activeClosePrompts > 0 || inFlightSaves > 0) return;
       settled = true;
       clearInterval(watchdog);
       // Webview did not respond or start saving/prompting within 5s (frozen/crashed).

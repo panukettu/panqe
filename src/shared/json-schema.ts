@@ -192,11 +192,14 @@ export const builtInJsonSchemaLoader: JsonSchemaLoader = (ctx) => {
     }
     // An explicit non-builtin `$schema` was declared: let downstream loaders (e.g. remote/local
     // `$schema` loader) handle it instead of forcing a filename fallback.
-    if (ctx.docKind !== "settings" && ctx.docKind !== "keybindings") return undefined;
+    if (ctx.docKind !== "settings" && ctx.docKind !== "keybindings" && ctx.docKind !== "snips") {
+      return undefined;
+    }
   }
 
   if (ctx.docKind === "settings") return BUILTIN_JSON_SCHEMAS.settings;
   if (ctx.docKind === "keybindings") return BUILTIN_JSON_SCHEMAS.keybindings;
+  if (ctx.docKind === "snips") return BUILTIN_JSON_SCHEMAS.snips;
 
   const base = fileName(ctx.path).toLowerCase();
   return BUILTIN_SCHEMA_BY_FILENAME[base];

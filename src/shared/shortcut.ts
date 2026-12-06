@@ -150,7 +150,9 @@ export const toCodeMirrorKey = (text: string): string | undefined => {
 
 /**
  * Convert a keybinding string into an Electrobun macOS menu accelerator when it
- * is a simple Cmd-based single-stroke shortcut (menu items always imply Cmd).
+ * is a simple Cmd-based single-stroke shortcut (e.g. `"Cmd+,"` or `"Cmd+Shift+p"`).
+ * Electrobun's `parseAccelerator` only defaults to Command when no modifiers are
+ * given, so `Cmd+` must be included explicitly whenever Shift is present.
  */
 export const toMenuAccelerator = (text: string): string | undefined => {
   const trimmed = text.trim();
@@ -159,7 +161,8 @@ export const toMenuAccelerator = (text: string): string | undefined => {
     const { cmd, ctrl, alt, shift, key } = parseShortcut(trimmed);
     if (!cmd || ctrl || alt) return undefined;
     if (key.length !== 1) return undefined;
-    return shift ? `Shift+${key}` : key;
+    const keyToken = key === "+" ? "plus" : key;
+    return shift ? `Cmd+Shift+${keyToken}` : `Cmd+${keyToken}`;
   } catch {
     return undefined;
   }

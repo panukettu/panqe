@@ -290,6 +290,26 @@
       "default": "Cmd+Shift+E",
       "description": "Wrap selection (or insert at cursor) in a fenced code block (supports chords)."
     },
+    "edit.toggleBold": {
+      "type": "string",
+      "default": "Cmd+B",
+      "description": "Toggle **bold** formatting around selection or word in Markdown and plaintext files (supports chords)."
+    },
+    "edit.toggleItalic": {
+      "type": "string",
+      "default": "Cmd+I",
+      "description": "Toggle *italic* formatting around selection or word in Markdown and plaintext files (supports chords)."
+    },
+    "edit.toggleStrikethrough": {
+      "type": "string",
+      "default": "Cmd+Shift+X",
+      "description": "Toggle ~~strikethrough~~ formatting around selection or word in Markdown and plaintext files (supports chords)."
+    },
+    "edit.toggleCheckbox": {
+      "type": "string",
+      "default": "",
+      "description": "Toggle Markdown task checkboxes (- [ ] / - [x]) on the current or selected lines in Markdown and plaintext files (supports chords)."
+    },
     "edit.nextPlaceholder": {
       "type": "string",
       "default": "Cmd+Shift+]",
@@ -343,7 +363,7 @@
     "todos.toggleDone": {
       "type": "string",
       "default": "Opt+D",
-      "description": "Toggle done/undone checkbox in <list>.md for the active todo task."
+      "description": "Toggle done/undone for the active todo task, or toggle Markdown checkboxes on the current/selected lines in scratch and Markdown files."
     },
     "todos.toggleSidebar": {
       "type": "string",

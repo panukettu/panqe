@@ -1055,6 +1055,13 @@ body {
   color: var(--accent);
 }
 
+/* Cmd+Hover link indicator inside the editor. */
+.cm-cmd-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 /* Vim `t`-style multi-char jump motion highlights and status pill. */
 .cm-jump-match {
   border-radius: 2px;

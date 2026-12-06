@@ -80,11 +80,18 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
+import { isConfigDocKind } from "../shared/close-action";
 import { defaultJsonSchemaRegistry, type JsonSchemaRegistry } from "../shared/json-schema";
 import type { JumpDirection } from "../shared/jump";
 import type { KeybindingId } from "../shared/keybindings";
 import { languageForPath } from "../shared/languages";
 import { deduplicateLinesText, sortLinesText } from "../shared/lines";
+import { findUrlAt } from "../shared/links";
+import {
+  computeInlineFormatRange,
+  computeToggleCheckboxEdits,
+  type InlineFormatMarker,
+} from "../shared/markdown-edit";
 import { toCodeMirrorKey } from "../shared/shortcut";
 import { findAdjacentPlaceholder, PLACEHOLDER_RE } from "../shared/templates";
 import type { DocKind, EditorOptions, Keybindings, SnipsMap, ThemeId } from "../shared/types";
@@ -601,6 +608,10 @@ export type ScratchEditor = {
   jumpPlaceholder: (forward?: boolean) => boolean;
   /** Wrap selection (or insert at cursor) in a fenced code block. */
   wrapCodeBlock: () => void;
+  /** Toggle inline Markdown formatting (`**`, `*`, `~~`) in Markdown/plaintext documents. */
+  toggleInlineFormat: (marker: InlineFormatMarker) => boolean;
+  /** Toggle Markdown task checkboxes (`- [ ]` / `- [x]`) on the current or selected lines. */
+  toggleCheckbox: () => boolean;
   /** Pretty-print selected JSON or the whole document. */
   formatJson: () => { ok: true } | { ok: false; error: string };
   /** Sort selected lines (or entire document) ascending or descending. */
@@ -639,7 +650,252 @@ export type EditorEvents = {
   selection?: (selected: string) => void;
   formatError?: (message: string) => void;
   jumpStatus?: (status: JumpStatus | null) => void;
+  openLink?: (url: string) => void;
 };
+
+const redrawHoveredLink = StateEffect.define<null>();
+const cmdLinkMark = Decoration.mark({ class: "cm-cmd-link" });
+const MODIFIER_KEYS = new Set(["Meta", "Shift", "Alt", "Control"]);
+
+const urlAtCoords = (
+  view: EditorView,
+  x: number,
+  y: number,
+): { url: string; from: number; to: number } | undefined => {
+  const hit = view.posAndSideAtCoords({ x, y });
+  if (!hit) return undefined;
+  const charPos = hit.assoc < 0 ? hit.pos - 1 : hit.pos;
+  if (charPos < 0 || charPos >= view.state.doc.length) return undefined;
+  // posAndSideAtCoords clamps past line ends and above/below the document; verify glyph bounds.
+  const left = view.coordsAtPos(charPos, 1);
+  const right = view.coordsAtPos(charPos + 1, -1);
+  if (!left || !right) return undefined;
+  if (
+    y < Math.min(left.top, right.top) ||
+    y > Math.max(left.bottom, right.bottom) ||
+    x < Math.min(left.left, right.left) ||
+    x > Math.max(left.right, right.right)
+  ) {
+    return undefined;
+  }
+  const line = view.state.doc.lineAt(charPos);
+  const match = findUrlAt(line.text, charPos - line.from);
+  if (!match) return undefined;
+  return { url: match.url, from: line.from + match.from, to: line.from + match.to };
+};
+
+/** Cmd+Hover underlines HTTP(S) URLs and Cmd+Click opens them in the default browser. */
+const cmdLinkExtension = (onOpenLink?: (url: string) => void): Extension => {
+  if (!onOpenLink) return [];
+  return ViewPlugin.fromClass(
+    class {
+      lastMouse: { x: number; y: number } | null = null;
+      range: { from: number; to: number } | null = null;
+      deco: DecorationSet = Decoration.none;
+      readonly view: EditorView;
+
+      constructor(view: EditorView) {
+        this.view = view;
+        window.addEventListener("keydown", this.onModifierKey);
+        window.addEventListener("keyup", this.onModifierKey);
+        window.addEventListener("blur", this.onBlur);
+      }
+
+      update(update: ViewUpdate) {
+        if (update.docChanged && this.range) {
+          this.range = null;
+          this.deco = Decoration.none;
+        }
+      }
+
+      setRange(next: { from: number; to: number } | null) {
+        if (
+          (this.range?.from ?? -1) === (next?.from ?? -1) &&
+          (this.range?.to ?? -1) === (next?.to ?? -1)
+        ) {
+          return;
+        }
+        const docLen = this.view.state.doc.length;
+        if (!next || next.from < 0 || next.to > docLen || next.from >= next.to) {
+          this.range = null;
+          this.deco = Decoration.none;
+        } else {
+          this.range = next;
+          this.deco = Decoration.set([cmdLinkMark.range(next.from, next.to)]);
+        }
+        // View-local decorations never leak into saved EditorStates; dispatch a no-op effect to repaint.
+        this.view.dispatch({ effects: redrawHoveredLink.of(null) });
+      }
+
+      updateAt(x: number, y: number, metaOnly: boolean) {
+        if (!metaOnly) {
+          this.setRange(null);
+          return;
+        }
+        const hit = urlAtCoords(this.view, x, y);
+        this.setRange(hit ? { from: hit.from, to: hit.to } : null);
+      }
+
+      readonly onModifierKey = (e: KeyboardEvent) => {
+        if (!MODIFIER_KEYS.has(e.key) || !this.view.dom.isConnected) return;
+        const metaOnly = e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey;
+        if (!metaOnly || !this.lastMouse) {
+          this.setRange(null);
+          return;
+        }
+        this.updateAt(this.lastMouse.x, this.lastMouse.y, true);
+      };
+
+      readonly onBlur = () => {
+        this.lastMouse = null;
+        this.setRange(null);
+      };
+
+      destroy() {
+        window.removeEventListener("keydown", this.onModifierKey);
+        window.removeEventListener("keyup", this.onModifierKey);
+        window.removeEventListener("blur", this.onBlur);
+      }
+    },
+    {
+      decorations: (plugin) => plugin.deco,
+      eventHandlers: {
+        mousemove(e) {
+          this.lastMouse = { x: e.clientX, y: e.clientY };
+          this.updateAt(e.clientX, e.clientY, e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey);
+        },
+        mouseleave() {
+          this.lastMouse = null;
+          this.setRange(null);
+        },
+        mousedown(e) {
+          if (!e.metaKey || e.button !== 0 || e.shiftKey || e.altKey || e.ctrlKey) return false;
+          const hit = urlAtCoords(this.view, e.clientX, e.clientY);
+          if (!hit) return false;
+          e.preventDefault();
+          e.stopPropagation();
+          this.setRange(null);
+          onOpenLink(hit.url);
+          return true;
+        },
+      },
+    },
+  );
+};
+
+/** Toggle Markdown task checkboxes (`- [ ]` / `- [x]`) on the current or selected lines. */
+export const toggleCheckboxInState: StateCommand = ({ state, dispatch }) => {
+  if (state.readOnly) return false;
+  const lineNumbers = new Set<number>();
+  for (const range of state.selection.ranges) {
+    const startLine = state.doc.lineAt(range.from).number;
+    const endPos =
+      range.to > range.from && state.doc.lineAt(range.to).from === range.to
+        ? range.to - 1
+        : range.to;
+    const endLine = state.doc.lineAt(endPos).number;
+    for (let n = startLine; n <= endLine; n++) lineNumbers.add(n);
+  }
+  const lines = [...lineNumbers]
+    .sort((a, b) => a - b)
+    .map((n) => {
+      const line = state.doc.line(n);
+      return { from: line.from, text: line.text };
+    });
+  const edits = computeToggleCheckboxEdits(lines);
+  if (edits.length === 0) return false;
+  const changes = state.changes(edits);
+  const selection = EditorSelection.create(
+    state.selection.ranges.map((r) =>
+      EditorSelection.range(changes.mapPos(r.anchor, 1), changes.mapPos(r.head, 1)),
+    ),
+    state.selection.mainIndex,
+  );
+  dispatch(state.update({ changes, selection, scrollIntoView: true, userEvent: "input" }));
+  return true;
+};
+
+/** Toggle inline Markdown formatting (`**`, `*`, `~~`) around selection(s) or word(s) under cursor. */
+export const toggleInlineFormatInState =
+  (marker: InlineFormatMarker): StateCommand =>
+  ({ state, dispatch }) => {
+    if (state.readOnly) return false;
+    const doc = state.doc;
+    let lastEditEnd = -1;
+    const planned: Array<{
+      range: (typeof state.selection.ranges)[number];
+      changes: Array<{ from: number; to: number; insert: string }>;
+      selectionFrom: number;
+      selectionTo: number;
+      skipped: boolean;
+      prevEditEnd: number;
+    }> = [];
+
+    for (const range of state.selection.ranges) {
+      const startLine = doc.lineAt(range.from);
+      const endLine = doc.lineAt(range.to);
+      const slice =
+        startLine.number === endLine.number
+          ? startLine.text
+          : doc.sliceString(startLine.from, endLine.to);
+      const res = computeInlineFormatRange(
+        slice,
+        startLine.from,
+        range.from - startLine.from,
+        range.to - startLine.from,
+        marker,
+      );
+      const minFrom = Math.min(...res.changes.map((c) => c.from));
+      const maxTo = Math.max(...res.changes.map((c) => c.to));
+      if (minFrom < lastEditEnd) {
+        planned.push({
+          range,
+          changes: [],
+          selectionFrom: range.from,
+          selectionTo: range.to,
+          skipped: true,
+          prevEditEnd: lastEditEnd,
+        });
+        continue;
+      }
+      lastEditEnd = maxTo;
+      planned.push({
+        range,
+        changes: res.changes,
+        selectionFrom: res.selectionFrom,
+        selectionTo: res.selectionTo,
+        skipped: false,
+        prevEditEnd: maxTo,
+      });
+    }
+
+    const changes = state.changes(planned.flatMap((entry) => entry.changes));
+    let cumulativeDelta = 0;
+    const nextRanges = planned.map((entry) => {
+      const { range } = entry;
+      if (entry.skipped) {
+        if (range.empty) {
+          const assoc = range.from === entry.prevEditEnd ? -1 : 1;
+          return EditorSelection.cursor(changes.mapPos(range.from, assoc));
+        }
+        const from = changes.mapPos(range.from, 1);
+        const to = changes.mapPos(range.to, -1);
+        return range.anchor <= range.head
+          ? EditorSelection.range(from, to)
+          : EditorSelection.range(to, from);
+      }
+      const from = entry.selectionFrom + cumulativeDelta;
+      const to = entry.selectionTo + cumulativeDelta;
+      for (const c of entry.changes) cumulativeDelta += c.insert.length - (c.to - c.from);
+      return range.anchor <= range.head
+        ? EditorSelection.range(from, to)
+        : EditorSelection.range(to, from);
+    });
+
+    const selection = EditorSelection.create(nextRanges, state.selection.mainIndex);
+    dispatch(state.update({ changes, selection, scrollIntoView: true, userEvent: "input" }));
+    return true;
+  };
 
 /**
  * Tab key handler: indents selected lines when any selection is non-empty,
@@ -775,6 +1031,16 @@ export const createEditor = async (
     return result;
   };
 
+  const isMarkdownOrPlain = () => {
+    if (docKind && isConfigDocKind(docKind)) return false;
+    const lang = languageForPath(path);
+    return lang === "markdown" || lang === "plaintext";
+  };
+  const runToggleInline = (v: EditorView, marker: InlineFormatMarker) =>
+    isMarkdownOrPlain() ? toggleInlineFormatInState(marker)(v) : false;
+  const runToggleCheckbox = (v: EditorView) =>
+    isMarkdownOrPlain() ? toggleCheckboxInState(v) : false;
+
   const buildKeymapExtension = (kb: Keybindings): Extension => {
     const bindings: KeyBinding[] = [];
     const explicitKeys = new Set<string>();
@@ -818,6 +1084,10 @@ export const createEditor = async (
     );
 
     addBinding(kb["edit.wrapCodeBlock"], wrapInCodeBlock);
+    addBinding(kb["edit.toggleBold"], (v) => runToggleInline(v, "**"));
+    addBinding(kb["edit.toggleItalic"], (v) => runToggleInline(v, "*"));
+    addBinding(kb["edit.toggleStrikethrough"], (v) => runToggleInline(v, "~~"));
+    addBinding(kb["edit.toggleCheckbox"], runToggleCheckbox);
     addBinding(kb["edit.jumpForward"], (v) => startJumpMotion(v, "forward", options.jumpMode));
     addBinding(kb["edit.jumpBackward"], (v) => startJumpMotion(v, "backward", options.jumpMode));
     addBinding(kb["edit.sortLines"], (v) => sortLinesInView(v, "asc"));
@@ -850,6 +1120,7 @@ export const createEditor = async (
 
   const base: Extension = [
     baseEditorTheme,
+    cmdLinkExtension(on.openLink),
     jumpMotion(() => options.jumpMode, on.jumpStatus),
     history(),
     versions,
@@ -1059,6 +1330,8 @@ export const createEditor = async (
     },
     jumpPlaceholder: (forward = true) => jumpToPlaceholder(view, forward),
     wrapCodeBlock: () => void wrapInCodeBlock(view),
+    toggleInlineFormat: (marker) => runToggleInline(view, marker),
+    toggleCheckbox: () => runToggleCheckbox(view),
     formatJson: runFormatJson,
     sortLines: (direction = "asc") => sortLinesInView(view, direction),
     deduplicateLines: () => deduplicateLinesInView(view),

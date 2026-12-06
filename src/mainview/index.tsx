@@ -670,6 +670,7 @@ function App() {
           },
           formatError: (message) => setError(message),
           jumpStatus: (status) => setJumpStatus(status),
+          openLink: (url) => rpc.send.openExternal({ url }),
         },
         undefined,
         snipsRef.current,
@@ -2188,6 +2189,19 @@ function App() {
         if (activeTodoTaskRef.current) {
           return hit(() => void handleToggleTodoDone(activeTodoTaskRef.current!));
         }
+        const activePath = shownPath.current;
+        const lang = activePath ? languageForPath(activePath) : undefined;
+        if (
+          paletteModeRef.current === null &&
+          !themeOpenRef.current &&
+          !isConfigKind(kindRef.current) &&
+          (lang === "markdown" || lang === "plaintext") &&
+          document.activeElement?.closest(".cm-content")
+        ) {
+          return hit(() => {
+            editor.current?.toggleCheckbox();
+          });
+        }
       }
       if (matchesKeybinding(kb["todos.toggleSidebar"], e)) {
         if (!isConfigKind(kindRef.current)) {
@@ -3048,6 +3062,58 @@ function App() {
               editor.current?.focus();
             },
           },
+          ...(() => {
+            const lang = shownFilePath ? languageForPath(shownFilePath) : undefined;
+            if (isConfigKind(kind) || (lang !== "markdown" && lang !== "plaintext")) return [];
+            return [
+              {
+                id: "edit:toggle-bold",
+                label: "edit: toggle bold",
+                keywords: "markdown strong format **",
+                shortcut: kbBadge("edit.toggleBold"),
+                run: () => {
+                  closePalette();
+                  editor.current?.toggleInlineFormat("**");
+                  editor.current?.focus();
+                },
+              },
+              {
+                id: "edit:toggle-italic",
+                label: "edit: toggle italic",
+                keywords: "markdown emphasis format *",
+                shortcut: kbBadge("edit.toggleItalic"),
+                run: () => {
+                  closePalette();
+                  editor.current?.toggleInlineFormat("*");
+                  editor.current?.focus();
+                },
+              },
+              {
+                id: "edit:toggle-strikethrough",
+                label: "edit: toggle strikethrough",
+                keywords: "markdown strike delete format ~~",
+                shortcut: kbBadge("edit.toggleStrikethrough"),
+                run: () => {
+                  closePalette();
+                  editor.current?.toggleInlineFormat("~~");
+                  editor.current?.focus();
+                },
+              },
+              {
+                id: "edit:toggle-checkbox",
+                label: "edit: toggle checkbox",
+                keywords: "markdown task list todo check uncheck [ ] [x]",
+                shortcut:
+                  kbBadge("edit.toggleCheckbox") ??
+                  (!activeTodoTask ? kbBadge("todos.toggleDone") : undefined),
+                run: () => {
+                  closePalette();
+                  editor.current?.toggleCheckbox();
+                  editor.current?.focus();
+                },
+              },
+            ] satisfies PaletteCommand[];
+          })(),
           {
             id: "edit:next-placeholder",
             label: "edit: next template placeholder",

@@ -66,7 +66,14 @@ export const send = {
 
 const cString = (text: string) => Buffer.from(`${text}\0`);
 
-export const cls = (name: string): Pointer | null => runtime.objc_getClass(cString(name)) as Id;
+const classes = new Map<string, Pointer>();
+export const cls = (name: string): Pointer | null => {
+  const cached = classes.get(name);
+  if (cached !== undefined) return cached;
+  const ptr = runtime.objc_getClass(cString(name)) as Id;
+  if (ptr !== null) classes.set(name, ptr);
+  return ptr;
+};
 
 const selectors = new Map<string, Pointer | null>();
 export const sel = (name: string): Pointer | null => {

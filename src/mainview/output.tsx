@@ -298,14 +298,17 @@ export function Output({
     setShowRaw(false);
   }, [run.id]);
 
-  // Parse structured bun:test output once a run finishes.
+  // Parse structured bun:test output once a run finishes (skip joining stdout when stderr is empty).
   const parsedTests = useMemo<ParsedTestRun | undefined>(() => {
     if (run.kind !== "run" || !run.exit || log.current.id !== run.id) return undefined;
-    let stdout = "";
     let stderr = "";
     for (const chunk of log.current.chunks) {
+      if (chunk.stream === "stderr") stderr += chunk.text;
+    }
+    if (!stderr.trim()) return undefined;
+    let stdout = "";
+    for (const chunk of log.current.chunks) {
       if (chunk.stream === "stdout") stdout += chunk.text;
-      else stderr += chunk.text;
     }
     return parseTestOutput(stdout, stderr);
   }, [run.id, run.kind, run.exit, log]);

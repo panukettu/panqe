@@ -1,4 +1,5 @@
 import type { ElectrobunConfig } from "electrobun";
+import { THEME_IDS } from "./src/shared/themes";
 
 /** verify-app.ts builds a separate app whose main process is benchmark/check-native.ts. */
 const appCheck = process.env["PANQE_APP_CHECK"] === "1";
@@ -81,6 +82,9 @@ export default {
           `assets/fonts/erisevka/Erisevka-${style}.woff2`,
           `${view}/fonts/Erisevka-${style}.woff2`,
         ]),
+      ),
+      ...Object.fromEntries(
+        THEME_IDS.map((id) => [`src/mainview/themes/${id}.json`, `${view}/themes/${id}.json`]),
       ),
     },
     mac: {

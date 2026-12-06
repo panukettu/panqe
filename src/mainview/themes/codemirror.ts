@@ -22,23 +22,110 @@ export type VSCodeTheme = {
 /** The style a scope path gets: one property at a time from the best rule that sets it. */
 type Resolved = { color?: string; background?: string; fontStyle?: string };
 
-/** Specificity of `selector` ("a.b c.d") against `path` (outermost first), or -1. */
-const match = (selector: string, path: readonly string[]): number => {
-  const parts = selector.trim().split(/\s+/);
-  const scopeMatches = (part: string, scope: string) =>
-    scope === part || scope.startsWith(`${part}.`);
-  const last = parts.at(-1);
-  const inner = path.at(-1);
-  if (!last || !inner || !scopeMatches(last, inner)) return -1;
+type CompiledSelector = { parts: string[]; last: string; score: number };
+type CompiledRule = {
+  selectors: CompiledSelector[];
+  color?: string;
+  background?: string;
+  fontStyle?: string;
+};
+
+const scopeMatches = (part: string, scope: string): boolean =>
+  scope === part || scope.startsWith(`${part}.`);
+
+/** Pre-compile a theme's tokenColors once (cached in a WeakMap so temporary theme JSON is GC-able). */
+const compiledRulesCache = new WeakMap<VSCodeTheme, CompiledRule[]>();
+
+const compiledRulesFor = (theme: VSCodeTheme): CompiledRule[] => {
+  let cached = compiledRulesCache.get(theme);
+  if (cached) return cached;
+  cached = [];
+  for (const { scope, settings } of theme.tokenColors ?? []) {
+    if (!scope) continue;
+    const rawList = Array.isArray(scope) ? scope : [scope];
+    const selectors: CompiledSelector[] = [];
+    for (const raw of rawList) {
+      for (const piece of raw.split(",")) {
+        // Exclusions ("a - b") aren't modelled: such rules are skipped.
+        if (piece.includes(" - ")) continue;
+        const trimmed = piece.trim();
+        if (!trimmed) continue;
+        const parts = trimmed.split(/\s+/);
+        const last = parts.at(-1);
+        if (!last) continue;
+        // VS Code ranks by the innermost part's depth first, then by how many ancestors matched.
+        let dots = 1;
+        for (let i = 0; i < last.length; i++) if (last.charCodeAt(i) === 46) dots++;
+        selectors.push({ parts, last, score: dots * 100 + parts.length });
+      }
+    }
+    if (!selectors.length) continue;
+    cached.push({
+      selectors,
+      color: settings.foreground,
+      background: settings.background,
+      fontStyle: settings.fontStyle,
+    });
+  }
+  compiledRulesCache.set(theme, cached);
+  return cached;
+};
+
+/** Specificity of a pre-compiled selector against `path[0..pathLen-1]` (outermost first), or -1. */
+const matchCompiled = (
+  selector: CompiledSelector,
+  path: readonly string[],
+  pathLen: number,
+): number => {
+  const inner = path[pathLen - 1];
+  if (!inner || !scopeMatches(selector.last, inner)) return -1;
   // Ancestors in order, anywhere above the innermost scope.
-  let at = path.length - 2;
-  for (let i = parts.length - 2; i >= 0; i--) {
-    while (at >= 0 && !scopeMatches(parts[i]!, path[at]!)) at--;
+  let at = pathLen - 2;
+  for (let i = selector.parts.length - 2; i >= 0; i--) {
+    const part = selector.parts[i]!;
+    while (at >= 0 && !scopeMatches(part, path[at]!)) at--;
     if (at < 0) return -1;
     at--;
   }
-  // VS Code ranks by the innermost part's depth first, then by how many ancestors matched.
-  return last.split(".").length * 100 + parts.length;
+  return selector.score;
+};
+
+/** The style rules matching `path[0..pathLen-1]`'s innermost scope give it, property by property. */
+const resolveInnermost = (
+  rules: readonly CompiledRule[],
+  path: readonly string[],
+  pathLen: number,
+): Resolved => {
+  let colorScore = -1;
+  let color: string | undefined;
+  let bgScore = -1;
+  let background: string | undefined;
+  let styleScore = -1;
+  let fontStyle: string | undefined;
+
+  for (let r = 0; r < rules.length; r++) {
+    const rule = rules[r]!;
+    let score = -1;
+    for (let s = 0; s < rule.selectors.length; s++) {
+      const m = matchCompiled(rule.selectors[s]!, path, pathLen);
+      if (m > score) score = m;
+    }
+    if (score < 0) continue;
+    // Later rules win ties, as in VS Code.
+    if (rule.color !== undefined && score >= colorScore) {
+      colorScore = score;
+      color = rule.color;
+    }
+    if (rule.background !== undefined && score >= bgScore) {
+      bgScore = score;
+      background = rule.background;
+    }
+    if (rule.fontStyle !== undefined && score >= styleScore) {
+      styleScore = score;
+      fontStyle = rule.fontStyle;
+    }
+  }
+  return { color, background, fontStyle };
 };
 
 /**
@@ -46,45 +133,18 @@ const match = (selector: string, path: readonly string[]): number => {
  * vscode-textmate, each scope is resolved in turn, and a property no rule
  * sets at that scope keeps the value of the scope around it.
  */
-export const resolveScope = (theme: VSCodeTheme, path: readonly string[]): Resolved =>
-  path.reduce<Resolved>((outer, _, i) => {
-    const own = resolveInnermost(theme, path.slice(0, i + 1));
-    return {
-      color: own.color ?? outer.color,
-      background: own.background ?? outer.background,
-      fontStyle: own.fontStyle ?? outer.fontStyle,
-    };
-  }, {});
-
-/** The style rules matching `path`'s innermost scope give it, property by property. */
-const resolveInnermost = (theme: VSCodeTheme, path: readonly string[]): Resolved => {
-  const best: Record<keyof Resolved, { score: number; value: string } | undefined> = {
-    color: undefined,
-    background: undefined,
-    fontStyle: undefined,
-  };
-  for (const { scope, settings } of theme.tokenColors ?? []) {
-    if (!scope) continue;
-    const selectors = (Array.isArray(scope) ? scope : [scope]).flatMap((s) => s.split(","));
-    // Exclusions ("a - b") aren't modelled: such rules are skipped.
-    const score = Math.max(...selectors.map((s) => (s.includes(" - ") ? -1 : match(s, path))));
-    if (score < 0) continue;
-    const values: Resolved = {
-      color: settings.foreground,
-      background: settings.background,
-      fontStyle: settings.fontStyle,
-    };
-    for (const key of Object.keys(best) as (keyof Resolved)[]) {
-      const value = values[key];
-      // Later rules win ties, as in VS Code.
-      if (value !== undefined && score >= (best[key]?.score ?? -1)) best[key] = { score, value };
-    }
+export const resolveScope = (theme: VSCodeTheme, path: readonly string[]): Resolved => {
+  const rules = compiledRulesFor(theme);
+  let color: string | undefined;
+  let background: string | undefined;
+  let fontStyle: string | undefined;
+  for (let i = 1; i <= path.length; i++) {
+    const own = resolveInnermost(rules, path, i);
+    if (own.color !== undefined) color = own.color;
+    if (own.background !== undefined) background = own.background;
+    if (own.fontStyle !== undefined) fontStyle = own.fontStyle;
   }
-  return {
-    color: best.color?.value,
-    background: best.background?.value,
-    fontStyle: best.fontStyle?.value,
-  };
+  return { color, background, fontStyle };
 };
 
 const ts = (...scopes: string[]) => ["source.ts", ...scopes];

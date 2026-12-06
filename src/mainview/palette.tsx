@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudLabel, cloudShortLabel, isValidFilename } from "../shared/cloud";
 import type { DocumentSymbol } from "../shared/symbols";
 import { isValidTodoSegment, type TodoList } from "../shared/todos";
@@ -137,6 +137,7 @@ type PaletteProps = {
   onCreateTodoFile: (filename: string) => void;
   onRenameTodoList: (newName: string) => void;
   onRenameTodoTask: (newName: string) => void;
+  onEnterSymbols?: () => void;
   onClose: () => void;
 };
 
@@ -177,6 +178,7 @@ export function Palette({
   onCreateTodoFile,
   onRenameTodoList,
   onRenameTodoTask,
+  onEnterSymbols,
   onClose,
 }: PaletteProps) {
   const [promptMode, setPromptMode] = useState<PromptMode | null>(
@@ -195,6 +197,12 @@ export function Palette({
   const parsed = useMemo(() => parsePaletteQuery(query), [query]);
   const mode: "files" | "commands" | "symbols" | "todos" | PromptMode =
     promptMode ?? (todosView && parsed.mode === "files" ? "todos" : parsed.mode);
+  const enterSymbolsRef = useRef(onEnterSymbols);
+  enterSymbolsRef.current = onEnterSymbols;
+
+  useLayoutEffect(() => {
+    if (mode === "symbols") enterSymbolsRef.current?.();
+  }, [mode]);
 
   const fileItems = useMemo<FileItem[]>(() => {
     if (mode !== "files") return [];

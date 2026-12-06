@@ -80,6 +80,9 @@ const isConfigKind = isConfigDocKind;
 const snipsSourceForPath = (path?: string): SnipsLayerSource =>
   path ? (cloudProviderFromPath(path) ?? "local") : "local";
 
+const isMarkdownDoc = (kind: DocKind, path?: string): boolean =>
+  !isConfigKind(kind) && !!path && languageForPath(path) === "markdown";
+
 const autoSaveFor = (
   { autoSave, autoSaveDelay }: Settings,
   kind: DocKind,
@@ -168,6 +171,78 @@ const cloudButton = (
     : { state: "local", label: `Open the ${name} file${suffix}` };
 };
 
+const EMPTY_COMMANDS: PaletteCommand[] = [];
+const EMPTY_SYMBOL_SNAPSHOT = { path: "", text: "" };
+
+/** Self-contained relative save timestamp so its 15s tick doesn't re-render the whole App (and pauses when hidden). */
+function SaveStatus({
+  syncing,
+  provider,
+  lastSavedAt,
+  dirty,
+  withHelp,
+}: {
+  syncing: boolean;
+  provider?: CloudProvider;
+  lastSavedAt?: number;
+  dirty: boolean;
+  withHelp: boolean;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (lastSavedAt === undefined) return;
+    setNowMs(Date.now());
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      if (timer || document.hidden) return;
+      timer = setInterval(() => setNowMs(Date.now()), 15_000);
+    };
+    const stop = () => {
+      if (!timer) return;
+      clearInterval(timer);
+      timer = undefined;
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else {
+        setNowMs(Date.now());
+        start();
+      }
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [lastSavedAt]);
+
+  const text = syncing
+    ? "syncing…"
+    : lastSavedAt !== undefined
+      ? dirty
+        ? `unsaved · ${formatTimeAgo(lastSavedAt, nowMs)}`
+        : `saved ${formatTimeAgo(lastSavedAt, nowMs)}`
+      : undefined;
+  if (!text) return null;
+  const title = syncing
+    ? `Syncing with ${cloudLabel(provider)}…`
+    : lastSavedAt !== undefined
+      ? `${dirty ? "Unsaved edits — last" : "Last"} saved ${new Date(lastSavedAt).toLocaleString()}`
+      : undefined;
+
+  return (
+    <span
+      className={syncing ? "save-status syncing" : dirty ? "save-status dirty" : "save-status"}
+      data-with-help={withHelp ? "" : undefined}
+      title={title}
+    >
+      {text}
+    </span>
+  );
+}
+
 function App() {
   const editorEl = useRef<HTMLDivElement>(null);
   const editor = useRef<ScratchEditor | null>(null);
@@ -205,7 +280,6 @@ function App() {
   const [closing, setClosing] = useState(false);
   const settingsPath = useRef<string>(undefined);
   const keybindingsFilePathRef = useRef<string>(undefined);
-  const snipsPathsRef = useRef(new Set<string>());
   const [kind, setKind] = useState<DocKind>("local");
   const [workspace, setWorkspace] = useState<Workspace>("local");
   const [cloud, setCloud] = useState<CloudStatus>("off");
@@ -216,7 +290,6 @@ function App() {
   const lastSavedRef = useRef(new Map<string, number>());
   const [lastSavedAt, setLastSavedAt] = useState<number>();
   const [shownDirty, setShownDirty] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [error, setError] = useState<string>();
   const [toast, setToast] = useState<string>();
   const [updateState, setUpdateState] = useState<UpdateState>();
@@ -240,10 +313,9 @@ function App() {
   const [previewWidthPct, setPreviewWidthPct] = useState(50);
   const [previewText, setPreviewText] = useState("");
   const previewTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [symbolSnapshot, setSymbolSnapshot] = useState<{ path: string; text: string }>({
-    path: "",
-    text: "",
-  });
+  const [symbolSnapshot, setSymbolSnapshot] = useState<{ path: string; text: string }>(
+    EMPTY_SYMBOL_SNAPSHOT,
+  );
   const zoomDeltaRef = useRef(0);
   const wordWrapOverrideRef = useRef<boolean | undefined>(undefined);
   const [wordWrapActive, setWordWrapActive] = useState(true);
@@ -293,8 +365,19 @@ function App() {
     toastTimer.current = setTimeout(() => setToast(undefined), 1600);
   };
 
+  const setPreviewContent = (text: string) => {
+    clearTimeout(previewTimerRef.current);
+    setPreviewText(text);
+  };
+
+  const closePreview = () => {
+    previewOpenRef.current = false;
+    setPreviewOpen(false);
+    setPreviewContent("");
+  };
+
   const syncPreviewSoon = (text: string) => {
-    if (!previewOpenRef.current) return;
+    if (!previewOpenRef.current || !isMarkdownDoc(kindRef.current, shownPath.current)) return;
     clearTimeout(previewTimerRef.current);
     previewTimerRef.current = setTimeout(() => setPreviewText(text), 60);
   };
@@ -393,7 +476,6 @@ function App() {
         if (saved) {
           const savedAt = Date.now();
           lastSavedRef.current.set(path, savedAt);
-          setNowMs(savedAt);
           if (path === shownPath.current) {
             setLastSavedAt(savedAt);
             setShownDirty(saver.isDirty(path));
@@ -424,13 +506,11 @@ function App() {
   };
 
   const retainDocuments = () => {
-    const paths = [
-      shownPath.current,
-      settingsPath.current,
-      keybindingsFilePathRef.current,
-      ...snipsPathsRef.current,
-      ...Object.values(lastPath.current),
-    ].filter((path): path is string => path !== undefined);
+    // Only pin the shown file and each workspace's active file; `saver.retain`
+    // automatically preserves any dirty or in-flight config/other documents.
+    const paths = [shownPath.current, ...Object.values(lastPath.current)].filter(
+      (path): path is string => path !== undefined,
+    );
     const retained = saver.retain(paths);
     const kept = new Set(retained);
     for (const path of lastFenceIndexRef.current.keys()) {
@@ -494,8 +574,6 @@ function App() {
       settingsPath.current = doc.path;
     } else if (doc.kind === "keybindings") {
       keybindingsFilePathRef.current = doc.path;
-    } else if (doc.kind === "snips") {
-      snipsPathsRef.current.add(doc.path);
     }
     kindRef.current = doc.kind;
     setKind(doc.kind);
@@ -558,7 +636,11 @@ function App() {
             if (changedPath === shownPath.current) {
               setShownDirty(saver.isDirty(changedPath));
             }
-            if (previewOpenRef.current && changedPath === shownPath.current) {
+            if (
+              previewOpenRef.current &&
+              changedPath === shownPath.current &&
+              isMarkdownDoc(kindRef.current, changedPath)
+            ) {
               syncPreviewSoon(src.text());
             }
             // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` directly.
@@ -600,8 +682,10 @@ function App() {
       void editor.current.setOptions(effectiveOptions(latest.editor));
     }
     saver.track(doc.path, editor.current.source());
-    if (previewOpenRef.current) {
-      setPreviewText(editor.current.text());
+    if (previewOpenRef.current && isMarkdownDoc(doc.kind, doc.path)) {
+      setPreviewContent(editor.current.text());
+    } else {
+      setPreviewContent("");
     }
     retainDocuments();
     if (doc.kind === "local" || doc.kind === "cloud") {
@@ -636,6 +720,7 @@ function App() {
   const dismissPalette = () => {
     paletteModeRef.current = null;
     setPaletteMode(null);
+    setSymbolSnapshot(EMPTY_SYMBOL_SNAPSHOT);
   };
 
   const closePalette = () => {
@@ -819,7 +904,11 @@ function App() {
       shownPath.current = doc.path;
       setShownFilePath(doc.path);
       if (doc.kind === "local" || doc.kind === "cloud") lastPath.current[doc.kind] = doc.path;
-      if (previewOpenRef.current) setPreviewText(editor.current.text());
+      if (previewOpenRef.current && isMarkdownDoc(doc.kind, doc.path)) {
+        setPreviewContent(editor.current.text());
+      } else {
+        setPreviewContent("");
+      }
       retainDocuments();
       if (parseTodoContext(doc.path, workspaceRootRef.current)) {
         void refreshTodos();
@@ -1401,8 +1490,7 @@ function App() {
         editor.current?.focus();
         break;
       case "close-preview":
-        previewOpenRef.current = false;
-        setPreviewOpen(false);
+        closePreview();
         editor.current?.focus();
         break;
       case "return-from-config":
@@ -1724,16 +1812,14 @@ function App() {
   const togglePreview = () => {
     if (closingRef.current) return;
     const path = shownPath.current;
-    if (isConfigKind(kindRef.current) || !path || languageForPath(path) !== "markdown") {
+    if (!isMarkdownDoc(kindRef.current, path)) {
       flash("Markdown preview is available for .md / .mdx files");
       return;
     }
-    setPreviewOpen((open) => {
-      const next = !open;
-      previewOpenRef.current = next;
-      if (next && editor.current) setPreviewText(editor.current.text());
-      return next;
-    });
+    const next = !previewOpenRef.current;
+    previewOpenRef.current = next;
+    setPreviewOpen(next);
+    setPreviewContent(next && editor.current ? editor.current.text() : "");
   };
 
   const pressCloud = () => {
@@ -1749,6 +1835,17 @@ function App() {
     rpc.send.connectCloud({});
   };
 
+  const captureSymbols = () => {
+    const currentPath = shownPath.current;
+    if (!editor.current || !currentPath) return;
+    const currentText = editor.current.text();
+    setSymbolSnapshot((prev) =>
+      prev.path === currentPath && prev.text === currentText
+        ? prev
+        : { path: currentPath, text: currentText },
+    );
+  };
+
   const openPalette = (mode: PaletteInitialMode = "files") => {
     if (closingRef.current) return;
     closeThemes(true);
@@ -1757,9 +1854,7 @@ function App() {
       editor.current?.focus();
       return;
     }
-    if (editor.current && shownPath.current) {
-      setSymbolSnapshot({ path: shownPath.current, text: editor.current.text() });
-    }
+    if (mode === "symbols") captureSymbols();
     const target = workspaceRef.current;
     const activeProvider = target === "cloud" ? cloudProviderRef.current : undefined;
     const wsKey = workspaceKey(target, activeProvider);
@@ -1950,11 +2045,6 @@ function App() {
     flash(`Reloaded from ${cloudLabel(cloudProviderFromPath(change.path))}`);
     editor.current.focus();
   };
-
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -2261,7 +2351,9 @@ function App() {
       lastSavedRef.current.set(path, syncedAt);
       setLastSavedAt(syncedAt);
       setShownDirty(false);
-      if (previewOpenRef.current) setPreviewText(content);
+      if (previewOpenRef.current && isMarkdownDoc(kindRef.current, path)) {
+        setPreviewContent(content);
+      }
       setPendingCloudChange(undefined);
       rpc.send.cloudLoaded({ path, md5 });
     });
@@ -2388,599 +2480,604 @@ function App() {
 
   const isRunning = !!runs.run && !runs.run.exit && !runs.run.failed;
 
-  const paletteCommands: PaletteCommand[] = [
-    {
-      id: "settings:theme",
-      label: "settings: change theme",
-      keywords: "theme color overload appearance",
-      shortcut: kbBadge("settings.theme"),
-      run: () => openThemes(),
-    },
-    {
-      id: "settings:open",
-      label: "settings: open",
-      keywords: "config preferences json",
-      shortcut: kbBadge("settings.open"),
-      current: inSettings,
-      currentLabel: "open",
-      run: () => {
-        closePalette();
-        void toggleSettings();
-      },
-    },
-    {
-      id: "settings:keybindings",
-      label: "settings: open keybindings",
-      keywords: "shortcuts hotkeys keymap json",
-      shortcut: kbBadge("settings.keybindings"),
-      current: inKeybindings,
-      currentLabel: "open",
-      run: () => {
-        closePalette();
-        void toggleKeybindings();
-      },
-    },
-    {
-      id: "snips:open-local",
-      label: "snips: open (local)",
-      keywords: "snippets expand template json local disk",
-      shortcut: kbBadge("snips.open"),
-      current: inSnips && snipsSource === "local",
-      currentLabel: "open",
-      run: () => {
-        closePalette();
-        void toggleSnips("local");
-      },
-    },
-    {
-      id: "snips:open-r2",
-      label: "snips: open (r2)",
-      keywords: "snippets expand template json cloudflare cloud r2",
-      shortcut: kbBadge("snips.openR2"),
-      current: inSnips && snipsSource === "r2",
-      currentLabel: "open",
-      run: () => {
-        closePalette();
-        void toggleSnips("r2");
-      },
-    },
-    {
-      id: "snips:open-gdrive",
-      label: "snips: open (gdrive)",
-      keywords: "snippets expand template json google drive cloud gdrive",
-      shortcut: kbBadge("snips.openGdrive"),
-      current: inSnips && snipsSource === "gdrive",
-      currentLabel: "open",
-      run: () => {
-        closePalette();
-        void toggleSnips("gdrive");
-      },
-    },
-    {
-      id: "snips:reload",
-      label: "snips: reload",
-      keywords: "snippets refresh cloud local gdrive r2",
-      shortcut: kbBadge("snips.reload"),
-      run: () => {
-        closePalette();
-        void reloadSnipsNow();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "run:code",
-      label: "run: code",
-      keywords: "execute bun script test",
-      shortcut: kbBadge("run.code"),
-      run: () => {
-        closePalette();
-        runShown();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "run:all-blocks",
-      label: "run: all code blocks",
-      keywords: "execute markdown md mdx embed fences test",
-      shortcut: kbBadge("run.allBlocks"),
-      run: () => {
-        closePalette();
-        runAllBlocksShown();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "run:format",
-      label: "run: format",
-      keywords: "bun fmt pretty print json markdown",
-      shortcut: kbBadge("run.format"),
-      run: () => {
-        closePalette();
-        void formatShown();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "run:check",
-      label: "run: check",
-      keywords: "typecheck typescript diagnostics bun check",
-      shortcut: kbBadge("run.check"),
-      run: () => {
-        closePalette();
-        void checkShown();
-        editor.current?.focus();
-      },
-    },
-    ...(isRunning
-      ? [
+  const paletteCommands: PaletteCommand[] =
+    paletteMode === null
+      ? EMPTY_COMMANDS
+      : [
           {
-            id: "run:stop",
-            label: "run: stop",
-            keywords: "kill cancel script",
-            shortcut: kbBadge("run.stop"),
+            id: "settings:theme",
+            label: "settings: change theme",
+            keywords: "theme color overload appearance",
+            shortcut: kbBadge("settings.theme"),
+            run: () => openThemes(),
+          },
+          {
+            id: "settings:open",
+            label: "settings: open",
+            keywords: "config preferences json",
+            shortcut: kbBadge("settings.open"),
+            current: inSettings,
+            currentLabel: "open",
             run: () => {
               closePalette();
-              runs.stop();
+              void toggleSettings();
+            },
+          },
+          {
+            id: "settings:keybindings",
+            label: "settings: open keybindings",
+            keywords: "shortcuts hotkeys keymap json",
+            shortcut: kbBadge("settings.keybindings"),
+            current: inKeybindings,
+            currentLabel: "open",
+            run: () => {
+              closePalette();
+              void toggleKeybindings();
+            },
+          },
+          {
+            id: "snips:open-local",
+            label: "snips: open (local)",
+            keywords: "snippets expand template json local disk",
+            shortcut: kbBadge("snips.open"),
+            current: inSnips && snipsSource === "local",
+            currentLabel: "open",
+            run: () => {
+              closePalette();
+              void toggleSnips("local");
+            },
+          },
+          {
+            id: "snips:open-r2",
+            label: "snips: open (r2)",
+            keywords: "snippets expand template json cloudflare cloud r2",
+            shortcut: kbBadge("snips.openR2"),
+            current: inSnips && snipsSource === "r2",
+            currentLabel: "open",
+            run: () => {
+              closePalette();
+              void toggleSnips("r2");
+            },
+          },
+          {
+            id: "snips:open-gdrive",
+            label: "snips: open (gdrive)",
+            keywords: "snippets expand template json google drive cloud gdrive",
+            shortcut: kbBadge("snips.openGdrive"),
+            current: inSnips && snipsSource === "gdrive",
+            currentLabel: "open",
+            run: () => {
+              closePalette();
+              void toggleSnips("gdrive");
+            },
+          },
+          {
+            id: "snips:reload",
+            label: "snips: reload",
+            keywords: "snippets refresh cloud local gdrive r2",
+            shortcut: kbBadge("snips.reload"),
+            run: () => {
+              closePalette();
+              void reloadSnipsNow();
               editor.current?.focus();
             },
-          } satisfies PaletteCommand,
-        ]
-      : []),
-    {
-      id: "file:create",
-      label: "file: create",
-      keywords: "new scratch file",
-      shortcut: kbBadge("file.create"),
-      run: () => {},
-    },
-    {
-      id: "file:rename",
-      label: "file: rename",
-      keywords: "move filename",
-      shortcut: kbBadge("file.rename"),
-      run: () => {
-        closePalette();
-        setError("Open a local or cloud file to rename it.");
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "file:switch",
-      label: "file: switch",
-      keywords: "open quick file",
-      shortcut: kbBadge("file.switch"),
-      run: () => {},
-    },
-    {
-      id: "file:save",
-      label: "file: save",
-      keywords: "write disk upload",
-      shortcut: kbBadge("file.save"),
-      run: () => {
-        closePalette();
-        if (!closingRef.current) void saver.save(true);
-        editor.current?.focus();
-      },
-    },
-    ...(inConfig || activeTodoList
-      ? [
+          },
           {
-            id: "file:close",
-            label: "file: close (back to scratch)",
-            keywords: "exit return settings keybindings snips snippets todos",
-            shortcut: kbBadge("file.close"),
+            id: "run:code",
+            label: "run: code",
+            keywords: "execute bun script test",
+            shortcut: kbBadge("run.code"),
             run: () => {
               closePalette();
-              if (isConfigKind(kindRef.current)) void returnToWorkspace();
-              else exitTodoView();
+              runShown();
+              editor.current?.focus();
             },
-          } satisfies PaletteCommand,
-        ]
-      : []),
-    {
-      id: "file:copy-all",
-      label: "file: copy all",
-      keywords: "clipboard document",
-      shortcut: kbBadge("file.copyAll"),
-      run: () => {
-        closePalette();
-        copyAll();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "todos:toggle",
-      label: "todos: toggle todos / scratch",
-      keywords: "todo switch back scratch list",
-      shortcut: kbBadge("todos.toggle"),
-      current: !!activeTodoList,
-      currentLabel: activeTodoList ? "todos" : undefined,
-      run: () => {
-        closePalette();
-        void toggleTodosScratch();
-      },
-    },
-    {
-      id: "todos:toggle-sidebar",
-      label: "todos: toggle checklist sidebar",
-      keywords: "todo list panel view scratch",
-      shortcut: kbBadge("todos.toggleSidebar"),
-      current: todoSidebarOpen,
-      currentLabel: "open",
-      run: () => {
-        closePalette();
-        toggleTodoSidebar();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "todos:open",
-      label: "todos: open",
-      keywords: "todo lists tasks sprint",
-      shortcut: kbBadge("todos.open"),
-      current: !!activeTodoList,
-      currentLabel: activeTodoList?.name,
-      run: () => {},
-    },
-    {
-      id: "todos:create-list",
-      label: "todos: create list",
-      keywords: "new todo sprint folder",
-      shortcut: kbBadge("todos.createList"),
-      run: () => {},
-    },
-    {
-      id: "todos:create-task",
-      label: "todos: create task",
-      keywords: "new todo item subtask",
-      shortcut: kbBadge("todos.newTask"),
-      run: () => {
-        closePalette();
-        setError("Open a todo list first to create a task.");
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "todos:create-file",
-      label: "todos: create file",
-      keywords: "add sibling json ts notes in todo",
-      shortcut: kbBadge("todos.createFile"),
-      run: () => {
-        closePalette();
-        setError("Open a todo list or task first to create a file inside it.");
-        editor.current?.focus();
-      },
-    },
-    ...(activeTodoList
-      ? [
+          },
           {
-            id: "todos:overview",
-            label: "todos: list overview",
-            keywords: "main todo list notes",
-            shortcut: kbBadge("todos.overview"),
+            id: "run:all-blocks",
+            label: "run: all code blocks",
+            keywords: "execute markdown md mdx embed fences test",
+            shortcut: kbBadge("run.allBlocks"),
             run: () => {
               closePalette();
-              openTodoRelPath(activeTodoList.mainFile);
+              runAllBlocksShown();
+              editor.current?.focus();
             },
-          } satisfies PaletteCommand,
+          },
           {
-            id: "todos:rename-list",
-            label: "todos: rename list",
-            keywords: "edit todo list name",
-            shortcut: kbBadge("todos.renameList"),
-            run: () => {},
-          } satisfies PaletteCommand,
-          ...(activeTodoTask
+            id: "run:format",
+            label: "run: format",
+            keywords: "bun fmt pretty print json markdown",
+            shortcut: kbBadge("run.format"),
+            run: () => {
+              closePalette();
+              void formatShown();
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "run:check",
+            label: "run: check",
+            keywords: "typecheck typescript diagnostics bun check",
+            shortcut: kbBadge("run.check"),
+            run: () => {
+              closePalette();
+              void checkShown();
+              editor.current?.focus();
+            },
+          },
+          ...(isRunning
             ? [
                 {
-                  id: "todos:toggle-done",
-                  label: activeTodoTask.done ? "todos: mark task undone" : "todos: mark task done",
-                  keywords: "complete check finish checkbox",
-                  shortcut: kbBadge("todos.toggleDone"),
-                  current: activeTodoTask.done,
-                  currentLabel: "done",
+                  id: "run:stop",
+                  label: "run: stop",
+                  keywords: "kill cancel script",
+                  shortcut: kbBadge("run.stop"),
                   run: () => {
                     closePalette();
-                    void handleToggleTodoDone(activeTodoTask);
+                    runs.stop();
                     editor.current?.focus();
                   },
                 } satisfies PaletteCommand,
-                {
-                  id: "todos:rename-task",
-                  label: "todos: rename task",
-                  keywords: "edit task name",
-                  shortcut: kbBadge("todos.renameTask"),
-                  run: () => {},
-                } satisfies PaletteCommand,
-                {
-                  id: "todos:delete-task",
-                  label: "todos: delete task",
-                  keywords: "remove task",
-                  shortcut: kbBadge("todos.deleteTask"),
-                  run: () => {
-                    closePalette();
-                    void handleDeleteTodoTask(activeTodoTask);
-                  },
-                } satisfies PaletteCommand,
-              ]
-            : []),
-          ...(todoContext &&
-          todoContext.relPath !== (activeTodoTask?.mainFile ?? activeTodoList.mainFile)
-            ? [
-                {
-                  id: "todos:delete-file",
-                  label: "todos: delete current file",
-                  keywords: "remove sibling file",
-                  shortcut: kbBadge("todos.deleteFile"),
-                  run: () => {
-                    closePalette();
-                    void handleDeleteTodoFile(todoContext.relPath);
-                  },
-                } satisfies PaletteCommand,
               ]
             : []),
           {
-            id: "todos:delete-list",
-            label: "todos: delete list",
-            keywords: "remove todo list folder",
-            shortcut: kbBadge("todos.deleteList"),
+            id: "file:create",
+            label: "file: create",
+            keywords: "new scratch file",
+            shortcut: kbBadge("file.create"),
+            run: () => {},
+          },
+          {
+            id: "file:rename",
+            label: "file: rename",
+            keywords: "move filename",
+            shortcut: kbBadge("file.rename"),
             run: () => {
               closePalette();
-              void handleDeleteTodoList(activeTodoList);
-            },
-          } satisfies PaletteCommand,
-        ]
-      : []),
-    {
-      id: "workspace:local",
-      label: "workspace: local",
-      keywords: "disk folder scratch",
-      shortcut: kbBadge("workspace.local"),
-      current: !inConfig && workspace === "local",
-      currentLabel: "open",
-      run: () => {
-        closePalette();
-        void switchTo("local");
-      },
-    },
-    {
-      id: "workspace:r2",
-      label: "workspace: r2",
-      keywords: "cloudflare cloud s3 bucket",
-      shortcut: kbBadge("workspace.r2"),
-      current: !inConfig && workspace === "cloud" && cloudProvider === "r2",
-      currentLabel: "open",
-      run: () => switchCloudProvider("r2"),
-    },
-    {
-      id: "workspace:gdrive",
-      label: "workspace: gdrive",
-      keywords: "google drive cloud",
-      shortcut: kbBadge("workspace.gdrive"),
-      current: !inConfig && workspace === "cloud" && cloudProvider === "gdrive",
-      currentLabel: "open",
-      run: () => switchCloudProvider("gdrive"),
-    },
-    ...(cloud !== "off"
-      ? [
-          {
-            id: "workspace:toggle-cloud",
-            label: "workspace: toggle local / cloud",
-            keywords: "switch remote",
-            shortcut: kbBadge("workspace.toggleCloud"),
-            run: () => pressCloud(),
-          } satisfies PaletteCommand,
-        ]
-      : []),
-    {
-      id: "view:markdown-preview",
-      label: "view: markdown preview",
-      keywords: "render md mdx split preview",
-      shortcut: kbBadge("view.markdownPreview"),
-      current: previewVisible,
-      currentLabel: "open",
-      run: () => {
-        closePalette();
-        togglePreview();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "view:toggle-word-wrap",
-      label: "view: toggle word wrap",
-      keywords: "line wrap soft wrap nowrap",
-      shortcut: kbBadge("view.toggleWordWrap"),
-      current: wordWrapActive,
-      currentLabel: "on",
-      run: () => {
-        closePalette();
-        toggleWordWrap();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "go:symbol",
-      label: "go: symbol / outline",
-      keywords: "heading function jump outline @",
-      shortcut: kbBadge("palette.symbols"),
-      run: () => {},
-    },
-    {
-      id: "editor:jump-forward",
-      label: "editor: jump to match (forward)",
-      keywords: "vim t motion sneak leap flash find",
-      shortcut: kbBadge("edit.jumpForward"),
-      run: () => {
-        closePalette();
-        editor.current?.startJump("forward");
-      },
-    },
-    {
-      id: "editor:jump-backward",
-      label: "editor: jump to match (backward)",
-      keywords: "vim T motion sneak leap flash find",
-      shortcut: kbBadge("edit.jumpBackward"),
-      run: () => {
-        closePalette();
-        editor.current?.startJump("backward");
-      },
-    },
-    {
-      id: "view:zoom-in",
-      label: "view: zoom in",
-      keywords: "font size larger bigger",
-      shortcut: kbBadge("view.zoomIn"),
-      run: () => {
-        closePalette();
-        applyZoom(1);
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "view:zoom-out",
-      label: "view: zoom out",
-      keywords: "font size smaller",
-      shortcut: kbBadge("view.zoomOut"),
-      run: () => {
-        closePalette();
-        applyZoom(-1);
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "view:zoom-reset",
-      label: "view: reset zoom",
-      keywords: "font size default",
-      shortcut: kbBadge("view.zoomReset"),
-      run: () => {
-        closePalette();
-        applyZoom("reset");
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "view:toggle-float",
-      label: "view: toggle float on top",
-      keywords: "always on top pin window",
-      shortcut: kbBadge("view.toggleFloat"),
-      run: () => {
-        closePalette();
-        rpc.send.toggleFloat({});
-        flash("Toggled float on top");
-        editor.current?.focus();
-      },
-    },
-    ...(updateState?.phase === "ready"
-      ? [
-          {
-            id: "app:install-update",
-            label: updateState.version
-              ? `app: restart to update (v${updateState.version})`
-              : "app: restart to update",
-            keywords: "upgrade install release version",
-            shortcut: kbBadge("app.installUpdate"),
-            run: () => {
-              closePalette();
-              void installAppUpdate();
+              setError("Open a local or cloud file to rename it.");
+              editor.current?.focus();
             },
           },
-        ]
-      : []),
-    {
-      id: "app:check-updates",
-      label: "app: check for updates",
-      keywords: "upgrade release version download",
-      shortcut: kbBadge("app.checkUpdates"),
-      run: () => {
-        closePalette();
-        void checkForAppUpdates();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "edit:sort-lines-asc",
-      label: "edit: sort lines ascending",
-      keywords: "order alphabetize a-z",
-      shortcut: kbBadge("edit.sortLines"),
-      run: () => {
-        closePalette();
-        const changed = editor.current?.sortLines("asc");
-        flash(changed ? "Sorted lines (A→Z)" : "Lines already sorted");
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "edit:sort-lines-desc",
-      label: "edit: sort lines descending",
-      keywords: "order reverse z-a",
-      shortcut: kbBadge("edit.sortLinesDesc"),
-      run: () => {
-        closePalette();
-        const changed = editor.current?.sortLines("desc");
-        flash(changed ? "Sorted lines (Z→A)" : "Lines already sorted");
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "edit:dedupe-lines",
-      label: "edit: remove duplicate lines",
-      keywords: "unique deduplicate uniq",
-      shortcut: kbBadge("edit.deduplicateLines"),
-      run: () => {
-        closePalette();
-        const removed = editor.current?.deduplicateLines() ?? 0;
-        flash(
-          removed > 0
-            ? `Removed ${removed} duplicate ${removed === 1 ? "line" : "lines"}`
-            : "No duplicate lines",
-        );
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "edit:wrap-fence",
-      label: "edit: wrap in code block",
-      keywords: "markdown fence backticks",
-      shortcut: kbBadge("edit.wrapCodeBlock"),
-      run: () => {
-        closePalette();
-        editor.current?.wrapCodeBlock();
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "edit:next-placeholder",
-      label: "edit: next template placeholder",
-      keywords: "template jump variable",
-      shortcut: kbBadge("edit.nextPlaceholder"),
-      run: () => {
-        closePalette();
-        if (!editor.current?.jumpPlaceholder(true)) flash("No {{placeholders}} in file");
-        editor.current?.focus();
-      },
-    },
-    {
-      id: "edit:prev-placeholder",
-      label: "edit: previous template placeholder",
-      keywords: "template jump variable",
-      shortcut: kbBadge("edit.prevPlaceholder"),
-      run: () => {
-        closePalette();
-        if (!editor.current?.jumpPlaceholder(false)) flash("No {{placeholders}} in file");
-        editor.current?.focus();
-      },
-    },
-    ...EDITOR_COMMANDS.map<PaletteCommand>((cmd) => ({
-      id: cmd.id,
-      label: cmd.label,
-      keywords: "codemirror",
-      shortcut: kbBadge(cmd.keybinding) ?? cmd.fallbackShortcut,
-      run: () => {
-        closePalette();
-        editor.current?.runCommand(cmd.id);
-      },
-    })),
-  ];
+          {
+            id: "file:switch",
+            label: "file: switch",
+            keywords: "open quick file",
+            shortcut: kbBadge("file.switch"),
+            run: () => {},
+          },
+          {
+            id: "file:save",
+            label: "file: save",
+            keywords: "write disk upload",
+            shortcut: kbBadge("file.save"),
+            run: () => {
+              closePalette();
+              if (!closingRef.current) void saver.save(true);
+              editor.current?.focus();
+            },
+          },
+          ...(inConfig || activeTodoList
+            ? [
+                {
+                  id: "file:close",
+                  label: "file: close (back to scratch)",
+                  keywords: "exit return settings keybindings snips snippets todos",
+                  shortcut: kbBadge("file.close"),
+                  run: () => {
+                    closePalette();
+                    if (isConfigKind(kindRef.current)) void returnToWorkspace();
+                    else exitTodoView();
+                  },
+                } satisfies PaletteCommand,
+              ]
+            : []),
+          {
+            id: "file:copy-all",
+            label: "file: copy all",
+            keywords: "clipboard document",
+            shortcut: kbBadge("file.copyAll"),
+            run: () => {
+              closePalette();
+              copyAll();
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "todos:toggle",
+            label: "todos: toggle todos / scratch",
+            keywords: "todo switch back scratch list",
+            shortcut: kbBadge("todos.toggle"),
+            current: !!activeTodoList,
+            currentLabel: activeTodoList ? "todos" : undefined,
+            run: () => {
+              closePalette();
+              void toggleTodosScratch();
+            },
+          },
+          {
+            id: "todos:toggle-sidebar",
+            label: "todos: toggle checklist sidebar",
+            keywords: "todo list panel view scratch",
+            shortcut: kbBadge("todos.toggleSidebar"),
+            current: todoSidebarOpen,
+            currentLabel: "open",
+            run: () => {
+              closePalette();
+              toggleTodoSidebar();
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "todos:open",
+            label: "todos: open",
+            keywords: "todo lists tasks sprint",
+            shortcut: kbBadge("todos.open"),
+            current: !!activeTodoList,
+            currentLabel: activeTodoList?.name,
+            run: () => {},
+          },
+          {
+            id: "todos:create-list",
+            label: "todos: create list",
+            keywords: "new todo sprint folder",
+            shortcut: kbBadge("todos.createList"),
+            run: () => {},
+          },
+          {
+            id: "todos:create-task",
+            label: "todos: create task",
+            keywords: "new todo item subtask",
+            shortcut: kbBadge("todos.newTask"),
+            run: () => {
+              closePalette();
+              setError("Open a todo list first to create a task.");
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "todos:create-file",
+            label: "todos: create file",
+            keywords: "add sibling json ts notes in todo",
+            shortcut: kbBadge("todos.createFile"),
+            run: () => {
+              closePalette();
+              setError("Open a todo list or task first to create a file inside it.");
+              editor.current?.focus();
+            },
+          },
+          ...(activeTodoList
+            ? [
+                {
+                  id: "todos:overview",
+                  label: "todos: list overview",
+                  keywords: "main todo list notes",
+                  shortcut: kbBadge("todos.overview"),
+                  run: () => {
+                    closePalette();
+                    openTodoRelPath(activeTodoList.mainFile);
+                  },
+                } satisfies PaletteCommand,
+                {
+                  id: "todos:rename-list",
+                  label: "todos: rename list",
+                  keywords: "edit todo list name",
+                  shortcut: kbBadge("todos.renameList"),
+                  run: () => {},
+                } satisfies PaletteCommand,
+                ...(activeTodoTask
+                  ? [
+                      {
+                        id: "todos:toggle-done",
+                        label: activeTodoTask.done
+                          ? "todos: mark task undone"
+                          : "todos: mark task done",
+                        keywords: "complete check finish checkbox",
+                        shortcut: kbBadge("todos.toggleDone"),
+                        current: activeTodoTask.done,
+                        currentLabel: "done",
+                        run: () => {
+                          closePalette();
+                          void handleToggleTodoDone(activeTodoTask);
+                          editor.current?.focus();
+                        },
+                      } satisfies PaletteCommand,
+                      {
+                        id: "todos:rename-task",
+                        label: "todos: rename task",
+                        keywords: "edit task name",
+                        shortcut: kbBadge("todos.renameTask"),
+                        run: () => {},
+                      } satisfies PaletteCommand,
+                      {
+                        id: "todos:delete-task",
+                        label: "todos: delete task",
+                        keywords: "remove task",
+                        shortcut: kbBadge("todos.deleteTask"),
+                        run: () => {
+                          closePalette();
+                          void handleDeleteTodoTask(activeTodoTask);
+                        },
+                      } satisfies PaletteCommand,
+                    ]
+                  : []),
+                ...(todoContext &&
+                todoContext.relPath !== (activeTodoTask?.mainFile ?? activeTodoList.mainFile)
+                  ? [
+                      {
+                        id: "todos:delete-file",
+                        label: "todos: delete current file",
+                        keywords: "remove sibling file",
+                        shortcut: kbBadge("todos.deleteFile"),
+                        run: () => {
+                          closePalette();
+                          void handleDeleteTodoFile(todoContext.relPath);
+                        },
+                      } satisfies PaletteCommand,
+                    ]
+                  : []),
+                {
+                  id: "todos:delete-list",
+                  label: "todos: delete list",
+                  keywords: "remove todo list folder",
+                  shortcut: kbBadge("todos.deleteList"),
+                  run: () => {
+                    closePalette();
+                    void handleDeleteTodoList(activeTodoList);
+                  },
+                } satisfies PaletteCommand,
+              ]
+            : []),
+          {
+            id: "workspace:local",
+            label: "workspace: local",
+            keywords: "disk folder scratch",
+            shortcut: kbBadge("workspace.local"),
+            current: !inConfig && workspace === "local",
+            currentLabel: "open",
+            run: () => {
+              closePalette();
+              void switchTo("local");
+            },
+          },
+          {
+            id: "workspace:r2",
+            label: "workspace: r2",
+            keywords: "cloudflare cloud s3 bucket",
+            shortcut: kbBadge("workspace.r2"),
+            current: !inConfig && workspace === "cloud" && cloudProvider === "r2",
+            currentLabel: "open",
+            run: () => switchCloudProvider("r2"),
+          },
+          {
+            id: "workspace:gdrive",
+            label: "workspace: gdrive",
+            keywords: "google drive cloud",
+            shortcut: kbBadge("workspace.gdrive"),
+            current: !inConfig && workspace === "cloud" && cloudProvider === "gdrive",
+            currentLabel: "open",
+            run: () => switchCloudProvider("gdrive"),
+          },
+          ...(cloud !== "off"
+            ? [
+                {
+                  id: "workspace:toggle-cloud",
+                  label: "workspace: toggle local / cloud",
+                  keywords: "switch remote",
+                  shortcut: kbBadge("workspace.toggleCloud"),
+                  run: () => pressCloud(),
+                } satisfies PaletteCommand,
+              ]
+            : []),
+          {
+            id: "view:markdown-preview",
+            label: "view: markdown preview",
+            keywords: "render md mdx split preview",
+            shortcut: kbBadge("view.markdownPreview"),
+            current: previewVisible,
+            currentLabel: "open",
+            run: () => {
+              closePalette();
+              togglePreview();
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "view:toggle-word-wrap",
+            label: "view: toggle word wrap",
+            keywords: "line wrap soft wrap nowrap",
+            shortcut: kbBadge("view.toggleWordWrap"),
+            current: wordWrapActive,
+            currentLabel: "on",
+            run: () => {
+              closePalette();
+              toggleWordWrap();
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "go:symbol",
+            label: "go: symbol / outline",
+            keywords: "heading function jump outline @",
+            shortcut: kbBadge("palette.symbols"),
+            run: () => {},
+          },
+          {
+            id: "editor:jump-forward",
+            label: "editor: jump to match (forward)",
+            keywords: "vim t motion sneak leap flash find",
+            shortcut: kbBadge("edit.jumpForward"),
+            run: () => {
+              closePalette();
+              editor.current?.startJump("forward");
+            },
+          },
+          {
+            id: "editor:jump-backward",
+            label: "editor: jump to match (backward)",
+            keywords: "vim T motion sneak leap flash find",
+            shortcut: kbBadge("edit.jumpBackward"),
+            run: () => {
+              closePalette();
+              editor.current?.startJump("backward");
+            },
+          },
+          {
+            id: "view:zoom-in",
+            label: "view: zoom in",
+            keywords: "font size larger bigger",
+            shortcut: kbBadge("view.zoomIn"),
+            run: () => {
+              closePalette();
+              applyZoom(1);
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "view:zoom-out",
+            label: "view: zoom out",
+            keywords: "font size smaller",
+            shortcut: kbBadge("view.zoomOut"),
+            run: () => {
+              closePalette();
+              applyZoom(-1);
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "view:zoom-reset",
+            label: "view: reset zoom",
+            keywords: "font size default",
+            shortcut: kbBadge("view.zoomReset"),
+            run: () => {
+              closePalette();
+              applyZoom("reset");
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "view:toggle-float",
+            label: "view: toggle float on top",
+            keywords: "always on top pin window",
+            shortcut: kbBadge("view.toggleFloat"),
+            run: () => {
+              closePalette();
+              rpc.send.toggleFloat({});
+              flash("Toggled float on top");
+              editor.current?.focus();
+            },
+          },
+          ...(updateState?.phase === "ready"
+            ? [
+                {
+                  id: "app:install-update",
+                  label: updateState.version
+                    ? `app: restart to update (v${updateState.version})`
+                    : "app: restart to update",
+                  keywords: "upgrade install release version",
+                  shortcut: kbBadge("app.installUpdate"),
+                  run: () => {
+                    closePalette();
+                    void installAppUpdate();
+                  },
+                },
+              ]
+            : []),
+          {
+            id: "app:check-updates",
+            label: "app: check for updates",
+            keywords: "upgrade release version download",
+            shortcut: kbBadge("app.checkUpdates"),
+            run: () => {
+              closePalette();
+              void checkForAppUpdates();
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "edit:sort-lines-asc",
+            label: "edit: sort lines ascending",
+            keywords: "order alphabetize a-z",
+            shortcut: kbBadge("edit.sortLines"),
+            run: () => {
+              closePalette();
+              const changed = editor.current?.sortLines("asc");
+              flash(changed ? "Sorted lines (A→Z)" : "Lines already sorted");
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "edit:sort-lines-desc",
+            label: "edit: sort lines descending",
+            keywords: "order reverse z-a",
+            shortcut: kbBadge("edit.sortLinesDesc"),
+            run: () => {
+              closePalette();
+              const changed = editor.current?.sortLines("desc");
+              flash(changed ? "Sorted lines (Z→A)" : "Lines already sorted");
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "edit:dedupe-lines",
+            label: "edit: remove duplicate lines",
+            keywords: "unique deduplicate uniq",
+            shortcut: kbBadge("edit.deduplicateLines"),
+            run: () => {
+              closePalette();
+              const removed = editor.current?.deduplicateLines() ?? 0;
+              flash(
+                removed > 0
+                  ? `Removed ${removed} duplicate ${removed === 1 ? "line" : "lines"}`
+                  : "No duplicate lines",
+              );
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "edit:wrap-fence",
+            label: "edit: wrap in code block",
+            keywords: "markdown fence backticks",
+            shortcut: kbBadge("edit.wrapCodeBlock"),
+            run: () => {
+              closePalette();
+              editor.current?.wrapCodeBlock();
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "edit:next-placeholder",
+            label: "edit: next template placeholder",
+            keywords: "template jump variable",
+            shortcut: kbBadge("edit.nextPlaceholder"),
+            run: () => {
+              closePalette();
+              if (!editor.current?.jumpPlaceholder(true)) flash("No {{placeholders}} in file");
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "edit:prev-placeholder",
+            label: "edit: previous template placeholder",
+            keywords: "template jump variable",
+            shortcut: kbBadge("edit.prevPlaceholder"),
+            run: () => {
+              closePalette();
+              if (!editor.current?.jumpPlaceholder(false)) flash("No {{placeholders}} in file");
+              editor.current?.focus();
+            },
+          },
+          ...EDITOR_COMMANDS.map<PaletteCommand>((cmd) => ({
+            id: cmd.id,
+            label: cmd.label,
+            keywords: "codemirror",
+            shortcut: kbBadge(cmd.keybinding) ?? cmd.fallbackShortcut,
+            run: () => {
+              closePalette();
+              editor.current?.runCommand(cmd.id);
+            },
+          })),
+        ];
 
   const startPreviewResize = (event: React.MouseEvent) => {
     event.preventDefault();
@@ -3033,20 +3130,6 @@ function App() {
   const shownCloudProvider = shownFilePath
     ? (cloudProviderFromPath(shownFilePath) ?? cloudProvider)
     : cloudProvider;
-  const saveStatusText =
-    cloudBusy && shownIsCloud
-      ? "syncing…"
-      : lastSavedAt !== undefined
-        ? shownDirty
-          ? `unsaved · ${formatTimeAgo(lastSavedAt, nowMs)}`
-          : `saved ${formatTimeAgo(lastSavedAt, nowMs)}`
-        : undefined;
-  const saveStatusTitle =
-    cloudBusy && shownIsCloud
-      ? `Syncing with ${cloudLabel(shownCloudProvider)}…`
-      : lastSavedAt !== undefined
-        ? `${shownDirty ? "Unsaved edits — last" : "Last"} saved ${new Date(lastSavedAt).toLocaleString()}`
-        : undefined;
 
   return (
     <div
@@ -3161,8 +3244,7 @@ function App() {
           closeShortcut={kbBadge("view.markdownPreview")}
           onToggleFull={() => setPreviewFull((f) => !f)}
           onClose={() => {
-            previewOpenRef.current = false;
-            setPreviewOpen(false);
+            closePreview();
             editor.current?.focus();
           }}
           onOpenLink={(url) => rpc.send.openExternal({ url })}
@@ -3259,20 +3341,14 @@ function App() {
           <CloudIcon />
         </button>
       )}
-      {!error && saveStatusText && (
-        <span
-          className={
-            cloudBusy && shownIsCloud
-              ? "save-status syncing"
-              : shownDirty
-                ? "save-status dirty"
-                : "save-status"
-          }
-          data-with-help={inSettings ? "" : undefined}
-          title={saveStatusTitle}
-        >
-          {saveStatusText}
-        </span>
+      {!error && (
+        <SaveStatus
+          syncing={cloudBusy && shownIsCloud}
+          provider={shownCloudProvider}
+          lastSavedAt={lastSavedAt}
+          dirty={shownDirty}
+          withHelp={inSettings}
+        />
       )}
       {inSettings && (
         <button
@@ -3370,6 +3446,7 @@ function App() {
             closePalette();
             void handleRenameTodoTask(newName);
           }}
+          onEnterSymbols={captureSymbols}
           onClose={() => {
             closePalette();
             editor.current?.focus();

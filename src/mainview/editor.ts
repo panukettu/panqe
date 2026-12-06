@@ -86,8 +86,8 @@ import { jumpMotion, startJumpMotion, type JumpStatus } from "./jump-motion";
 import { jsonLanguage, shellLanguage, support } from "./languages";
 import type { TextSource } from "./saver";
 import { snipsExtension } from "./snips";
-import { THEMES } from "./themes";
-import { codemirrorTheme } from "./themes/codemirror";
+import { codemirrorTheme, type VSCodeTheme } from "./themes/codemirror";
+import { loadThemeJson } from "./themes/loader";
 
 export type { JumpStatus };
 
@@ -104,60 +104,148 @@ const uiColors: Record<string, string> = {
   "--success": "charts.green",
 };
 
-/** A colour the theme doesn't set falls back to the :root value in index.css. */
-const applyUiColors = (colors: Record<string, string>) => {
-  const { style } = document.documentElement;
+/** Extract only the 9 UI chrome colors so raw theme JSON can be garbage-collected immediately. */
+const extractUiColors = (colors: Record<string, string> | undefined): Record<string, string> => {
+  const picked: Record<string, string> = {};
+  if (!colors) return picked;
   for (const [cssVar, key] of Object.entries(uiColors)) {
     const value = colors[key];
+    if (value) picked[cssVar] = value;
+  }
+  return picked;
+};
+
+/** A colour the theme doesn't set falls back to the :root value in index.css. */
+const applyUiColors = (picked: Record<string, string>) => {
+  const { style } = document.documentElement;
+  for (const cssVar of Object.keys(uiColors)) {
+    const value = picked[cssVar];
     if (value) style.setProperty(cssVar, value);
     else style.removeProperty(cssVar);
   }
 };
 
-/** Each theme's extensions, built on first use. */
-const themeCache = new Map<ThemeId, Extension>();
-const themeExtension = (id: ThemeId): Extension => {
-  let found = themeCache.get(id);
-  if (!found) {
-    const { chrome, styles } = codemirrorTheme(THEMES[id], {
-      json: jsonLanguage,
-      shell: shellLanguage,
-    });
-    found = [chrome, ...styles.map((style) => syntaxHighlighting(style))];
-    themeCache.set(id, found);
-  }
+type CompiledTheme = { uiColors: Record<string, string>; extension: Extension };
+
+/** Small LRU cache of compiled themes so previewing themes doesn't retain all 25 in memory. */
+const MAX_CACHED_THEMES = 4;
+const themeCache = new Map<ThemeId, CompiledTheme>();
+const themeInFlight = new Map<ThemeId, Promise<CompiledTheme>>();
+
+const getCachedTheme = (id: ThemeId): CompiledTheme | undefined => {
+  const found = themeCache.get(id);
+  if (!found) return undefined;
+  // Refresh LRU order.
+  themeCache.delete(id);
+  themeCache.set(id, found);
   return found;
+};
+
+const resolveTheme = (
+  id: ThemeId,
+  fetchTheme: (id: ThemeId) => Promise<VSCodeTheme>,
+): Promise<CompiledTheme> => {
+  const cached = getCachedTheme(id);
+  if (cached) return Promise.resolve(cached);
+  const existing = themeInFlight.get(id);
+  if (existing) return existing;
+  const task = fetchTheme(id)
+    .then((raw) => {
+      const { chrome, styles } = codemirrorTheme(raw, {
+        json: jsonLanguage,
+        shell: shellLanguage,
+      });
+      const compiled: CompiledTheme = {
+        uiColors: extractUiColors(raw.colors),
+        extension: [chrome, ...styles.map((style) => syntaxHighlighting(style))],
+      };
+      themeCache.delete(id);
+      themeCache.set(id, compiled);
+      while (themeCache.size > MAX_CACHED_THEMES) {
+        const oldest = themeCache.keys().next().value;
+        if (oldest !== undefined) themeCache.delete(oldest);
+      }
+      return compiled;
+    })
+    .finally(() => {
+      if (themeInFlight.get(id) === task) themeInFlight.delete(id);
+    });
+  themeInFlight.set(id, task);
+  return task;
 };
 
 const px = (value: number) => `${value}px`;
 
-/**
- * The .cm-cursor rules for settings.editor.cursorStyle. CodeMirror draws its
- * cursor as a left border on an element with the glyph's height and no width;
- * underline and block give it one character's width instead (exact for the
- * monospace font, not for tabs or wide characters).
- */
-const cursorShape = (o: EditorOptions): Record<string, string> => {
-  const width = `calc(1ch + ${px(o.letterSpacing)})`;
-  if (o.cursorStyle === "underline") {
-    return {
-      borderLeftWidth: "0",
-      width,
-      borderBottom: `${px(o.cursorWidth)} solid var(--panqe-cursor)`,
-    };
-  }
-  if (o.cursorStyle === "block") {
-    return {
-      borderLeftWidth: "0",
-      width,
-      // Translucent, so the character under it stays readable.
-      backgroundColor: "color-mix(in srgb, var(--panqe-cursor) 55%, transparent)",
-    };
-  }
-  return {};
+/** Single static EditorView theme driven by CSS custom properties & data attributes (no StyleModule leak on zoom/edits). */
+const baseEditorTheme = EditorView.theme({
+  "&": { height: "100%" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": {
+    fontFamily: "var(--cm-font-family)",
+    fontSize: "var(--cm-font-size)",
+    fontWeight: "var(--cm-font-weight)",
+    "--panqe-font-weight": "var(--cm-font-weight)",
+    lineHeight: "var(--cm-line-height)",
+    letterSpacing: "var(--cm-letter-spacing)",
+    fontVariantLigatures: "var(--cm-ligatures)",
+    fontFeatureSettings: "var(--cm-features)",
+    "-webkit-font-smoothing": "var(--cm-smoothing)",
+  },
+  ".cm-content": { padding: "var(--cm-pad-top) 0 var(--cm-pad-bottom)" },
+  ".cm-line": { padding: "0 6px" },
+  ".cm-gutters": { paddingTop: "0" },
+  ".cm-lineNumbers .cm-gutterElement": { minWidth: "2ch", padding: "0 2px 0 8px" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftWidth: "var(--cm-cursor-width)" },
+  "&[data-cursor-style='underline'] .cm-cursor": {
+    borderLeftWidth: "0",
+    width: "calc(1ch + var(--cm-letter-spacing, 0px))",
+    borderBottom: "var(--cm-cursor-width) solid var(--panqe-cursor)",
+  },
+  "&[data-cursor-style='block'] .cm-cursor": {
+    borderLeftWidth: "0",
+    width: "calc(1ch + var(--cm-letter-spacing, 0px))",
+    // Translucent, so the character under it stays readable.
+    backgroundColor: "color-mix(in srgb, var(--panqe-cursor) 55%, transparent)",
+  },
+  "&[data-smooth-caret='true'] .cm-cursor": {
+    // The cursor element is moved, not redrawn, so a transition makes it glide.
+    transition: "left 80ms ease-out, top 80ms ease-out",
+  },
+  ".cm-scroller::-webkit-scrollbar": {
+    width: "var(--cm-scrollbar-size)",
+    height: "var(--cm-scrollbar-size)",
+    background: "transparent",
+  },
+  "&[data-scrollbar='hide'] .cm-scroller::-webkit-scrollbar": {
+    display: "none",
+  },
+  ".cm-scroller::-webkit-scrollbar-thumb": {
+    borderRadius: "var(--cm-scrollbar-radius)",
+  },
+  ".cm-scroller::-webkit-scrollbar-corner": { background: "transparent" },
+});
+
+const applyEditorStyle = (dom: HTMLElement, o: EditorOptions) => {
+  const { style } = dom;
+  style.setProperty("--cm-font-family", o.fontFamily);
+  style.setProperty("--cm-font-size", px(o.fontSize));
+  style.setProperty("--cm-font-weight", String(o.fontWeight));
+  style.setProperty("--cm-line-height", px(o.lineHeight));
+  style.setProperty("--cm-letter-spacing", px(o.letterSpacing));
+  style.setProperty("--cm-ligatures", o.fontLigatures ? "normal" : "none");
+  style.setProperty("--cm-features", o.fontLigatures ? "normal" : '"calt" 0, "liga" 0');
+  style.setProperty("--cm-smoothing", o.fontSmoothing);
+  style.setProperty("--cm-pad-top", px(o.padding.top));
+  style.setProperty("--cm-pad-bottom", px(o.padding.bottom));
+  style.setProperty("--cm-cursor-width", px(o.cursorWidth));
+  style.setProperty("--cm-scrollbar-size", px(o.scrollbarSize));
+  style.setProperty("--cm-scrollbar-radius", px(o.scrollbarSize / 2));
+  dom.dataset["cursorStyle"] = o.cursorStyle;
+  dom.dataset["smoothCaret"] = o.smoothCaret ? "true" : "false";
+  dom.dataset["scrollbar"] = o.scrollbarSize ? "show" : "hide";
 };
 
-/** settings.editor as extensions. */
+/** Structural settings.editor extensions (visual CSS options live on `baseEditorTheme` + CSS vars). */
 const buildOptionExtensions = (o: EditorOptions): Extension => [
   o.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : [],
   o.wordWrap ? EditorView.lineWrapping : [],
@@ -169,47 +257,15 @@ const buildOptionExtensions = (o: EditorOptions): Extension => [
   EditorState.tabSize.of(o.tabSize),
   indentUnit.of(o.insertSpaces ? " ".repeat(o.tabSize) : "\t"),
   drawSelection({ cursorBlinkRate: o.cursorBlinkRate }),
-  EditorView.theme({
-    "&": { height: "100%" },
-    "&.cm-focused": { outline: "none" },
-    ".cm-scroller": {
-      fontFamily: o.fontFamily,
-      fontSize: px(o.fontSize),
-      fontWeight: String(o.fontWeight),
-      "--panqe-font-weight": String(o.fontWeight),
-      lineHeight: px(o.lineHeight),
-      letterSpacing: px(o.letterSpacing),
-      fontVariantLigatures: o.fontLigatures ? "normal" : "none",
-      fontFeatureSettings: o.fontLigatures ? "normal" : '"calt" 0, "liga" 0',
-      "-webkit-font-smoothing": o.fontSmoothing,
-    },
-    ".cm-content": { padding: `${px(o.padding.top)} 0 ${px(o.padding.bottom)}` },
-    ".cm-line": { padding: "0 6px" },
-    ".cm-gutters": { paddingTop: "0" },
-    ".cm-lineNumbers .cm-gutterElement": { minWidth: "2ch", padding: "0 2px 0 8px" },
-    ".cm-cursor, .cm-dropCursor": { borderLeftWidth: px(o.cursorWidth) },
-    // One rule: a second ".cm-cursor" key in this object would replace the first.
-    ".cm-cursor": {
-      ...cursorShape(o),
-      // The cursor element is moved, not redrawn, so a transition makes it glide.
-      ...(o.smoothCaret && { transition: "left 80ms ease-out, top 80ms ease-out" }),
-    },
-    ".cm-scroller::-webkit-scrollbar": o.scrollbarSize
-      ? { width: px(o.scrollbarSize), height: px(o.scrollbarSize), background: "transparent" }
-      : { display: "none" },
-    ".cm-scroller::-webkit-scrollbar-thumb": { borderRadius: px(o.scrollbarSize / 2) },
-    ".cm-scroller::-webkit-scrollbar-corner": { background: "transparent" },
-  }),
 ];
 
-/**
- * The extensions for the last options seen. EditorView.theme makes a new
- * style module, whose CSS is never removed, and new plugins each call: equal
- * options (settings.json saved without editor changes) reuse the previous ones.
- */
+const structuralOptionsKey = (o: EditorOptions): string =>
+  `${o.lineNumbers ? 1 : 0}|${o.wordWrap ? 1 : 0}|${o.highlightActiveLine ? 1 : 0}|${o.scrollPastEnd ? 1 : 0}|${o.closeBrackets ? 1 : 0}|${o.autocomplete ? 1 : 0}|${o.tabSize}|${o.insertSpaces ? 1 : 0}|${o.cursorBlinkRate}`;
+
+/** Reuse structural option extensions when only visual options (e.g. zoom, padding) changed. */
 let lastOptions: { key: string; extension: Extension } | undefined;
 const optionExtensions = (o: EditorOptions): Extension => {
-  const key = JSON.stringify(o);
+  const key = structuralOptionsKey(o);
   if (lastOptions?.key !== key) lastOptions = { key, extension: buildOptionExtensions(o) };
   return lastOptions.extension;
 };
@@ -576,17 +632,12 @@ export type EditorEvents = {
   jumpStatus?: (status: JumpStatus | null) => void;
 };
 
-/** The faces the editor draws with, at the set weight and bold; failures are ignored. */
-const loadFonts = ({ fontFamily, fontSize, fontWeight }: EditorOptions) => {
-  const weights = new Set([fontWeight, 700]);
-  return Promise.allSettled(
-    ["", "italic "].flatMap((style) =>
-      [...weights].map((weight) =>
-        document.fonts.load(`${style}${weight} ${fontSize}px ${fontFamily}`),
-      ),
-    ),
-  );
-};
+/**
+ * Preload only the editor's active normal weight so CodeMirror measures monospace
+ * cell width accurately without eagerly decoding italic/bold WOFF2 binaries into CoreText.
+ */
+const loadFonts = ({ fontFamily, fontSize, fontWeight }: EditorOptions) =>
+  document.fonts.load(`${fontWeight} ${fontSize}px ${fontFamily}`).catch(() => {});
 
 declare global {
   interface Window {
@@ -640,15 +691,21 @@ export const createEditor = async (
   on: EditorEvents,
   schemaRegistry: JsonSchemaRegistry = defaultJsonSchemaRegistry,
   initialSnips: SnipsMap = {},
+  fetchTheme: (id: ThemeId) => Promise<VSCodeTheme> = loadThemeJson,
 ): Promise<ScratchEditor> => {
   let theme = initialTheme;
+  let themeLoadSeq = 0;
   let options = initialOptions;
   let locked = false;
   let path = doc.path;
   let docKind = doc.kind;
   let currentSnips: SnipsMap = initialSnips;
-  applyUiColors(THEMES[theme].colors ?? {});
-  await loadFonts(options);
+  const [loadedTheme] = await Promise.all([
+    resolveTheme(theme, fetchTheme).catch((): CompiledTheme => ({ uiColors: {}, extension: [] })),
+    loadFonts(options),
+  ]);
+  let currentThemeExt: Extension = loadedTheme.extension;
+  applyUiColors(loadedTheme.uiColors);
 
   const themeSlot = new Compartment();
   const optionSlot = new Compartment();
@@ -738,6 +795,7 @@ export const createEditor = async (
   };
 
   const base: Extension = [
+    baseEditorTheme,
     jumpMotion(() => options.jumpMode, on.jumpStatus),
     history(),
     versions,
@@ -790,7 +848,7 @@ export const createEditor = async (
       languageSlot.of(support(lang)),
       schemaSlot.of(schemaExt(filePath, lang, kind)),
       placeholderSlot.of(placeholderExt(lang)),
-      themeSlot.of(themeExtension(theme)),
+      themeSlot.of(currentThemeExt),
       optionSlot.of(optionExtensions(options)),
       lockSlot.of(lockExtension(locked)),
     ];
@@ -825,6 +883,7 @@ export const createEditor = async (
     parent: el,
     state: EditorState.create({ doc: doc.content, extensions: extensionsFor(doc.path, doc.kind) }),
   });
+  applyEditorStyle(view.dom, options);
   // Only the app check's build has it (electrobun.config.ts defines this).
   if (process.env.PANQE_CHECK_HOOK === "1") window.panqeEditor = { view, path: () => path };
   void document.fonts.ready.then(() => view.requestMeasure());
@@ -834,7 +893,7 @@ export const createEditor = async (
     const effects = (
       [
         [keymapSlot, currentKeymapExt],
-        [themeSlot, themeExtension(theme)],
+        [themeSlot, currentThemeExt],
         [optionSlot, optionExtensions(options)],
         [lockSlot, lockExtension(locked)],
       ] as const
@@ -1005,12 +1064,20 @@ export const createEditor = async (
       view.dispatch({ effects: lockSlot.reconfigure(lockExtension(locked)) });
     },
     setOptions: async (next) => {
+      const fontChanged =
+        options.fontFamily !== next.fontFamily ||
+        options.fontSize !== next.fontSize ||
+        options.fontWeight !== next.fontWeight;
       options = next;
-      await loadFonts(next);
+      if (fontChanged) await loadFonts(next);
       if (options !== next || !view.dom.isConnected) return;
+      applyEditorStyle(view.dom, next);
       const extension = optionExtensions(next);
-      if (optionSlot.get(view.state) === extension) return;
-      view.dispatch({ effects: optionSlot.reconfigure(extension) });
+      if (optionSlot.get(view.state) !== extension) {
+        view.dispatch({ effects: optionSlot.reconfigure(extension) });
+      } else {
+        view.requestMeasure();
+      }
     },
     setKeybindings: (next) => {
       currentKeymapExt = buildKeymapExtension(next);
@@ -1021,9 +1088,28 @@ export const createEditor = async (
     },
     setTheme: (next) => {
       if (next === theme) return;
+      const previousTheme = theme;
       theme = next;
-      applyUiColors(THEMES[next].colors ?? {});
-      view.dispatch({ effects: themeSlot.reconfigure(themeExtension(next)) });
+      const seq = ++themeLoadSeq;
+      const cached = getCachedTheme(next);
+      if (cached) {
+        currentThemeExt = cached.extension;
+        applyUiColors(cached.uiColors);
+        if (view.dom.isConnected) {
+          view.dispatch({ effects: themeSlot.reconfigure(cached.extension) });
+        }
+        return;
+      }
+      void resolveTheme(next, fetchTheme)
+        .then((loaded) => {
+          if (seq !== themeLoadSeq || !view.dom.isConnected) return;
+          currentThemeExt = loaded.extension;
+          applyUiColors(loaded.uiColors);
+          view.dispatch({ effects: themeSlot.reconfigure(loaded.extension) });
+        })
+        .catch(() => {
+          if (seq === themeLoadSeq) theme = previousTheme;
+        });
     },
     dispose: () => {
       view.destroy();

@@ -77,7 +77,7 @@ const trimBlankEdges = (lines: string[]): string[] => {
  * structured `bun test` run (e.g. a normal script or a pre-test syntax error).
  */
 export const parseTestOutput = (stdout: string, stderr: string): ParsedTestRun | undefined => {
-  const cleanOut = stripAnsi(stdout);
+  if (!stderr.trim()) return undefined;
   const cleanErr = stripAnsi(stderr);
   const stderrLines = cleanErr.split(/\r?\n/);
 
@@ -162,7 +162,9 @@ export const parseTestOutput = (stdout: string, stderr: string): ParsedTestRun |
   }
 
   const consoleLines = trimBlankEdges(
-    cleanOut.split(/\r?\n/).filter((line) => !BUN_BANNER_RE.test(line.trim())),
+    stripAnsi(stdout)
+      .split(/\r?\n/)
+      .filter((line) => !BUN_BANNER_RE.test(line.trim())),
   );
   const consoleOutput = consoleLines.length > 0 ? consoleLines.join("\n") : undefined;
 

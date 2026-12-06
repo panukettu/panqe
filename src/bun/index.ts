@@ -135,7 +135,7 @@ const loadLocalSnipsOnly = async (settings: Settings): Promise<SnipsState> =>
     readLocal: () => readLocalSnipsText(localSnipsPath(settings.local.workingDirectory, home)),
   });
 
-const refreshSnips = async (broadcast = true): Promise<SnipsState> => {
+const refreshSnips = async (broadcast = true, skipIfLocalOnly = false): Promise<SnipsState> => {
   const seq = ++snipsRefreshSeq;
   const { settings } = await loadState();
   await syncProviders();
@@ -143,6 +143,11 @@ const refreshSnips = async (broadcast = true): Promise<SnipsState> => {
   const gdriveStore = cloudStores.gdrive;
   const r2Store = cloudStores.r2;
   const gdriveConnected = gdriveStore ? await auth?.connected().catch(() => false) : false;
+
+  if (skipIfLocalOnly && snipsState && !(gdriveStore && gdriveConnected) && !r2Store) {
+    if (seq === snipsRefreshSeq) snipsCloudLoaded = true;
+    return snipsState;
+  }
 
   const next = await loadSnipsFromSources({
     readGdrive:
@@ -184,12 +189,15 @@ const applyFrameRate = (full: boolean) => {
 };
 
 /** Hide panqe (giving keyboard focus back to the previously active app). */
-export const hideWindow = () =>
+export const hideWindow = () => {
   withPool(() => {
     const app = send.id(cls("NSApplication"), sel("sharedApplication"));
     if (!app) return;
     onMainThread(app, "hide:", [{ id: null }]);
   });
+  // Release temporary main-process buffers while idle in the background.
+  Bun.gc(false);
+};
 
 /** Bring panqe to the front (unhiding/unminimizing if needed). */
 const showWindow = () =>
@@ -949,7 +957,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         const now = await loadState();
         const kb = await loadKeybindings();
         if (!snipsState) snipsState = await loadLocalSnipsOnly(now.settings);
-        if (!snipsCloudLoaded) void refreshSnips(true);
+        if (!snipsCloudLoaded) void refreshSnips(true, true);
         // The first open comes from the loaded page, so the WKWebView exists by now.
         applyFrameRate(now.settings.fullFrameRate);
         applyWindowOptions(now.settings);
@@ -1196,7 +1204,17 @@ const rpc = BrowserView.defineRPC<AppRPC>({
   },
 });
 
-setInterval(() => void checkCloud(), CLOUD_POLL_MS);
+const isAppVisible = () =>
+  withPool(() => {
+    const app = send.id(cls("NSApplication"), sel("sharedApplication"));
+    if (!app) return false;
+    return !send.bool(app, sel("isHidden")) && win.isVisible() && !win.isMinimized();
+  });
+
+// Poll cloud changes while panqe is visible on a cloud file; summoning panqe checks immediately via window focus.
+setInterval(() => {
+  if (current && isCloudPath(current.path) && isAppVisible()) void checkCloud();
+}, CLOUD_POLL_MS);
 
 const MENU_ACTIONS = new Set<MenuAction>([
   "close-file",

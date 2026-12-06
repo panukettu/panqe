@@ -8,6 +8,7 @@ import type {
   RunExit,
   RunOutput,
   SettingsState,
+  SnipsState,
   UpdateState,
 } from "../shared/types";
 
@@ -27,6 +28,7 @@ const toggleSettings = channel<void>();
 const menuAction = channel<MenuAction>();
 const settings = channel<SettingsState>();
 const keybindings = channel<KeybindingsState>();
+const snips = channel<SnipsState>();
 const cloud = channel<CloudState>();
 const cloudChanged = channel<CloudChange>();
 const runOutput = channel<RunOutput>();
@@ -41,6 +43,8 @@ export const onMenuAction = menuAction.on;
 export const onSettings = settings.on;
 /** keybindings.json was saved: the keybindings now in effect, and the error if it was broken. */
 export const onKeybindings = keybindings.on;
+/** snips.json was loaded or updated across gdrive, r2, and local layers. */
+export const onSnips = snips.on;
 /** The cloud button's state changed (settings, sign-in, a lost sign-in). */
 export const onCloud = cloud.on;
 /** The open cloud file changed in the cloud. */
@@ -73,6 +77,7 @@ export const rpc = Electroview.defineRPC<AppRPC>({
       menuAction: ({ action }) => menuAction.emit(action),
       settings: (state) => settings.emit(state),
       keybindings: (state) => keybindings.emit(state),
+      snips: (state) => snips.emit(state),
       cloud: (state) => cloud.emit(state),
       cloudChanged: (change) => cloudChanged.emit(change),
       runOutput: (chunk) => runOutput.emit(chunk),

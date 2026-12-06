@@ -1,10 +1,19 @@
 import type { RPCSchema } from "electrobun";
 import type { Keybindings, KeybindingsState } from "./keybindings";
 import type { FormatterLanguage } from "./languages";
+import type { SnipsLayerSource, SnipsMap, SnipsState } from "./snips";
 import type { THEME_IDS } from "./themes";
 import type { TodoList } from "./todos";
 
-export type { FormatterLanguage, Keybindings, KeybindingsState, TodoList };
+export type {
+  FormatterLanguage,
+  Keybindings,
+  KeybindingsState,
+  SnipsLayerSource,
+  SnipsMap,
+  SnipsState,
+  TodoList,
+};
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
@@ -251,6 +260,8 @@ export type Opened = SettingsState & {
   cloud: CloudState;
   keybindings: Keybindings;
   keybindingsError?: string;
+  snips?: SnipsMap;
+  snipsError?: string;
   notice?: string;
   /** Present when reopening a dirty cloud file whose remote copy moved on. */
   cloudChange?: CloudChange;
@@ -457,6 +468,10 @@ export type AppRPC = {
       checkForUpdates: { params: { manual?: boolean }; response: UpdateState };
       /** Prepare unsaved changes, apply the downloaded update, and restart panqe. */
       installUpdate: { params: {}; response: { applied: boolean; error?: string } };
+      /** Re-fetch and merge snips.json across gdrive, r2, and local. */
+      reloadSnips: { params: {}; response: SnipsState };
+      /** Seed snips.json if missing/empty and open it from local, r2, or gdrive. */
+      openSnips: { params: { source?: SnipsLayerSource }; response: Opened };
     };
     messages: {
       /** Webview console errors, printed by the main process. */
@@ -494,6 +509,8 @@ export type AppRPC = {
       settings: SettingsState;
       /** Sent after each save of keybindings.json. */
       keybindings: KeybindingsState;
+      /** Merged snips loaded or reloaded from gdrive, r2, and local snips.json. */
+      snips: SnipsState;
       /** The cloud button's state changed. */
       cloud: CloudState;
       /** See `CloudChange`: reload it if there are no unsaved edits, else say so. */

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import keybindingsSchema from "../schemas/keybindings.schema.json";
 import providersSchema from "../schemas/providers.schema.json";
 import settingsSchema from "../schemas/settings.schema.json";
+import snipsSchema from "../schemas/snips.schema.json";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_SETTINGS,
@@ -11,6 +12,7 @@ import {
   SETTINGS_SCHEMA_URL,
 } from "../src/bun/store";
 import { FORMATTER_LANGUAGES } from "../src/shared/languages";
+import { SNIPS_SCHEMA_URL } from "../src/shared/snips";
 import { THEME_IDS } from "../src/shared/themes";
 
 describe("configuration JSON schemas", () => {
@@ -94,5 +96,15 @@ describe("configuration JSON schemas", () => {
     }
     const parsed = parseKeybindings(JSON.stringify({ $schema: keybindingsSchema.$id }));
     expect(parsed).toEqual(DEFAULT_KEYBINDINGS);
+  });
+
+  test("snips.schema.json stays in sync with SNIPS_SCHEMA_URL and snip shape", () => {
+    expect(SNIPS_SCHEMA_URL).toBe(snipsSchema.$id);
+    expect(Object.keys(snipsSchema.additionalProperties.properties).sort()).toEqual([
+      "info",
+      "scopes",
+      "text",
+    ]);
+    expect(snipsSchema.additionalProperties.required).toEqual(["text"]);
   });
 });

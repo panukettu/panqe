@@ -206,6 +206,17 @@ describe("CodeMirror JSON Schema completion integration", () => {
 
     const kbVal = completeAt('{\n  "file.save": "|"\n}', BUILTIN_JSON_SCHEMAS.keybindings);
     expect(kbVal.result!.options.map((o) => o.label)).toEqual(["Cmd+S"]);
+
+    // snips.json resolves by filename and suggests info, scopes, text inside any snippet entry.
+    expect(builtInJsonSchemaLoader({ path: "/Users/pk/.panqe/snips.json" })).toBe(
+      BUILTIN_JSON_SCHEMAS.snips,
+    );
+    const snipProps = completeAt('{\n  "afn": {\n    "|"\n  }\n}', BUILTIN_JSON_SCHEMAS.snips);
+    expect(snipProps.result!.options.map((o) => o.label).sort()).toEqual([
+      "info",
+      "scopes",
+      "text",
+    ]);
   });
 
   test("disambiguates providers.json oneOf object branches using sibling keys", () => {

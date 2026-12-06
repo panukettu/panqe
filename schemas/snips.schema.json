@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/snips.schema.json",
+  "title": "panqe snips",
+  "description": "VS Code-style text snippets for panqe (snips.json). Loaded and merged in precedence order: gdrive -> r2 -> local ($PANQE_ROOT/snips.json).",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for editor validation and autocomplete."
+    }
+  },
+  "additionalProperties": {
+    "type": "object",
+    "required": ["text"],
+    "additionalProperties": false,
+    "properties": {
+      "info": {
+        "type": "string",
+        "description": "Optional short description displayed in the autocomplete popup."
+      },
+      "scopes": {
+        "description": "File extensions or language scopes where this snippet is offered (e.g. [\"ts\", \"js\"], [\"md\"], or [\"*\"] for all files). Omit for global (\"*\").",
+        "default": ["*"],
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "text": {
+        "description": "Snippet body using VS Code snippet syntax ($1, ${1:default}, ${1|a,b,c|}, $0, $TM_FILENAME, $CURRENT_YEAR, etc.). Accepts a single string or an array of lines.",
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

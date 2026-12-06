@@ -38,6 +38,8 @@ import type {
   MenuAction,
   Opened,
   Settings,
+  SnipsLayerSource,
+  SnipsMap,
   ThemeId,
   UpdateState,
   Workspace,
@@ -55,6 +57,7 @@ import {
   onMenuAction,
   onPrepareClose,
   onSettings,
+  onSnips,
   onToggleSettings,
   onUpdate,
   rpc,
@@ -160,6 +163,7 @@ function App() {
   const settingsRef = useRef<Settings>(undefined);
   const keybindingsRef = useRef<Keybindings>(DEFAULT_KEYBINDINGS);
   const [keybindings, setKeybindings] = useState<Keybindings>(DEFAULT_KEYBINDINGS);
+  const snipsRef = useRef<SnipsMap>({});
   /** Where Cmd+, goes back to and what the cloud button switches away from. */
   const workspaceRef = useRef<Workspace>("local");
   /** Each workspace's file last shown, to keep it if it has unsaved edits. */
@@ -460,6 +464,8 @@ function App() {
     settings,
     keybindings: nextKb,
     keybindingsError,
+    snips: nextSnips,
+    snipsError,
     error,
     notice,
     cloud,
@@ -485,6 +491,7 @@ function App() {
     document.documentElement.style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
     keybindingsRef.current = nextKb;
     setKeybindings(nextKb);
+    if (nextSnips) snipsRef.current = nextSnips;
     setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
     if (doc.kind === "local" || doc.kind === "cloud") {
       workspaceRef.current = doc.kind;
@@ -495,7 +502,7 @@ function App() {
       doc.kind === "cloud" ? (cloudProviderFromPath(doc.path) ?? cloud.provider) : cloud.provider;
     setCloudStatus(cloud.status);
     setActiveCloudProvider(nextProvider);
-    setError(notice ?? error ?? keybindingsError ?? cloud.error);
+    setError(notice ?? error ?? keybindingsError ?? snipsError ?? cloud.error);
     setPendingCloudChange(cloudChange);
     saver.configure(autoSaveFor(settings, doc.kind));
     // Unsaved text from before a switch wins over the file's.
@@ -509,6 +516,7 @@ function App() {
     if (editor.current) {
       editor.current.open(doc.path, content, doc.kind);
       editor.current.setKeybindings(nextKb);
+      if (nextSnips) editor.current.setSnips(nextSnips);
     } else {
       if (!editorEl.current) return;
       editor.current = await createEditor(
@@ -554,6 +562,8 @@ function App() {
           formatError: (message) => setError(message),
           jumpStatus: (status) => setJumpStatus(status),
         },
+        undefined,
+        snipsRef.current,
       );
     }
     // Settings saved while the editor was being created: apply the latest.
@@ -1747,6 +1757,45 @@ function App() {
     }
   };
 
+  const openSnipsFile = (source: SnipsLayerSource = "local") => {
+    if (closingRef.current || switching.current) return switchPending.current;
+    setPaletteMode(null);
+    closeThemes(true);
+    const task = async () => {
+      switching.current = true;
+      try {
+        await saver.autoSaveNow();
+        const opened = await withCloudOp(source !== "local", () =>
+          rpc.request.openSnips({ source }),
+        );
+        await show(opened);
+        editor.current?.focus();
+      } catch (err) {
+        setError(`Could not open snips.json (${source}): ${errorMessage(err)}`);
+      } finally {
+        switching.current = false;
+      }
+    };
+    const pending = switchPending.current.then(task, task);
+    switchPending.current = pending;
+    return pending;
+  };
+
+  const reloadSnipsNow = async () => {
+    try {
+      const state = await rpc.request.reloadSnips({});
+      snipsRef.current = state.snips;
+      editor.current?.setSnips(state.snips);
+      if (state.error) setError(state.error);
+      else {
+        const count = Object.keys(state.snips).length;
+        flash(`Loaded ${count} ${count === 1 ? "snip" : "snips"}`);
+      }
+    } catch (err) {
+      setError(`Could not reload snips: ${errorMessage(err)}`);
+    }
+  };
+
   const reloadCloudChange = () => {
     const change = pendingCloudChange;
     if (!change || change.path !== shownPath.current || !editor.current) return;
@@ -1953,6 +2002,12 @@ function App() {
       if (matchesKeybinding(kb["app.installUpdate"], e)) {
         if (updateStateRef.current?.phase === "ready") return hit(() => void installAppUpdate());
       }
+      if (matchesKeybinding(kb["snips.open"], e)) return hit(() => void openSnipsFile("local"));
+      if (matchesKeybinding(kb["snips.openR2"], e)) return hit(() => void openSnipsFile("r2"));
+      if (matchesKeybinding(kb["snips.openGdrive"], e)) {
+        return hit(() => void openSnipsFile("gdrive"));
+      }
+      if (matchesKeybinding(kb["snips.reload"], e)) return hit(() => void reloadSnipsNow());
       if (matchesKeybinding(kb["view.zoomIn"], e)) return hit(() => applyZoom(1));
       if (matchesKeybinding(kb["view.zoomOut"], e)) return hit(() => applyZoom(-1));
       if (matchesKeybinding(kb["view.zoomReset"], e)) return hit(() => applyZoom("reset"));
@@ -2015,6 +2070,11 @@ function App() {
       keybindingsRef.current = nextKb;
       setKeybindings(nextKb);
       editor.current?.setKeybindings(nextKb);
+    });
+    const stopSnips = onSnips(({ snips: nextSnips, error }) => {
+      snipsRef.current = nextSnips;
+      editor.current?.setSnips(nextSnips);
+      if (error) setError(error);
     });
     const stopCloud = onCloud(({ status, provider, error }) => {
       setCloudStatus(status);
@@ -2083,6 +2143,7 @@ function App() {
       stopMenu();
       stopSettings();
       stopKeybindings();
+      stopSnips();
       stopCloud();
       stopCloudChanged();
       stopUpdate();
@@ -2206,6 +2267,47 @@ function App() {
       run: () => {
         setPaletteMode(null);
         void toggleKeybindings();
+      },
+    },
+    {
+      id: "snips:open-local",
+      label: "snips: open (local)",
+      keywords: "snippets expand template json local disk",
+      shortcut: kbBadge("snips.open"),
+      run: () => {
+        setPaletteMode(null);
+        void openSnipsFile("local");
+      },
+    },
+    {
+      id: "snips:open-r2",
+      label: "snips: open (r2)",
+      keywords: "snippets expand template json cloudflare cloud r2",
+      shortcut: kbBadge("snips.openR2"),
+      run: () => {
+        setPaletteMode(null);
+        void openSnipsFile("r2");
+      },
+    },
+    {
+      id: "snips:open-gdrive",
+      label: "snips: open (gdrive)",
+      keywords: "snippets expand template json google drive cloud gdrive",
+      shortcut: kbBadge("snips.openGdrive"),
+      run: () => {
+        setPaletteMode(null);
+        void openSnipsFile("gdrive");
+      },
+    },
+    {
+      id: "snips:reload",
+      label: "snips: reload",
+      keywords: "snippets refresh cloud local gdrive r2",
+      shortcut: kbBadge("snips.reload"),
+      run: () => {
+        setPaletteMode(null);
+        void reloadSnipsNow();
+        editor.current?.focus();
       },
     },
     {

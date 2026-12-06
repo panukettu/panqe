@@ -389,6 +389,26 @@
       "type": "string",
       "default": "",
       "description": "Delete the active todo list."
+    },
+    "snips.open": {
+      "type": "string",
+      "default": "",
+      "description": "Open local snips.json in your workspace root."
+    },
+    "snips.openR2": {
+      "type": "string",
+      "default": "",
+      "description": "Open snips.json in your Cloudflare R2 cloud workspace."
+    },
+    "snips.openGdrive": {
+      "type": "string",
+      "default": "",
+      "description": "Open snips.json in your Google Drive cloud workspace."
+    },
+    "snips.reload": {
+      "type": "string",
+      "default": "",
+      "description": "Reload and merge snips.json from gdrive, r2, and local."
     }
   }
 }

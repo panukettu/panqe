@@ -17,6 +17,7 @@ import {
   fileName,
 } from "../shared/cloud";
 import { toMenuAccelerator } from "../shared/shortcut";
+import { seedSnips, SNIPS_FILENAME, type SnipsState } from "../shared/snips";
 import {
   addTodoCheckboxInMarkdown,
   isValidRelativePath,
@@ -57,6 +58,12 @@ import { cls, onMainThread, sel, send, withPool } from "./objc";
 import { providersPath, readProviders } from "./providers";
 import { createR2 } from "./r2";
 import { createRunner } from "./runner";
+import {
+  ensureLocalSnipsFile,
+  loadSnipsFromSources,
+  localSnipsPath,
+  readLocalSnipsText,
+} from "./snips";
 import {
   applyKeybindingsText,
   applySettingsText,
@@ -101,6 +108,9 @@ const CLOUD_POLL_MS = 60_000;
 const CLOUD_CHECK_MIN_MS = 10_000;
 let state: SettingsState | undefined;
 let keybindingsState: KeybindingsState | undefined;
+let snipsState: SnipsState | undefined;
+let snipsCloudLoaded = false;
+let snipsRefreshSeq = 0;
 let current: Pick<Doc, "path" | "kind"> | undefined;
 const openedDocuments = new Map<string, Pick<Doc, "path" | "kind">>();
 /** Path of each workspace's file last opened in this session. */
@@ -117,6 +127,40 @@ const loadKeybindings = async () => {
     keybindingsState = await readKeybindings(keybindingsFile, settings);
   }
   return keybindingsState;
+};
+
+const loadLocalSnipsOnly = async (settings: Settings): Promise<SnipsState> =>
+  loadSnipsFromSources({
+    readLocal: () => readLocalSnipsText(localSnipsPath(settings.local.workingDirectory, home)),
+  });
+
+const refreshSnips = async (broadcast = true): Promise<SnipsState> => {
+  const seq = ++snipsRefreshSeq;
+  const { settings } = await loadState();
+  await syncProviders();
+  const cloudWorkingDir = settings.cloud?.workingDirectory ?? ".panqe";
+  const gdriveStore = cloudStores.gdrive;
+  const r2Store = cloudStores.r2;
+  const gdriveConnected = gdriveStore ? await auth?.connected().catch(() => false) : false;
+
+  const next = await loadSnipsFromSources({
+    readGdrive:
+      gdriveStore && gdriveConnected
+        ? async () =>
+            (await gdriveStore.readMany(cloudWorkingDir, [SNIPS_FILENAME])).get(SNIPS_FILENAME)
+        : undefined,
+    readR2: r2Store
+      ? async () => (await r2Store.readMany(cloudWorkingDir, [SNIPS_FILENAME])).get(SNIPS_FILENAME)
+      : undefined,
+    readLocal: () => readLocalSnipsText(localSnipsPath(settings.local.workingDirectory, home)),
+  });
+
+  if (seq === snipsRefreshSeq) {
+    snipsState = next;
+    snipsCloudLoaded = true;
+    if (broadcast) rpc.send.snips(next);
+  }
+  return snipsState ?? next;
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -298,6 +342,7 @@ const connectCloud = async (requestedProvider?: CloudProvider) => {
   await syncProviders();
   if (provider === "r2") {
     await sendCloud(cloudStores.r2 ? undefined : missingProviderMessage("r2"), "r2");
+    if (cloudStores.r2) void refreshSnips(true);
     return;
   }
   signingIn?.abort();
@@ -316,6 +361,7 @@ const connectCloud = async (requestedProvider?: CloudProvider) => {
   if (signingIn !== attempt) return;
   signingIn = undefined;
   await sendCloud(error, "gdrive");
+  if (!error) void refreshSnips(true);
 };
 
 let lastCheck = 0;
@@ -878,6 +924,8 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         webviewReady = true;
         const now = await loadState();
         const kb = await loadKeybindings();
+        if (!snipsState) snipsState = await loadLocalSnipsOnly(now.settings);
+        if (!snipsCloudLoaded) void refreshSnips(true);
         // The first open comes from the loaded page, so the WKWebView exists by now.
         applyFrameRate(now.settings.fullFrameRate);
         applyWindowOptions(now.settings);
@@ -938,7 +986,11 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         openedDocuments.set(current.path, current);
         if (current.kind === "local" || current.kind === "cloud") last[current.kind] = current.path;
         setTitle();
-        return opened;
+        return {
+          ...opened,
+          ...(snipsState && { snips: snipsState.snips }),
+          ...(snipsState?.error && { snipsError: snipsState.error }),
+        };
       },
       save: async ({ path, content, manual }) => {
         inFlightSaves += 1;
@@ -950,7 +1002,9 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             const provider = cloudProviderFromPath(path);
             const store = cloudFilesFor(provider);
             if (!store) throw new Error(`${cloudLabel(provider)} isn't available`);
-            return { saved: await withCloud(() => store.save(path, content, !!manual)) };
+            const saved = await withCloud(() => store.save(path, content, !!manual));
+            if (saved && fileName(path).toLowerCase() === SNIPS_FILENAME) void refreshSnips(true);
+            return { saved };
           }
           await Bun.write(path, content);
           if (doc.kind === "settings") {
@@ -967,6 +1021,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             rpc.send.keybindings(keybindingsState);
             // Adding or removing `cloud` shows or hides the cloud button.
             await sendCloud();
+            void refreshSnips(true);
           } else if (doc.kind === "keybindings") {
             const currentSettings = (await loadState()).settings;
             const previousKb = (await loadKeybindings()).keybindings;
@@ -978,6 +1033,8 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
             applyApplicationMenu(keybindingsState.keybindings);
             rpc.send.keybindings(keybindingsState);
+          } else if (fileName(path).toLowerCase() === SNIPS_FILENAME) {
+            void refreshSnips(true);
           }
           return { saved: true };
         } finally {
@@ -1012,6 +1069,46 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       },
       checkForUpdates: ({ manual }) => appUpdater.check({ manual: !!manual }),
       installUpdate: () => appUpdater.install(),
+      reloadSnips: () => refreshSnips(true),
+      openSnips: async ({ source = "local" }) => {
+        const now = await loadState();
+        const kb = await loadKeybindings();
+        if (!snipsState) snipsState = await loadLocalSnipsOnly(now.settings);
+        let opened: Opened;
+        if (source === "local") {
+          const localRoot = resolve(expandHome(now.settings.local.workingDirectory, home));
+          const file = localSnipsPath(now.settings.local.workingDirectory, home);
+          await ensureLocalSnipsFile(file);
+          const doc = await openDoc(file);
+          opened = {
+            ...now,
+            doc,
+            workspaceRoot: localRoot,
+            cloud: await cloudState(),
+            keybindings: kb.keybindings,
+            ...(kb.error && { keybindingsError: kb.error }),
+          };
+        } else {
+          opened = await openCloud(now, kb, false, SNIPS_FILENAME, source);
+          if (!opened.doc.content.trim()) {
+            const seeded = seedSnips();
+            const store = cloudFilesFor(source);
+            if (store) {
+              await withCloud(() => store.save(opened.doc.path, seeded, true));
+              opened = { ...opened, doc: { ...opened.doc, content: seeded } };
+            }
+          }
+        }
+        current = { path: opened.doc.path, kind: opened.doc.kind };
+        openedDocuments.set(current.path, current);
+        if (current.kind === "local" || current.kind === "cloud") last[current.kind] = current.path;
+        setTitle();
+        return {
+          ...opened,
+          ...(snipsState && { snips: snipsState.snips }),
+          ...(snipsState?.error && { snipsError: snipsState.error }),
+        };
+      },
     },
     messages: {
       retainDocuments: ({ paths }) => {

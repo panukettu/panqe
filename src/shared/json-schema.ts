@@ -1,6 +1,7 @@
 import keybindingsSchemaJson from "../../schemas/keybindings.schema.json";
 import providersSchemaJson from "../../schemas/providers.schema.json";
 import settingsSchemaJson from "../../schemas/settings.schema.json";
+import snipsSchemaJson from "../../schemas/snips.schema.json";
 import { fileName } from "./cloud";
 import type { DocKind } from "./types";
 
@@ -92,6 +93,7 @@ export const BUILTIN_JSON_SCHEMAS = {
   settings: settingsSchemaJson as unknown as JsonSchema,
   keybindings: keybindingsSchemaJson as unknown as JsonSchema,
   providers: providersSchemaJson as unknown as JsonSchema,
+  snips: snipsSchemaJson as unknown as JsonSchema,
 } as const;
 
 const BUILTIN_SCHEMA_BY_ID = new Map<string, JsonSchema>();
@@ -109,6 +111,7 @@ const BUILTIN_SCHEMA_BY_FILENAME: Record<string, JsonSchema> = {
   "settings.json": BUILTIN_JSON_SCHEMAS.settings,
   "keybindings.json": BUILTIN_JSON_SCHEMAS.keybindings,
   "providers.json": BUILTIN_JSON_SCHEMAS.providers,
+  "snips.json": BUILTIN_JSON_SCHEMAS.snips,
 };
 
 /**

@@ -332,6 +332,15 @@ const chrome = (theme: VSCodeTheme): Extension => {
         color: c["editorSuggestWidget.highlightForeground"],
         textDecoration: "none",
       },
+      ".cm-snippetField": {
+        backgroundColor: c["editor.selectionHighlightBackground"] ?? "rgba(128, 128, 128, 0.22)",
+        borderRadius: "2px",
+      },
+      ".cm-snippetFieldPosition": {
+        borderLeft: `1.5px solid ${c["editorCursor.foreground"] ?? fg}`,
+        marginLeft: "-1px",
+        paddingLeft: "0",
+      },
       ".cm-foldPlaceholder": {
         backgroundColor: c["editor.foldBackground"] ?? "transparent",
         border: "none",

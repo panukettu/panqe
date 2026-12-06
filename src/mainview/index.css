@@ -759,13 +759,33 @@ body {
   font-size: var(--ui-font-xs);
 }
 .cm-completionInfo {
-  max-width: 320px;
+  max-width: 340px;
   padding: 5px 8px;
   font-family: var(--font);
   font-size: var(--ui-font-xs);
   line-height: 1.45;
   color: var(--fg);
   white-space: pre-wrap;
+}
+.cm-snip-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cm-snip-desc {
+  color: var(--fg);
+}
+.cm-snip-preview {
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--ui-font-xs);
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--muted);
 }
 .cm-json-hover {
   max-width: 340px;

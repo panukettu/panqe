@@ -75,5 +75,9 @@
   "todos.renameTask": "",
   "todos.deleteTask": "",
   "todos.deleteFile": "",
-  "todos.deleteList": ""
+  "todos.deleteList": "",
+  "snips.open": "",
+  "snips.openR2": "",
+  "snips.openGdrive": "",
+  "snips.reload": ""
 }

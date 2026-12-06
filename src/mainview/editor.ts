@@ -80,11 +80,12 @@ import { languageForPath } from "../shared/languages";
 import { deduplicateLinesText, sortLinesText } from "../shared/lines";
 import { toCodeMirrorKey } from "../shared/shortcut";
 import { findAdjacentPlaceholder, PLACEHOLDER_RE } from "../shared/templates";
-import type { DocKind, EditorOptions, Keybindings, ThemeId } from "../shared/types";
+import type { DocKind, EditorOptions, Keybindings, SnipsMap, ThemeId } from "../shared/types";
 import { jsonSchemaExtension } from "./json-schema";
 import { jumpMotion, startJumpMotion, type JumpStatus } from "./jump-motion";
 import { jsonLanguage, shellLanguage, support } from "./languages";
 import type { TextSource } from "./saver";
+import { snipsExtension } from "./snips";
 import { THEMES } from "./themes";
 import { codemirrorTheme } from "./themes/codemirror";
 
@@ -561,6 +562,8 @@ export type ScratchEditor = {
   setOptions: (options: EditorOptions) => Promise<void>;
   /** Apply updated keybindings.json shortcuts. */
   setKeybindings: (keybindings: Keybindings) => void;
+  /** Apply updated merged snips from gdrive, r2, and local snips.json. */
+  setSnips: (snips: SnipsMap) => void;
   /** Switch the editor and app colours to another theme. */
   setTheme: (theme: ThemeId) => void;
 };
@@ -636,12 +639,14 @@ export const createEditor = async (
   initialKeybindings: Keybindings,
   on: EditorEvents,
   schemaRegistry: JsonSchemaRegistry = defaultJsonSchemaRegistry,
+  initialSnips: SnipsMap = {},
 ): Promise<ScratchEditor> => {
   let theme = initialTheme;
   let options = initialOptions;
   let locked = false;
   let path = doc.path;
   let docKind = doc.kind;
+  let currentSnips: SnipsMap = initialSnips;
   applyUiColors(THEMES[theme].colors ?? {});
   await loadFonts(options);
 
@@ -751,6 +756,10 @@ export const createEditor = async (
     crosshairCursor(),
     highlightSelectionMatches(),
     search({ top: true }),
+    snipsExtension({
+      getSnips: () => currentSnips,
+      getPath: () => path,
+    }),
     keymap.of([
       ...filterManagedKeymap(defaultKeymap),
       ...filterManagedKeymap(searchKeymap),
@@ -997,6 +1006,9 @@ export const createEditor = async (
     setKeybindings: (next) => {
       currentKeymapExt = buildKeymapExtension(next);
       view.dispatch({ effects: keymapSlot.reconfigure(currentKeymapExt) });
+    },
+    setSnips: (next) => {
+      currentSnips = next;
     },
     setTheme: (next) => {
       if (next === theme) return;

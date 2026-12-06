@@ -58,13 +58,13 @@ src/
 │   ├── rpc.ts           # Electroview RPC
 │   ├── saver.ts         # saving: autosave (autoSave/autoSaveDelay), Cmd+S, unsaved-edits state
 │   ├── output.tsx       # run/check output panel: streamed stdout/stderr, stop, exit code
-│   └── themes/          # the 25 overload VS Code themes (JSON, MIT); codemirror.ts turns them into CodeMirror themes
+│   └── themes/          # the 25 overload VS Code themes (JSON, MIT); loader.ts loads them on demand and codemirror.ts compiles them
 └── shared/              # RPC types, default-settings.json, theme ids, extension -> language map, cloud paths, shortcuts
 assets/fonts/            # Erisevka subset used by the editor (OFL)
 assets/icon.svg          # app icon source; assets/icon.iconset is rendered from it
-schemas/                 # JSON Schemas for settings.json and providers.json
+schemas/                 # JSON Schemas for settings.json, keybindings.json, snips.json, and providers.json
 install.sh               # macOS Apple Silicon installer (downloads latest GitHub Release DMG)
-electrobun.config.ts     # app config; copies the page, CSS and fonts into the view
+electrobun.config.ts     # app config; copies the page, CSS, fonts, and themes into the view
 hutch.config.ts          # scripts + pinned Electrobun version
 test/                    # bun tests (`hutch test test/`)
 ```
@@ -84,7 +84,7 @@ mkdir -p ~/.config/panqe
 mv ~/Library/Application\ Support/dev.pk.panqe/stable/settings.json ~/.config/panqe/
 ```
 
-JSON Schemas live in `schemas/settings.schema.json`, `schemas/keybindings.schema.json`, and `schemas/providers.schema.json`. Panqe provides built-in schema autocomplete and hover docs automatically when editing `settings.json`, `keybindings.json`, `providers.json`, or any `.json` file referencing those `"$schema"` URIs (and adding `"$schema"` also enables validation in external editors):
+JSON Schemas live in `schemas/settings.schema.json`, `schemas/keybindings.schema.json`, `schemas/snips.schema.json`, and `schemas/providers.schema.json`. Panqe provides built-in schema autocomplete and hover docs automatically when editing `settings.json`, `keybindings.json`, `snips.json`, `providers.json`, or any `.json` file referencing those `"$schema"` URIs (and adding `"$schema"` also enables validation in external editors):
 
 ```json
 {
@@ -108,8 +108,8 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 
 ## Scratchbook & prompt templating
 
-- **Keybindings (`keybindings.json`):** every app, todo, workspace, and editor command is configurable in `keybindings.json` right next to `settings.json` (open via `settings: open keybindings` in `Cmd+Shift+P` or `panqe → Keybindings…`), backed by `schemas/keybindings.schema.json` with live autocomplete and hover docs. All `edit.*` actions support two-stroke chords (like `Cmd+K Cmd+L`). Set any action to `""` to disable it. Press `Cmd+W` (`file.close`) in `settings.json`, `keybindings.json`, or any todo view to close it and return straight to your scratch file.
-- **Snips (`snips.json`):** VS Code-style text snippets with live autocomplete (`$1`, `${1:default}`, mirrored tabstops, `${1|a,b,c|}` choices, `$0`, and variables like `$TM_FILENAME`, `$CURRENT_YEAR`, `$UUID`, and regex transforms). Loaded and merged in precedence order: Google Drive `snips.json` → Cloudflare R2 `snips.json` → local `<local.workingDirectory>/snips.json` (default `~/.panqe/snips.json`), so R2 overrides Google Drive and local overrides both. Each snippet supports optional `info`, `scopes` (`"*"` global or extensions like `["ts", "js"]`, also active inside matching Markdown code fences), and `text` (string or array of lines), backed by `schemas/snips.schema.json`. Open any layer or reload anytime via `snips: open (local)`, `snips: open (r2)`, `snips: open (gdrive)`, and `snips: reload` in `Cmd+Shift+P`.
+- **Keybindings (`keybindings.json`):** every app, todo, workspace, and editor command is configurable in `keybindings.json` right next to `settings.json` (open via `settings: open keybindings` in `Cmd+Shift+P` or `panqe → Keybindings…`), backed by `schemas/keybindings.schema.json` with live autocomplete and hover docs. All `edit.*` actions support two-stroke chords (like `Cmd+K Cmd+L`). Set any action to `""` to disable it. Press `Cmd+W` (`file.close`) to close open overlays, the output panel, or Markdown preview; close `settings.json`, `keybindings.json`, `snips.json`, or any todo view and return straight to your scratch file; or hide panqe when already on scratch (prompting if unsaved).
+- **Snips (`snips.json`):** VS Code-style text snippets with live autocomplete (`$1`, `${1:default}`, mirrored tabstops, `${1|a,b,c|}` choices, `$0`, and variables like `$TM_FILENAME`, `$CURRENT_YEAR`, `$UUID`, and regex transforms). Loaded and merged in precedence order: Google Drive `snips.json` → Cloudflare R2 `snips.json` → local `<local.workingDirectory>/snips.json` (default `~/.panqe/snips.json`), so R2 overrides Google Drive and local overrides both. Each snippet supports optional `info`, `scopes` (`"*"` global or extensions like `["ts", "js"]`, also active inside matching Markdown code fences), and `text` (string or array of lines), backed by `schemas/snips.schema.json`. Open any layer or reload anytime via `panqe → Snippets…` or `snips: open (local)`, `snips: open (r2)`, `snips: open (gdrive)`, and `snips: reload` in `Cmd+Shift+P`.
 - **Todos (`Cmd+Shift+T` / `Opt+T` / `Opt+Shift+T` / `Opt+D` / `Opt+B`, `Cmd+1`..`Cmd+9`):** filesystem-native todo lists under `<workspace>/todos/<list>/` (works in both local and cloud workspaces). `Cmd+Shift+T` toggles cleanly back and forth between your todos and scratch file, and `Opt+B` toggles the unified checklist sidebar on both todo files and scratch files—showing progress (`1/2`), a list switcher, checkable numbered tasks (`Cmd+1`..`Cmd+9` open `<task>.md`, `Opt+D` or clicking a checkbox toggles `- [ ]` / `- [x]` directly inside `<list>.md` with live sync), inline quick-add, and sibling files (e.g. `.json`, `.ts`, `.txt`) under both tasks and lists. Full CRUD is available in the sidebar and Command Palette.
 - **Last-saved & cloud sync status:** a quiet bottom-right indicator displays time since last save (`saved 5m ago` / `unsaved · 5m ago`, full timestamp on hover) and switches to a pulsing sync indicator + top progress hairline whenever cloud operations are in flight.
 - **Quick file switcher & Command Palette (`Cmd+P` / `Cmd+Shift+P`):** `Cmd+P` switches between or creates files in the active workspace (`local`, `r2`, or `gdrive`). Typing `>` (or pressing `Cmd+Shift+P`) opens the unified command palette with all panqe actionables (`settings`, `run`, `file: create`, `file: rename`, `workspace: local/r2/gdrive`, `view: markdown preview`, …) and CodeMirror editor actions, with live keybindings shown alongside active indicators.
@@ -203,7 +203,7 @@ The editor is CodeMirror 6. Highlighting (extensions in `src/shared/languages.ts
 
 Closing the window or quitting checks all retained documents, including a dirty file hidden behind settings. Save waits for writes and script cleanup; a failed save or cloud conflict keeps the window open. Cancel restores editing. Discard explicitly abandons the remaining edits.
 
-The editor retains the current local, cloud, and settings documents (text and undo history), plus any unsaved or in-flight documents; others are dropped. Autosaves coalesce behind a slow write; explicit manual saves retain their order. Text is read from the editor when a snapshot is needed, rather than on every keypress.
+The editor retains the current local and cloud documents (plus the active config file when open), and any unsaved or in-flight documents; others are dropped. Autosaves coalesce behind a slow write; explicit manual saves retain their order. Text is read from the editor when a snapshot is needed, rather than on every keypress.
 
 ```sh
 hutch test test/

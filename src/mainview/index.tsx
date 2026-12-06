@@ -663,7 +663,7 @@ function App() {
             }
           },
           save: () => {
-            if (!closingRef.current) void saver.save(true);
+            if (!closingRef.current && !hidingRef.current) void saver.save(true);
           },
           selection: (selected) => {
             setSelectionStats(selected ? formatStats(selected, true) : undefined);
@@ -758,6 +758,7 @@ function App() {
               .some(
                 (path) =>
                   path.startsWith(`${CLOUD_ROOT}/${source}/`) &&
+                  !path.includes(`/${TODOS_DIR}/`) &&
                   fileName(path).toLowerCase() === SNIPS_FILENAME,
               );
           const opened = await withCloudOp(source !== "local", () =>
@@ -2311,7 +2312,9 @@ function App() {
       const open = !!requested && status === "connected";
       const matchesActiveProvider =
         !provider || !cloudProviderRef.current || provider === cloudProviderRef.current;
-      if (matchesActiveProvider || open || status === "connecting") {
+      const matchesConfiguredProvider =
+        workspaceRef.current !== "cloud" && provider === settingsRef.current?.cloud?.provider;
+      if (matchesActiveProvider || matchesConfiguredProvider || open || status === "connecting") {
         setCloudStatus(status);
         setActiveCloudProvider(provider);
       }

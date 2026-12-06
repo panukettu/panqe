@@ -693,7 +693,8 @@ export const createEditor = async (
   initialSnips: SnipsMap = {},
   fetchTheme: (id: ThemeId) => Promise<VSCodeTheme> = loadThemeJson,
 ): Promise<ScratchEditor> => {
-  let theme = initialTheme;
+  let theme: ThemeId | undefined = initialTheme;
+  let appliedTheme: ThemeId | undefined;
   let themeLoadSeq = 0;
   let options = initialOptions;
   let locked = false;
@@ -701,7 +702,15 @@ export const createEditor = async (
   let docKind = doc.kind;
   let currentSnips: SnipsMap = initialSnips;
   const [loadedTheme] = await Promise.all([
-    resolveTheme(theme, fetchTheme).catch((): CompiledTheme => ({ uiColors: {}, extension: [] })),
+    resolveTheme(initialTheme, fetchTheme)
+      .then((loaded) => {
+        appliedTheme = initialTheme;
+        return loaded;
+      })
+      .catch((): CompiledTheme => {
+        theme = undefined;
+        return { uiColors: {}, extension: [] };
+      }),
     loadFonts(options),
   ]);
   let currentThemeExt: Extension = loadedTheme.extension;
@@ -1088,11 +1097,11 @@ export const createEditor = async (
     },
     setTheme: (next) => {
       if (next === theme) return;
-      const previousTheme = theme;
       theme = next;
       const seq = ++themeLoadSeq;
       const cached = getCachedTheme(next);
       if (cached) {
+        appliedTheme = next;
         currentThemeExt = cached.extension;
         applyUiColors(cached.uiColors);
         if (view.dom.isConnected) {
@@ -1103,12 +1112,13 @@ export const createEditor = async (
       void resolveTheme(next, fetchTheme)
         .then((loaded) => {
           if (seq !== themeLoadSeq || !view.dom.isConnected) return;
+          appliedTheme = next;
           currentThemeExt = loaded.extension;
           applyUiColors(loaded.uiColors);
           view.dispatch({ effects: themeSlot.reconfigure(loaded.extension) });
         })
         .catch(() => {
-          if (seq === themeLoadSeq) theme = previousTheme;
+          if (seq === themeLoadSeq) theme = appliedTheme;
         });
     },
     dispose: () => {

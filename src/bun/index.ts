@@ -549,6 +549,10 @@ const purgePathPrefix = (prefix: string, kind: Workspace) => {
 let webviewReady = false;
 let inFlightSaves = 0;
 let activeClosePrompts = 0;
+let lastCloseActivity = 0;
+const touchCloseActivity = () => {
+  lastCloseActivity = Date.now();
+};
 
 const rpc = BrowserView.defineRPC<AppRPC>({
   maxRequestTime: 10_000,
@@ -556,20 +560,24 @@ const rpc = BrowserView.defineRPC<AppRPC>({
     requests: {
       confirmClose: async ({ paths }) => {
         activeClosePrompts += 1;
+        touchCloseActivity();
         try {
           // If quitting while hidden (e.g. from Dock), bring the window forward so the prompt is visible.
           showWindow();
           return await dialogs.confirmClose(paths);
         } finally {
           activeClosePrompts = Math.max(0, activeClosePrompts - 1);
+          touchCloseActivity();
         }
       },
       confirmHide: async ({ paths }) => {
         activeClosePrompts += 1;
+        touchCloseActivity();
         try {
           return await dialogs.confirmHide(paths);
         } finally {
           activeClosePrompts = Math.max(0, activeClosePrompts - 1);
+          touchCloseActivity();
         }
       },
       listFiles: async ({ kind, provider }) => {
@@ -1026,6 +1034,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       },
       save: async ({ path, content, manual }) => {
         inFlightSaves += 1;
+        touchCloseActivity();
         try {
           // Hidden dirty documents must also be saved during shutdown.
           const doc = openedDocuments.get(path);
@@ -1076,6 +1085,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           return { saved: true };
         } finally {
           inFlightSaves = Math.max(0, inFlightSaves - 1);
+          touchCloseActivity();
         }
       },
       format: async ({ path, content, tabSize, insertSpaces }) => {
@@ -1373,13 +1383,19 @@ const prepareForClose = async (): Promise<boolean> => {
   }
   const allow = await new Promise<boolean>((resolve, reject) => {
     let settled = false;
+    touchCloseActivity();
     const watchdog = setInterval(() => {
-      if (settled || activeClosePrompts > 0 || inFlightSaves > 0) return;
+      if (settled) return;
+      if (activeClosePrompts > 0 || inFlightSaves > 0) {
+        touchCloseActivity();
+        return;
+      }
+      if (Date.now() - lastCloseActivity < 5000) return;
       settled = true;
       clearInterval(watchdog);
       // Webview did not respond or start saving/prompting within 5s (frozen/crashed).
       resolve(true);
-    }, 5000);
+    }, 500);
     rpc.request
       .prepareClose({}, { maxRequestTime: Infinity })
       .then((result) => {

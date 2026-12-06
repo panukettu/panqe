@@ -58,7 +58,7 @@
     "file.close": {
       "type": "string",
       "default": "Cmd+W",
-      "description": "Close settings, keybindings, or todo view and return to scratch (or close the window when already on scratch)."
+      "description": "Close open overlays, output panel, or Markdown preview; close settings, keybindings, snips, or todo view and return to scratch; or hide the window when already on scratch (prompting if unsaved)."
     },
     "file.switch": {
       "type": "string",

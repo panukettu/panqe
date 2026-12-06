@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { history, redo, undo } from "@codemirror/commands";
-import { type ChangeSpec, EditorState, Transaction } from "@codemirror/state";
-import { versionHistory, versions } from "../src/mainview/editor";
+import { type ChangeSpec, EditorSelection, EditorState, Transaction } from "@codemirror/state";
+import { indentUnit } from "@codemirror/language";
+import { insertTabAtCursor, versionHistory, versions } from "../src/mainview/editor";
 import { jsonLanguage, shellLanguage } from "../src/mainview/languages";
 import { THEMES } from "../src/mainview/themes";
 import { codemirrorTheme, resolveScope } from "../src/mainview/themes/codemirror";
@@ -100,5 +101,81 @@ describe("versions", () => {
     const retyped = edit(append(state, "b", 1000), { from: 1, to: 2 }, 1100);
     expect(retyped.doc.toString()).toBe("a");
     expect(retyped.field(versions)).not.toBe(state.field(versions));
+  });
+});
+
+describe("insertTabAtCursor", () => {
+  const runTab = (
+    doc: string,
+    selection: EditorSelection | { anchor: number; head?: number },
+    { tabSize = 2, insertSpaces = true, readOnly = false } = {},
+  ) => {
+    let state = EditorState.create({
+      doc,
+      selection,
+      extensions: [
+        EditorState.allowMultipleSelections.of(true),
+        EditorState.tabSize.of(tabSize),
+        indentUnit.of(insertSpaces ? " ".repeat(tabSize) : "\t"),
+        EditorState.readOnly.of(readOnly),
+      ],
+    });
+    const handled = insertTabAtCursor({
+      state,
+      dispatch: (tr) => {
+        state = tr.state;
+      },
+    });
+    return { handled, state };
+  };
+
+  test("inserts spaces aligned to the next tab stop at cursor instead of indenting line start", () => {
+    const { handled, state } = runTab("b", EditorSelection.cursor(1), {
+      tabSize: 2,
+      insertSpaces: true,
+    });
+    expect(handled).toBe(true);
+    expect(state.doc.toString()).toBe("b ");
+    expect(state.selection.main.head).toBe(2);
+
+    const aligned = runTab("ab", EditorSelection.cursor(2), { tabSize: 2, insertSpaces: true });
+    expect(aligned.state.doc.toString()).toBe("ab  ");
+    expect(aligned.state.selection.main.head).toBe(4);
+
+    const fourSpace = runTab("b", EditorSelection.cursor(1), { tabSize: 4, insertSpaces: true });
+    expect(fourSpace.state.doc.toString()).toBe("b   ");
+    expect(fourSpace.state.selection.main.head).toBe(4);
+  });
+
+  test("inserts a literal tab at cursor when insertSpaces is false", () => {
+    const { handled, state } = runTab("b", EditorSelection.cursor(1), {
+      tabSize: 2,
+      insertSpaces: false,
+    });
+    expect(handled).toBe(true);
+    expect(state.doc.toString()).toBe("b\t");
+    expect(state.selection.main.head).toBe(2);
+  });
+
+  test("indents selected lines when a selection is non-empty", () => {
+    const { handled, state } = runTab("alpha\nbeta", EditorSelection.range(0, 10), {
+      tabSize: 2,
+      insertSpaces: true,
+    });
+    expect(handled).toBe(true);
+    expect(state.doc.toString()).toBe("  alpha\n  beta");
+  });
+
+  test("handles multiple cursors independently and respects readOnly", () => {
+    const multi = runTab(
+      "b\nab",
+      EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(4)]),
+      { tabSize: 2, insertSpaces: true },
+    );
+    expect(multi.state.doc.toString()).toBe("b \nab  ");
+
+    const ro = runTab("b", EditorSelection.cursor(1), { readOnly: true });
+    expect(ro.handled).toBe(false);
+    expect(ro.state.doc.toString()).toBe("b");
   });
 });

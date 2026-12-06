@@ -1,4 +1,5 @@
 import {
+  acceptCompletion,
   clearSnippet,
   hasNextSnippetField,
   hasPrevSnippetField,
@@ -62,6 +63,7 @@ const choiceAwareKeymap = snippetKeymap.of([
   {
     key: "Tab",
     run: (view) => {
+      if (acceptCompletion(view)) return true;
       if (!nextSnippetField(view)) return false;
       const before = view.state.field(activeChoicesField, false);
       if (before) {

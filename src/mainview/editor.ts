@@ -1,4 +1,9 @@
-import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import {
+  acceptCompletion,
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+} from "@codemirror/autocomplete";
 import {
   copyLineDown,
   copyLineUp,
@@ -10,7 +15,6 @@ import {
   historyKeymap,
   indentLess,
   indentMore,
-  indentWithTab,
   invertedEffects,
   isolateHistory,
   moveLineDown,
@@ -48,11 +52,14 @@ import {
 } from "@codemirror/search";
 import {
   Compartment,
+  countColumn,
+  EditorSelection,
   EditorState,
   Prec,
   StateEffect,
   StateField,
   type Extension,
+  type StateCommand,
 } from "@codemirror/state";
 import {
   crosshairCursor,
@@ -253,7 +260,9 @@ const buildOptionExtensions = (o: EditorOptions): Extension => [
   o.scrollPastEnd ? scrollPastEnd() : [],
   // Above the default keymap, whose Backspace would otherwise leave the closing bracket.
   o.closeBrackets ? [closeBrackets(), Prec.high(keymap.of(closeBracketsKeymap))] : [],
-  o.autocomplete ? autocompletion() : [],
+  o.autocomplete
+    ? [autocompletion(), Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }]))]
+    : [],
   EditorState.tabSize.of(o.tabSize),
   indentUnit.of(o.insertSpaces ? " ".repeat(o.tabSize) : "\t"),
   drawSelection({ cursorBlinkRate: o.cursorBlinkRate }),
@@ -633,6 +642,42 @@ export type EditorEvents = {
 };
 
 /**
+ * Tab key handler: indents selected lines when any selection is non-empty,
+ * otherwise inserts a tab or spaces aligned to the next tab stop at each cursor.
+ */
+export const insertTabAtCursor: StateCommand = ({ state, dispatch }) => {
+  if (state.readOnly) return false;
+  if (state.selection.ranges.some((r) => !r.empty)) return indentMore({ state, dispatch });
+  const useTabs = state.facet(indentUnit) === "\t";
+  dispatch(
+    state.update(
+      state.changeByRange((range) => {
+        let insert: string;
+        if (useTabs) {
+          insert = "\t";
+        } else {
+          const line = state.doc.lineAt(range.from);
+          const col = countColumn(line.text.slice(0, range.from - line.from), state.tabSize);
+          insert = " ".repeat(state.tabSize - (col % state.tabSize));
+        }
+        return {
+          changes: { from: range.from, to: range.to, insert },
+          range: EditorSelection.cursor(range.from + insert.length),
+        };
+      }),
+      { scrollIntoView: true, userEvent: "input" },
+    ),
+  );
+  return true;
+};
+
+const tabKeyBinding: KeyBinding = {
+  key: "Tab",
+  run: insertTabAtCursor,
+  shift: indentLess,
+};
+
+/**
  * Preload only the editor's active normal weight so CodeMirror measures monospace
  * cell width accurately without eagerly decoding italic/bold WOFF2 binaries into CoreText.
  */
@@ -831,7 +876,7 @@ export const createEditor = async (
       ...filterManagedKeymap(defaultKeymap),
       ...filterManagedKeymap(searchKeymap),
       ...filterManagedKeymap(historyKeymap),
-      indentWithTab,
+      tabKeyBinding,
     ]),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) on.change(path, source());

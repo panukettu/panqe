@@ -130,6 +130,11 @@
       "default": "Cmd+Shift+V",
       "description": "Toggle live Markdown preview for .md / .mdx files."
     },
+    "view.toggleExplorer": {
+      "type": "string",
+      "default": "Cmd+Shift+E",
+      "description": "Toggle the Files explorer tab in the left sidebar."
+    },
     "view.toggleWordWrap": {
       "type": "string",
       "default": "Opt+Z",
@@ -287,7 +292,7 @@
     },
     "edit.wrapCodeBlock": {
       "type": "string",
-      "default": "Cmd+Shift+E",
+      "default": "Opt+Shift+E",
       "description": "Wrap selection (or insert at cursor) in a fenced code block (supports chords)."
     },
     "edit.toggleBold": {
@@ -368,7 +373,7 @@
     "todos.toggleSidebar": {
       "type": "string",
       "default": "Opt+B",
-      "description": "Toggle the left todo checklist sidebar when viewing a todo list."
+      "description": "Toggle the Todos checklist tab in the left sidebar."
     },
     "todos.createList": {
       "type": "string",

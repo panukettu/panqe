@@ -524,31 +524,60 @@ body {
 .todo-sidebar-header {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: 4px;
+  padding: 5px 6px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
-.todo-sidebar-title,
-.todo-sidebar-title-static {
+.sidebar-tabs {
   flex: 1;
   min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  font-weight: 600;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
-.todo-sidebar-title {
+.sidebar-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--ui-font-sm);
+  font-weight: 500;
   cursor: pointer;
 }
-.todo-sidebar-title:hover,
-.todo-sidebar-title.active {
+.sidebar-tab:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg) 65%, transparent);
+}
+.sidebar-tab.active {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  color: var(--fg);
+  font-weight: 600;
+}
+.todo-sidebar-list-pill.today {
   color: var(--accent);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.todo-today-btn {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--ui-font-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.todo-today-btn:hover {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
 }
 .todo-sidebar-loading {
   flex: none;
@@ -624,9 +653,255 @@ body {
 .todo-check-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 5px;
+  gap: 4px;
+  padding: 4px 4px;
   border-radius: 5px;
+  color: var(--fg);
+}
+.todo-expand-btn,
+.todo-expand-spacer {
+  flex: none;
+  width: 12px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.todo-expand-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--ui-font-2xs);
+  cursor: pointer;
+}
+.todo-expand-btn:hover {
+  color: var(--fg);
+}
+.todo-sub-progress {
+  flex: none;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  color: var(--muted);
+  font-size: var(--ui-font-3xs);
+  font-variant-numeric: tabular-nums;
+}
+.todo-sub-progress.done {
+  background: color-mix(in srgb, var(--success) 18%, var(--bg));
+  color: var(--success);
+}
+.todo-row-file {
+  font-size: var(--ui-font-2xs);
+}
+.todo-subtasks {
+  margin: 1px 0 4px 20px;
+  padding: 0 0 0 6px;
+  list-style: none;
+  border-left: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.todo-subtask-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: var(--fg);
+}
+.todo-subtask-row:hover {
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+.todo-subtask-row.current {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.todo-subtask-row.next {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.todo-sub-checkbox {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, var(--border));
+  border-radius: 2.5px;
+  background: transparent;
+  color: var(--bg);
+  font: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.todo-sub-checkbox:hover {
+  border-color: var(--accent);
+}
+.todo-sub-checkbox.checked {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--bg);
+}
+.todo-subtask-label {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--ui-font-sm);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+.todo-subtask-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.todo-subtask-row.done .todo-subtask-text {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.todo-subtask-add-row {
+  padding: 2px 0 1px;
+}
+.todo-subtask-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px 6px;
+  border: 1px solid var(--focus);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--ui-font-sm);
+  outline: none;
+}
+.todo-subtask-input::placeholder {
+  color: var(--muted);
+}
+.explorer-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 2px;
+}
+.explorer-workspace-badge {
+  color: var(--muted);
+  font-size: var(--ui-font-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.explorer-count {
+  color: var(--muted);
+  font-size: var(--ui-font-2xs);
+  font-variant-numeric: tabular-nums;
+}
+.explorer-context-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--ui-font-xs);
+  text-align: left;
+}
+.explorer-context-card.clickable {
+  cursor: pointer;
+}
+.explorer-context-card.clickable:hover {
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg));
+}
+.explorer-context-kind {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  font-size: var(--ui-font-3xs);
+  text-transform: uppercase;
+}
+.explorer-context-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explorer-file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.explorer-file-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 5px;
+  color: var(--fg);
+}
+.explorer-file-row:hover {
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+.explorer-file-row.active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  color: var(--accent);
+}
+.explorer-file-row:hover .todo-row-add {
+  opacity: 0.8;
+}
+.explorer-file-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.explorer-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explorer-todos-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--ui-font-sm);
+  cursor: pointer;
+}
+.explorer-todos-link:hover {
+  background: var(--bg);
   color: var(--fg);
 }
 .todo-check-row:hover {
@@ -1046,6 +1321,60 @@ body {
   background: color-mix(in srgb, var(--panel) 80%, transparent);
   color: var(--muted);
   opacity: 0.72;
+}
+.file-pill {
+  position: fixed;
+  left: calc(var(--sidebar-w, 0px) + 8px);
+  bottom: calc(var(--output-h, 0px) + 8px);
+  z-index: 10;
+  max-width: min(calc(100vw - var(--sidebar-w, 0px) - 180px), 340px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--ui-font-sm);
+  opacity: 0.68;
+  cursor: pointer;
+  transition:
+    opacity 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+.app[data-preview="split"] .file-pill {
+  max-width: min(calc(100vw - var(--sidebar-w, 0px) - var(--preview-w, 50%) - 24px), 260px);
+}
+.file-pill:hover,
+.file-pill:focus-visible {
+  opacity: 1;
+  color: var(--fg);
+  border-color: var(--border);
+  background: var(--panel);
+  outline: none;
+}
+.file-pill-scope {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--ui-font-2xs);
+}
+.file-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-pill-progress {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--ui-font-2xs);
+  font-variant-numeric: tabular-nums;
+}
+.file-pill-progress.done {
+  color: var(--success);
 }
 
 /* Prompt template `{{placeholder}}` token highlight in Markdown and plaintext. */

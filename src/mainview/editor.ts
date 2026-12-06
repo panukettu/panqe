@@ -648,6 +648,7 @@ export type EditorEvents = {
   change: (path: string, source: TextSource) => void;
   save: () => void;
   selection?: (selected: string) => void;
+  cursorLine?: (line: number) => void;
   formatError?: (message: string) => void;
   jumpStatus?: (status: JumpStatus | null) => void;
   openLink?: (url: string) => void;
@@ -1112,10 +1113,19 @@ export const createEditor = async (
 
   let currentKeymapExt = buildKeymapExtension(initialKeybindings);
 
+  let lastCursorLine = -1;
   const emitSelection = (state: EditorState) => {
-    if (!on.selection) return;
-    const { from, to, empty } = state.selection.main;
-    on.selection(empty ? "" : state.doc.sliceString(from, to));
+    if (on.selection) {
+      const { from, to, empty } = state.selection.main;
+      on.selection(empty ? "" : state.doc.sliceString(from, to));
+    }
+    if (on.cursorLine) {
+      const line = state.doc.lineAt(state.selection.main.head).number;
+      if (line !== lastCursorLine) {
+        lastCursorLine = line;
+        on.cursorLine(line);
+      }
+    }
   };
 
   const base: Extension = [
@@ -1262,6 +1272,7 @@ export const createEditor = async (
     );
     // setState keeps the scroller where the previous file had it.
     view.dispatch({ effects: scroll ?? EditorView.scrollIntoView(0, { y: "start" }) });
+    lastCursorLine = -1;
     emitSelection(view.state);
   };
 
@@ -1317,6 +1328,7 @@ export const createEditor = async (
   };
 
   view.focus();
+  emitSelection(view.state);
 
   return {
     open,
@@ -1337,6 +1349,7 @@ export const createEditor = async (
     deduplicateLines: () => deduplicateLinesInView(view),
     startJump: (direction) => {
       view.focus();
+      emitSelection(view.state);
       startJumpMotion(view, direction, options.jumpMode);
     },
     replaceSelection: (text) => {
@@ -1357,11 +1370,13 @@ export const createEditor = async (
         userEvent: "select",
       });
       view.focus();
+      emitSelection(view.state);
     },
     runCommand: (id) => {
       const cmd = EDITOR_COMMAND_MAP.get(id);
       if (!cmd) return false;
       view.focus();
+      emitSelection(view.state);
       return cmd(view);
     },
     focus: () => view.focus(),

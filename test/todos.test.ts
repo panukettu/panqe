@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createR2 } from "../src/bun/r2";
 import {
+  addLocalTodoSubtask,
   createLocalTodoFile,
   createLocalTodoList,
   createLocalTodoTask,
@@ -12,15 +13,19 @@ import {
   renameLocalTodoList,
   renameLocalTodoTask,
   toggleLocalTodoDone,
+  toggleLocalTodoSubtask,
 } from "../src/bun/store";
 import {
+  addSubtodoInMarkdown,
   addTodoCheckboxInMarkdown,
   isValidRelativePath,
+  parseTaskSubtodos,
   parseTodoChecklist,
   parseTodoContext,
   parseTodoTree,
   removeTodoCheckboxInMarkdown,
   renameTodoCheckboxInMarkdown,
+  toggleSubtodoLineInMarkdown,
   toggleTodoCheckboxInMarkdown,
 } from "../src/shared/todos";
 
@@ -62,6 +67,7 @@ describe("todo tree & path helpers", () => {
             done: false,
             mainFile: "todos/my-personal-todos/pay-bills/pay-bills.md",
             files: ["todos/my-personal-todos/pay-bills/pay-bills.md"],
+            subtasks: [],
           },
         ],
       },
@@ -75,6 +81,7 @@ describe("todo tree & path helpers", () => {
             done: true,
             mainFile: "todos/sprint-a-todos/do-task-a/do-task-a.md",
             files: ["todos/sprint-a-todos/do-task-a/do-task-a.md"],
+            subtasks: [],
           },
           {
             name: "do-task-b",
@@ -84,6 +91,7 @@ describe("todo tree & path helpers", () => {
               "todos/sprint-a-todos/do-task-b/do-task-b.md",
               "todos/sprint-a-todos/do-task-b/do-task-b-instructions.json",
             ],
+            subtasks: [],
           },
         ],
       },
@@ -255,11 +263,107 @@ describe("local todo CRUD", () => {
         done: false,
         mainFile: "todos/sprint-b/do-task-b/do-task-b.md",
         files: ["todos/sprint-b/do-task-b/do-task-b.md"],
+        subtasks: [],
       },
     ]);
 
     await deleteLocalTodoPath(dir, home, "todos/sprint-b", true);
     expect(await listLocalTodos(dir, home)).toEqual([]);
+  });
+
+  test("parses, toggles, and adds sub-todos inside <task>.md while ignoring fenced code blocks", async () => {
+    const sample = [
+      "# PROJ-123",
+      "",
+      "- [x] reproduce bug",
+      "  - [ ] capture stack trace",
+      "1. [X] draft fix",
+      "```md",
+      "- [ ] ignored inside code fence",
+      "```",
+      "- [ ] ship release",
+      "",
+    ].join("\n");
+
+    expect(parseTaskSubtodos(sample)).toEqual([
+      { line: 3, text: "reproduce bug", done: true, indent: 0 },
+      { line: 4, text: "capture stack trace", done: false, indent: 1 },
+      { line: 5, text: "draft fix", done: true, indent: 0 },
+      { line: 9, text: "ship release", done: false, indent: 0 },
+    ]);
+
+    const toggled = toggleSubtodoLineInMarkdown(sample, 4);
+    expect(toggled?.done).toBe(true);
+    expect(toggled?.content).toContain("  - [x] capture stack trace");
+    // Non-checkbox lines return undefined cleanly.
+    expect(toggleSubtodoLineInMarkdown(sample, 1)).toBeUndefined();
+
+    const added = addSubtodoInMarkdown(toggled!.content, "update docs");
+    expect(added.line).toBe(10);
+    expect(added.content).toContain("- [ ] ship release\n- [ ] update docs\n");
+
+    // End-to-end local filesystem sub-todo round-trip + serialization.
+    const dir = join(home, "ws-sub");
+    await createLocalTodoList(dir, home, "2026-12-06");
+    const taskRel = await createLocalTodoTask(dir, home, "2026-12-06", "PROJ-123");
+
+    const a1 = await addLocalTodoSubtask(dir, home, taskRel, "reproduce bug");
+    const a2 = await addLocalTodoSubtask(dir, home, taskRel, "write tests");
+    expect(a1.subtasks).toHaveLength(1);
+    expect(a2.subtasks).toEqual([
+      { line: 3, text: "reproduce bug", done: false, indent: 0 },
+      { line: 4, text: "write tests", done: false, indent: 0 },
+    ]);
+
+    await Promise.all([
+      toggleLocalTodoSubtask(dir, home, taskRel, 3, true),
+      toggleLocalTodoSubtask(dir, home, taskRel, 4, true),
+    ]);
+
+    const listed = await listLocalTodos(dir, home);
+    expect(listed[0]?.tasks[0]?.subtasks).toEqual([
+      { line: 3, text: "reproduce bug", done: true, indent: 0 },
+      { line: 4, text: "write tests", done: true, indent: 0 },
+    ]);
+
+    await expect(toggleLocalTodoSubtask(dir, home, "scratch.md", 1)).rejects.toThrow(
+      "Refusing to edit outside todos/",
+    );
+    await expect(addLocalTodoSubtask(dir, home, "scratch.md", "nope")).rejects.toThrow(
+      "Refusing to edit outside todos/",
+    );
+    await expect(
+      addLocalTodoSubtask(dir, home, "todos/2026-12-06/PROJ-123/payload.json", "nope"),
+    ).rejects.toThrow("only supported in Markdown files");
+  });
+
+  test("sub-todo helpers handle inline triple-backticks, indented fences, trailing spaces, newlines, and unclosed fences", () => {
+    const tricky = [
+      "```inline``` helper",
+      "- [ ] first  ",
+      "    ```md",
+      "    - [ ] inside indented fence",
+      "    ```",
+      "- [ ] after fence",
+      "",
+    ].join("\n");
+
+    expect(parseTaskSubtodos(tricky)).toEqual([
+      { line: 2, text: "first", done: false, indent: 0 },
+      { line: 6, text: "after fence", done: false, indent: 0 },
+    ]);
+
+    // Toggling preserves Markdown two-space hard break and rejects fenced lines.
+    const toggled = toggleSubtodoLineInMarkdown(tricky, 2);
+    expect(toggled?.content.split("\n")[1]).toBe("- [x] first  ");
+    expect(toggleSubtodoLineInMarkdown(tricky, 4)).toBeUndefined();
+
+    // Collapses newlines in added text and inserts outside an unclosed trailing code fence.
+    const unclosed = "# Notes\n\n```ts\nconst x = 1;\n";
+    const added = addSubtodoInMarkdown(unclosed, "line1\nline2");
+    expect(parseTaskSubtodos(added.content)).toEqual([
+      { line: 3, text: "line1 line2", done: false, indent: 0 },
+    ]);
   });
 });
 

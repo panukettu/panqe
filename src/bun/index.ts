@@ -20,9 +20,11 @@ import {
 import { toMenuAccelerator } from "../shared/shortcut";
 import { seedSnips, SNIPS_FILENAME, type SnipsState } from "../shared/snips";
 import {
+  addSubtodoInMarkdown,
   addTodoCheckboxInMarkdown,
   isValidRelativePath,
   isValidTodoSegment,
+  parseTaskSubtodos,
   parseTodoChecklist,
   parseTodoTree,
   removeTodoCheckboxInMarkdown,
@@ -31,7 +33,9 @@ import {
   todoListMainRelPath,
   TODOS_DIR,
   todoTaskMainRelPath,
+  toggleSubtodoLineInMarkdown,
   toggleTodoCheckboxInMarkdown,
+  type TodoSubItem,
 } from "../shared/todos";
 import type {
   AppRPC,
@@ -66,6 +70,7 @@ import {
   readLocalSnipsText,
 } from "./snips";
 import {
+  addLocalTodoSubtask,
   applyKeybindingsText,
   applySettingsText,
   createLocalTodoFile,
@@ -91,6 +96,7 @@ import {
   scratchPath,
   settingsPath,
   toggleLocalTodoDone,
+  toggleLocalTodoSubtask,
   updateThemeSetting,
 } from "./store";
 import { loadWindowFrame, saveWindowFrame } from "./window-state";
@@ -521,6 +527,23 @@ const openCloud = async (
   };
 };
 
+const cloudMutQueues = new Map<string, Promise<unknown>>();
+/** Serialize compound cloud read-modify-write operations per file so rapid clicks never lose updates. */
+const serializeCloudEdit = <T>(key: string, task: () => Promise<T>): Promise<T> => {
+  const prev = cloudMutQueues.get(key) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  const settled = next.then(
+    () => {
+      if (cloudMutQueues.get(key) === settled) cloudMutQueues.delete(key);
+    },
+    () => {
+      if (cloudMutQueues.get(key) === settled) cloudMutQueues.delete(key);
+    },
+  );
+  cloudMutQueues.set(key, settled);
+  return next;
+};
+
 const getCloudStoreForTodo = async (settings: Settings, provider?: CloudProvider) => {
   const activeProvider =
     provider ??
@@ -613,17 +636,23 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           );
           const prelim = parseTodoTree(relPaths);
           const doneByList = new Map<string, Map<string, boolean>>();
+          const subtasksByTask = new Map<string, TodoSubItem[]>();
           const mainRels = prelim
             .map((list) => ({ name: list.name, rel: todoListMainRelPath(list.name) }))
             .filter((entry) =>
               prelim.find((l) => l.name === entry.name)?.files.includes(entry.rel),
             );
-          if (mainRels.length > 0) {
+          const taskMainRels = prelim.flatMap((list) =>
+            list.tasks
+              .filter(
+                (task) => /\.mdx?$/i.test(task.mainFile) && task.files.includes(task.mainFile),
+              )
+              .map((task) => task.mainFile),
+          );
+          const allToRead = [...new Set([...mainRels.map((e) => e.rel), ...taskMainRels])];
+          if (allToRead.length > 0) {
             const batch = await withCloud(() =>
-              store.readMany(
-                location.workingDirectory,
-                mainRels.map((e) => e.rel),
-              ),
+              store.readMany(location.workingDirectory, allToRead),
             );
             for (const entry of mainRels) {
               const content = batch.get(entry.rel);
@@ -631,8 +660,14 @@ const rpc = BrowserView.defineRPC<AppRPC>({
                 doneByList.set(entry.name, parseTodoChecklist(content));
               }
             }
+            for (const rel of taskMainRels) {
+              const content = batch.get(rel);
+              if (content !== undefined) {
+                subtasksByTask.set(rel, parseTaskSubtodos(content));
+              }
+            }
           }
-          return { lists: parseTodoTree(relPaths, [], [], doneByList) };
+          return { lists: parseTodoTree(relPaths, [], [], doneByList, subtasksByTask) };
         }
         return { lists: await listLocalTodos(now.settings.local.workingDirectory, home) };
       },
@@ -919,13 +954,24 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         const now = await loadState();
         if (kind === "cloud") {
           const { location, store } = await getCloudStoreForTodo(now.settings, provider);
-          const listMainOpened = await withCloud(() =>
-            store.open(cloudLocationForRelPath(location, todoListMainRelPath(cleanList))),
-          );
-          const current = listMainOpened.doc.content || `# ${cleanList}\n`;
-          const { content, done } = toggleTodoCheckboxInMarkdown(current, cleanTask, explicitDone);
-          await withCloud(() => store.save(listMainOpened.doc.path, content, true));
-          return { done, mainFilePath: listMainOpened.doc.path, content };
+          const listMainRel = todoListMainRelPath(cleanList);
+          const queueKey = `${location.provider}:${location.workingDirectory}:${listMainRel}`;
+          return serializeCloudEdit(queueKey, async () => {
+            const listMainOpened = await withCloud(() =>
+              store.open(cloudLocationForRelPath(location, listMainRel)),
+            );
+            const currentContent = listMainOpened.doc.content || `# ${cleanList}\n`;
+            const { content, done } = toggleTodoCheckboxInMarkdown(
+              currentContent,
+              cleanTask,
+              explicitDone,
+            );
+            const saved = await withCloud(() => store.save(listMainOpened.doc.path, content, true));
+            if (!saved) {
+              throw new Error(`${fileName(listMainRel)} changed remotely; reload and try again.`);
+            }
+            return { done, mainFilePath: listMainOpened.doc.path, content };
+          });
         }
         return toggleLocalTodoDone(
           now.settings.local.workingDirectory,
@@ -934,6 +980,75 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           cleanTask,
           explicitDone,
         );
+      },
+      toggleTodoSubtask: async ({ kind, provider, relativePath, line, done: explicitDone }) => {
+        const trimmed = relativePath.trim();
+        if (!trimmed.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(trimmed)) {
+          throw new Error(`Invalid todo file path: ${relativePath}`);
+        }
+        if (!/\.mdx?$/i.test(trimmed)) {
+          throw new Error(`Sub-todos are only supported in Markdown files: ${trimmed}`);
+        }
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          const queueKey = `${location.provider}:${location.workingDirectory}:${trimmed}`;
+          return serializeCloudEdit(queueKey, async () => {
+            const opened = await withCloud(() =>
+              store.open(cloudLocationForRelPath(location, trimmed)),
+            );
+            const toggled = toggleSubtodoLineInMarkdown(opened.doc.content, line, explicitDone);
+            if (!toggled) throw new Error(`No checkbox found at line ${line} in ${trimmed}.`);
+            const saved = await withCloud(() => store.save(opened.doc.path, toggled.content, true));
+            if (!saved) {
+              throw new Error(`${fileName(trimmed)} changed remotely; reload and try again.`);
+            }
+            return {
+              done: toggled.done,
+              path: opened.doc.path,
+              content: toggled.content,
+              subtasks: parseTaskSubtodos(toggled.content),
+            };
+          });
+        }
+        return toggleLocalTodoSubtask(
+          now.settings.local.workingDirectory,
+          home,
+          trimmed,
+          line,
+          explicitDone,
+        );
+      },
+      addTodoSubtask: async ({ kind, provider, relativePath, text }) => {
+        const trimmed = relativePath.trim();
+        if (!trimmed.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(trimmed)) {
+          throw new Error(`Invalid todo file path: ${relativePath}`);
+        }
+        if (!/\.mdx?$/i.test(trimmed)) {
+          throw new Error(`Sub-todos are only supported in Markdown files: ${trimmed}`);
+        }
+        const now = await loadState();
+        if (kind === "cloud") {
+          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
+          const queueKey = `${location.provider}:${location.workingDirectory}:${trimmed}`;
+          return serializeCloudEdit(queueKey, async () => {
+            const opened = await withCloud(() =>
+              store.open(cloudLocationForRelPath(location, trimmed)),
+            );
+            const added = addSubtodoInMarkdown(opened.doc.content, text);
+            const saved = await withCloud(() => store.save(opened.doc.path, added.content, true));
+            if (!saved) {
+              throw new Error(`${fileName(trimmed)} changed remotely; reload and try again.`);
+            }
+            return {
+              line: added.line,
+              path: opened.doc.path,
+              content: added.content,
+              subtasks: parseTaskSubtodos(added.content),
+            };
+          });
+        }
+        return addLocalTodoSubtask(now.settings.local.workingDirectory, home, trimmed, text);
       },
       renameFile: async ({ path, newFilename }) => {
         const doc = openedDocuments.get(path);
@@ -1226,39 +1341,45 @@ setInterval(() => {
   if (current && isCloudPath(current.path) && isAppVisible()) void checkCloud();
 }, CLOUD_POLL_MS);
 
-const MENU_ACTIONS = new Set<MenuAction>([
-  "close-file",
-  "open-palette",
-  "open-commands",
-  "open-symbols",
-  "open-themes",
-  "open-keybindings",
-  "open-snips",
-  "open-todos",
-  "toggle-todos",
-  "toggle-todo-sidebar",
-  "toggle-cloud",
-  "toggle-preview",
-  "toggle-word-wrap",
-  "run-code",
-  "run-all-blocks",
-  "copy-all",
-  "format",
-  "check-code",
-  "wrap-fence",
-  "next-placeholder",
-  "zoom-in",
-  "zoom-out",
-  "zoom-reset",
-  "check-updates",
-]);
-
-const menuItem = (label: string, action: string, shortcut?: string) => {
-  const accelerator = shortcut ? toMenuAccelerator(shortcut) : undefined;
-  return accelerator ? { label, action, accelerator } : { label, action };
+const MENU_ACTION_MAP: Record<MenuAction, true> = {
+  "close-file": true,
+  "open-palette": true,
+  "open-commands": true,
+  "open-symbols": true,
+  "open-themes": true,
+  "open-keybindings": true,
+  "open-snips": true,
+  "open-todos": true,
+  "toggle-todos": true,
+  "toggle-todo-sidebar": true,
+  "toggle-explorer": true,
+  "toggle-cloud": true,
+  "toggle-preview": true,
+  "toggle-word-wrap": true,
+  "run-code": true,
+  "run-all-blocks": true,
+  "copy-all": true,
+  format: true,
+  "check-code": true,
+  "wrap-fence": true,
+  "next-placeholder": true,
+  "zoom-in": true,
+  "zoom-out": true,
+  "zoom-reset": true,
+  "check-updates": true,
 };
+const MENU_ACTIONS = new Set<string>(Object.keys(MENU_ACTION_MAP));
 
 const applyApplicationMenu = (kb: Keybindings) => {
+  const usedAccelerators = new Set<string>();
+  const menuItem = (label: string, action: string, shortcut?: string) => {
+    const accelerator = shortcut ? toMenuAccelerator(shortcut) : undefined;
+    if (accelerator && !usedAccelerators.has(accelerator.toLowerCase())) {
+      usedAccelerators.add(accelerator.toLowerCase());
+      return { label, action, accelerator };
+    }
+    return { label, action };
+  };
   ApplicationMenu.setApplicationMenu([
     {
       label: "panqe",
@@ -1282,6 +1403,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
       label: "File",
       submenu: [
         menuItem("Switch File…", "open-palette", kb["file.switch"]),
+        menuItem("Toggle Files Explorer", "toggle-explorer", kb["view.toggleExplorer"]),
         menuItem("Toggle Todos / Scratch", "toggle-todos", kb["todos.toggle"]),
         menuItem("Toggle Todo Sidebar", "toggle-todo-sidebar", kb["todos.toggleSidebar"]),
         menuItem("Todos…", "open-todos", kb["todos.open"]),

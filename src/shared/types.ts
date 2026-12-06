@@ -3,7 +3,7 @@ import type { Keybindings, KeybindingsState } from "./keybindings";
 import type { FormatterLanguage } from "./languages";
 import type { SnipsLayerSource, SnipsMap, SnipsState } from "./snips";
 import type { THEME_IDS } from "./themes";
-import type { TodoList } from "./todos";
+import type { TodoList, TodoSubItem } from "./todos";
 
 export type {
   FormatterLanguage,
@@ -312,6 +312,7 @@ export type MenuAction =
   | "open-todos"
   | "toggle-todos"
   | "toggle-todo-sidebar"
+  | "toggle-explorer"
   | "toggle-cloud"
   | "toggle-preview"
   | "toggle-word-wrap"
@@ -425,6 +426,27 @@ export type AppRPC = {
           done?: boolean;
         };
         response: { done: boolean; mainFilePath: string; content: string };
+      };
+      /** Toggle (or set) a sub-todo checkbox at 1-based `line` inside a task's `<task>.md`. */
+      toggleTodoSubtask: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          relativePath: string;
+          line: number;
+          done?: boolean;
+        };
+        response: { done: boolean; path: string; content: string; subtasks: TodoSubItem[] };
+      };
+      /** Append a `- [ ] <text>` sub-todo to a task's `<task>.md`. */
+      addTodoSubtask: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          relativePath: string;
+          text: string;
+        };
+        response: { line: number; path: string; content: string; subtasks: TodoSubItem[] };
       };
       /** Rename the currently open local or cloud file to `newFilename` in the same folder. */
       renameFile: {

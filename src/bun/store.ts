@@ -17,9 +17,11 @@ import { isPlainObject, mergeDeep, type PlainObject } from "../shared/objects";
 import { parseShortcut } from "../shared/shortcut";
 import { THEME_IDS } from "../shared/themes";
 import {
+  addSubtodoInMarkdown,
   addTodoCheckboxInMarkdown,
   isValidRelativePath,
   isValidTodoSegment,
+  parseTaskSubtodos,
   parseTodoChecklist,
   parseTodoTree,
   removeTodoCheckboxInMarkdown,
@@ -28,8 +30,10 @@ import {
   todoListMainRelPath,
   TODOS_DIR,
   todoTaskMainRelPath,
+  toggleSubtodoLineInMarkdown,
   toggleTodoCheckboxInMarkdown,
   type TodoList,
+  type TodoSubItem,
 } from "../shared/todos";
 import type {
   CloudLocation,
@@ -746,18 +750,36 @@ export const listLocalTodos = async (
     }
   }
 
+  const prelim = parseTodoTree(relPaths, listDirs, taskDirs);
   const doneByList = new Map<string, Map<string, boolean>>();
-  for (const listName of listDirs) {
-    const mainPath = join(todosRoot, listName, `${listName}.md`);
-    try {
-      const text = await Bun.file(mainPath).text();
-      doneByList.set(listName, parseTodoChecklist(text));
-    } catch {
-      // Missing list overview markdown: tasks default to undone.
-    }
-  }
+  const subtasksByTask = new Map<string, TodoSubItem[]>();
+  const localBase = expandHome(workingDirectory, home);
 
-  return parseTodoTree(relPaths, listDirs, taskDirs, doneByList);
+  await Promise.all([
+    ...listDirs.map(async (listName) => {
+      const mainPath = join(todosRoot, listName, `${listName}.md`);
+      try {
+        const text = await Bun.file(mainPath).text();
+        doneByList.set(listName, parseTodoChecklist(text));
+      } catch {
+        // Missing list overview markdown: tasks default to undone.
+      }
+    }),
+    ...prelim.flatMap((list) =>
+      list.tasks.map(async (task) => {
+        if (!/\.mdx?$/i.test(task.mainFile) || !task.files.includes(task.mainFile)) return;
+        const fullPath = join(localBase, task.mainFile);
+        try {
+          const text = await Bun.file(fullPath).text();
+          subtasksByTask.set(task.mainFile, parseTaskSubtodos(text));
+        } catch {
+          // Ignore unreadable task markdown.
+        }
+      }),
+    ),
+  ]);
+
+  return parseTodoTree(relPaths, listDirs, taskDirs, doneByList, subtasksByTask);
 };
 
 export const createLocalTodoList = async (
@@ -905,6 +927,67 @@ export const toggleLocalTodoDone = async (
     const { content, done } = toggleTodoCheckboxInMarkdown(current, cleanTask, explicitDone);
     await Bun.write(mainFilePath, content);
     return { done, mainFilePath, content };
+  });
+};
+
+export const toggleLocalTodoSubtask = async (
+  workingDirectory: string,
+  home: string,
+  relPath: string,
+  line: number,
+  explicitDone?: boolean,
+): Promise<{ done: boolean; path: string; content: string; subtasks: TodoSubItem[] }> => {
+  const trimmed = relPath.trim();
+  if (!trimmed.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(trimmed)) {
+    throw new Error(`Refusing to edit outside ${TODOS_DIR}/: ${relPath}`);
+  }
+  if (!/\.mdx?$/i.test(trimmed)) {
+    throw new Error(`Sub-todos are only supported in Markdown files: ${trimmed}`);
+  }
+  const filePath = localRelativePath(workingDirectory, home, trimmed);
+  return serializePath(filePath, async () => {
+    const current = await Bun.file(filePath).text();
+    const toggled = toggleSubtodoLineInMarkdown(current, line, explicitDone);
+    if (!toggled) {
+      throw new Error(`No checkbox found at line ${line} in ${trimmed}.`);
+    }
+    await Bun.write(filePath, toggled.content);
+    return {
+      done: toggled.done,
+      path: filePath,
+      content: toggled.content,
+      subtasks: parseTaskSubtodos(toggled.content),
+    };
+  });
+};
+
+export const addLocalTodoSubtask = async (
+  workingDirectory: string,
+  home: string,
+  relPath: string,
+  text: string,
+): Promise<{ line: number; path: string; content: string; subtasks: TodoSubItem[] }> => {
+  const trimmed = relPath.trim();
+  if (!trimmed.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(trimmed)) {
+    throw new Error(`Refusing to edit outside ${TODOS_DIR}/: ${relPath}`);
+  }
+  if (!/\.mdx?$/i.test(trimmed)) {
+    throw new Error(`Sub-todos are only supported in Markdown files: ${trimmed}`);
+  }
+  const filePath = localRelativePath(workingDirectory, home, trimmed);
+  return serializePath(filePath, async () => {
+    await mkdir(dirname(filePath), { recursive: true });
+    const current = await Bun.file(filePath)
+      .text()
+      .catch(() => "");
+    const added = addSubtodoInMarkdown(current, text);
+    await Bun.write(filePath, added.content);
+    return {
+      line: added.line,
+      path: filePath,
+      content: added.content,
+      subtasks: parseTaskSubtodos(added.content),
+    };
   });
 };
 

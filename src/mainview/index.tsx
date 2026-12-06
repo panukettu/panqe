@@ -5,6 +5,7 @@ import {
   cloudChangedNotice,
   cloudLabel,
   cloudProviderFromPath,
+  cloudShortLabel,
   fileName,
   isCloudPath,
 } from "../shared/cloud";
@@ -19,15 +20,19 @@ import { extractSymbols } from "../shared/symbols";
 import { formatStats } from "../shared/templates";
 import { formatTimeAgo } from "../shared/time";
 import {
+  addSubtodoInMarkdown,
   lookupChecklistDone,
   naturalCompare,
+  parseTaskSubtodos,
   parseTodoChecklist,
   parseTodoContext,
   sortScopedFiles,
   todoListMainRelPath,
   TODOS_DIR,
+  toggleSubtodoLineInMarkdown,
   toggleTodoCheckboxInMarkdown,
   type TodoList,
+  type TodoSubItem,
   type TodoTask,
 } from "../shared/todos";
 import type {
@@ -67,13 +72,16 @@ import {
 } from "./rpc";
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
-import { TodoSidebar } from "./todo-sidebar";
+import { type SidebarTab, TodoSidebar } from "./todo-sidebar";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
 const CLOUD_MIN_AUTOSAVE_MS = 2000;
 
 const workspaceKey = (kind: Workspace, provider?: CloudProvider): string =>
   kind === "cloud" ? `cloud:${provider ?? ""}` : "local";
+
+const workspaceCacheKey = (kind: Workspace, provider?: CloudProvider, root?: string): string =>
+  `${workspaceKey(kind, provider)}:${root ?? ""}`;
 
 const isConfigKind = isConfigDocKind;
 
@@ -338,6 +346,17 @@ function App() {
   const [todoSidebarOpen, setTodoSidebarOpen] = useState(false);
   const todoSidebarOpenRef = useRef(false);
   todoSidebarOpenRef.current = todoSidebarOpen;
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("todos");
+  const sidebarTabRef = useRef<SidebarTab>("todos");
+  sidebarTabRef.current = sidebarTab;
+  const [explorerFiles, setExplorerFiles] = useState<string[]>([]);
+  const [explorerLoading, setExplorerLoading] = useState(false);
+  const explorerLoadedKeyRef = useRef<string | undefined>(undefined);
+  const explorerSeqRef = useRef(0);
+  const [cursorLine, setCursorLine] = useState<number>(1);
+  const subtaskToggleSeqRef = useRef(new Map<string, number>());
+  const creatingListsRef = useRef(new Set<string>());
+  const queuedSwitchWaitersRef = useRef<Array<() => void>>([]);
   const sidebarUserToggledRef = useRef<boolean | null>(null);
   const [selectedSidebarList, setSelectedSidebarList] = useState<string>();
   const selectedSidebarListRef = useRef<string | undefined>(undefined);
@@ -523,12 +542,46 @@ function App() {
     rpc.send.retainDocuments({ paths: retained });
   };
 
+  const overlayDirtyTodoState = (lists: TodoList[]): TodoList[] => {
+    const activePath = shownPath.current;
+    if (!activePath || !editor.current || !saver.isDirty(activePath)) return lists;
+    const ctx = parseTodoContext(activePath, workspaceRootRef.current);
+    if (!ctx) return lists;
+    if (!ctx.taskName && ctx.relPath === todoListMainRelPath(ctx.listName)) {
+      const doneMap = parseTodoChecklist(editor.current.text());
+      return lists.map((l) =>
+        l.name !== ctx.listName
+          ? l
+          : {
+              ...l,
+              tasks: l.tasks.map((t) => ({ ...t, done: lookupChecklistDone(doneMap, t.name) })),
+            },
+      );
+    }
+    if (ctx.taskName && /\.mdx?$/i.test(ctx.relPath)) {
+      const nextSubs = parseTaskSubtodos(editor.current.text());
+      return lists.map((l) =>
+        l.name !== ctx.listName
+          ? l
+          : {
+              ...l,
+              tasks: l.tasks.map((t) =>
+                t.name === ctx.taskName && t.mainFile === ctx.relPath
+                  ? { ...t, subtasks: nextSubs }
+                  : t,
+              ),
+            },
+      );
+    }
+    return lists;
+  };
+
   const refreshTodos = async (
     target: Workspace = workspaceRef.current,
     provider: CloudProvider | undefined = target === "cloud" ? cloudProviderRef.current : undefined,
   ): Promise<TodoList[]> => {
     const seq = ++todosSeqRef.current;
-    const targetKey = workspaceKey(target, provider);
+    const targetKey = workspaceCacheKey(target, provider, workspaceRootRef.current);
     setTodoLoading(true);
     try {
       const { lists } = await withCloudOp(target === "cloud", () =>
@@ -537,15 +590,17 @@ function App() {
           ...(provider && { provider }),
         }),
       );
-      const currentKey = workspaceKey(
+      const currentKey = workspaceCacheKey(
         workspaceRef.current,
         workspaceRef.current === "cloud" ? cloudProviderRef.current : undefined,
+        workspaceRootRef.current,
       );
       if (seq !== todosSeqRef.current || targetKey !== currentKey) return lists;
+      const merged = overlayDirtyTodoState(lists);
       todoLoadedKeyRef.current = targetKey;
-      todoListsRef.current = lists;
-      setTodoLists(lists);
-      return lists;
+      todoListsRef.current = merged;
+      setTodoLists(merged);
+      return merged;
     } catch {
       if (seq === todosSeqRef.current && todoLoadedKeyRef.current !== targetKey) {
         todoListsRef.current = [];
@@ -554,6 +609,39 @@ function App() {
       return [];
     } finally {
       if (seq === todosSeqRef.current) setTodoLoading(false);
+    }
+  };
+
+  const refreshExplorerFiles = async (
+    target: Workspace = workspaceRef.current,
+    provider: CloudProvider | undefined = target === "cloud" ? cloudProviderRef.current : undefined,
+  ): Promise<string[]> => {
+    const seq = ++explorerSeqRef.current;
+    const targetKey = workspaceCacheKey(target, provider, workspaceRootRef.current);
+    setExplorerLoading(true);
+    try {
+      const { files } = await withCloudOp(target === "cloud", () =>
+        rpc.request.listFiles({
+          kind: target,
+          ...(provider && { provider }),
+        }),
+      );
+      const currentKey = workspaceCacheKey(
+        workspaceRef.current,
+        workspaceRef.current === "cloud" ? cloudProviderRef.current : undefined,
+        workspaceRootRef.current,
+      );
+      if (seq !== explorerSeqRef.current || targetKey !== currentKey) return files;
+      explorerLoadedKeyRef.current = targetKey;
+      setExplorerFiles(files);
+      return files;
+    } catch {
+      if (seq === explorerSeqRef.current && explorerLoadedKeyRef.current !== targetKey) {
+        setExplorerFiles([]);
+      }
+      return [];
+    } finally {
+      if (seq === explorerSeqRef.current) setExplorerLoading(false);
     }
   };
 
@@ -643,7 +731,7 @@ function App() {
             ) {
               syncPreviewSoon(src.text());
             }
-            // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` directly.
+            // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` or `<task>.md` directly.
             const ctx = parseTodoContext(changedPath, workspaceRootRef.current);
             if (ctx && !ctx.taskName && ctx.relPath === todoListMainRelPath(ctx.listName)) {
               const doneMap = parseTodoChecklist(src.text());
@@ -660,6 +748,22 @@ function App() {
                       },
                 ),
               );
+            } else if (ctx && ctx.taskName && /\.mdx?$/i.test(ctx.relPath)) {
+              const nextSubs = parseTaskSubtodos(src.text());
+              setTodoLists((prev) =>
+                prev.map((l) =>
+                  l.name !== ctx.listName
+                    ? l
+                    : {
+                        ...l,
+                        tasks: l.tasks.map((t) =>
+                          t.name === ctx.taskName && t.mainFile === ctx.relPath
+                            ? { ...t, subtasks: nextSubs }
+                            : t,
+                        ),
+                      },
+                ),
+              );
             }
           },
           save: () => {
@@ -667,6 +771,10 @@ function App() {
           },
           selection: (selected) => {
             setSelectionStats(selected ? formatStats(selected, true) : undefined);
+          },
+          cursorLine: (line) => {
+            const ctx = parseTodoContext(shownPath.current, workspaceRootRef.current);
+            if (ctx?.taskName) setCursorLine(line);
           },
           formatError: (message) => setError(message),
           jumpStatus: (status) => setJumpStatus(status),
@@ -691,28 +799,63 @@ function App() {
     retainDocuments();
     if (doc.kind === "local" || doc.kind === "cloud") {
       const wsProvider = doc.kind === "cloud" ? nextProvider : undefined;
+      const resolvedRoot = nextRoot ?? workspaceRootRef.current;
       const wsKey = workspaceKey(doc.kind, wsProvider);
-      if (todoLoadedKeyRef.current !== undefined && todoLoadedKeyRef.current !== wsKey) {
+      const cacheKey = workspaceCacheKey(doc.kind, wsProvider, resolvedRoot);
+      if (todoLoadedKeyRef.current !== undefined && todoLoadedKeyRef.current !== cacheKey) {
         todoLoadedKeyRef.current = undefined;
         todoListsRef.current = [];
         setTodoLists([]);
       }
-      const todoCtx = parseTodoContext(doc.path, nextRoot ?? workspaceRootRef.current);
+      if (explorerLoadedKeyRef.current !== undefined && explorerLoadedKeyRef.current !== cacheKey) {
+        explorerLoadedKeyRef.current = undefined;
+        setExplorerFiles([]);
+      }
+      const todoCtx = parseTodoContext(doc.path, resolvedRoot);
       if (todoCtx) {
         lastTodoRelPathRef.current.set(wsKey, todoCtx.relPath);
         setSelectedSidebarList(todoCtx.listName);
-        if (sidebarUserToggledRef.current === null) setTodoSidebarOpen(true);
+        if (sidebarUserToggledRef.current === null) {
+          setSidebarTab("todos");
+          setTodoSidebarOpen(true);
+        }
         // Only re-fetch todo lists when switching workspace/provider or opening an unknown list.
         if (
-          todoLoadedKeyRef.current !== wsKey ||
+          todoLoadedKeyRef.current !== cacheKey ||
           !todoListsRef.current.some((l) => l.name === todoCtx.listName)
         ) {
           void refreshTodos(doc.kind, wsProvider);
         }
+        if (
+          todoSidebarOpenRef.current &&
+          sidebarTabRef.current === "files" &&
+          explorerLoadedKeyRef.current !== cacheKey
+        ) {
+          void refreshExplorerFiles(doc.kind, wsProvider);
+        }
       } else {
-        lastScratchFileRef.current.set(wsKey, fileName(doc.path));
-        if (todoSidebarOpenRef.current && todoLoadedKeyRef.current !== wsKey) {
+        const openedName = fileName(doc.path);
+        lastScratchFileRef.current.set(wsKey, openedName);
+        setExplorerFiles((prev) =>
+          explorerLoadedKeyRef.current === cacheKey &&
+          !openedName.startsWith(".") &&
+          !prev.includes(openedName)
+            ? [openedName, ...prev]
+            : prev,
+        );
+        if (
+          todoSidebarOpenRef.current &&
+          sidebarTabRef.current === "todos" &&
+          todoLoadedKeyRef.current !== cacheKey
+        ) {
           void refreshTodos(doc.kind, wsProvider);
+        }
+        if (
+          todoSidebarOpenRef.current &&
+          sidebarTabRef.current === "files" &&
+          explorerLoadedKeyRef.current !== cacheKey
+        ) {
+          void refreshExplorerFiles(doc.kind, wsProvider);
         }
       }
     }
@@ -742,7 +885,9 @@ function App() {
     if (closingRef.current || hidingRef.current) return switchPending.current;
     if (switching.current) {
       queuedSwitchRef.current = { next, filename, provider, relativePath, snipsSource };
-      return switchPending.current;
+      return new Promise<void>((resolve) => {
+        queuedSwitchWaitersRef.current.push(resolve);
+      });
     }
     const task = async () => {
       switching.current = true;
@@ -798,6 +943,8 @@ function App() {
         switching.current = false;
         const queued = queuedSwitchRef.current;
         queuedSwitchRef.current = undefined;
+        const waiters = queuedSwitchWaitersRef.current;
+        queuedSwitchWaitersRef.current = [];
         if (queued && !closingRef.current) {
           void switchTo(
             queued.next,
@@ -805,8 +952,11 @@ function App() {
             queued.provider,
             queued.relativePath,
             queued.snipsSource,
-          );
+          ).finally(() => {
+            for (const done of waiters) done();
+          });
         } else {
+          for (const done of waiters) done();
           editor.current?.focus();
         }
       }
@@ -914,6 +1064,19 @@ function App() {
       retainDocuments();
       if (parseTodoContext(doc.path, workspaceRootRef.current)) {
         void refreshTodos();
+      } else {
+        if (doc.kind === "local" || doc.kind === "cloud") {
+          const wsKey = workspaceKey(
+            doc.kind,
+            doc.kind === "cloud" ? cloudProviderFromPath(doc.path) : undefined,
+          );
+          lastScratchFileRef.current.set(wsKey, fileName(doc.path));
+        }
+        if (todoSidebarOpenRef.current && sidebarTabRef.current === "files") {
+          void refreshExplorerFiles();
+        } else {
+          explorerLoadedKeyRef.current = undefined;
+        }
       }
       setError(undefined);
       flash(`Renamed to ${fileName(doc.path)}`);
@@ -936,19 +1099,240 @@ function App() {
     void switchTo(workspaceRef.current, undefined, activeTodoProvider(), relPath);
   };
 
-  const toggleTodoSidebar = () => {
-    if (closingRef.current) return;
-    if (isConfigKind(kindRef.current)) return;
-    const next = !todoSidebarOpenRef.current;
-    sidebarUserToggledRef.current = next;
-    setTodoSidebarOpen(next);
-    if (next) {
-      const target = workspaceRef.current;
-      const provider = activeTodoProvider();
-      const wsKey = workspaceKey(target, provider);
-      if (todoLoadedKeyRef.current !== wsKey) {
+  const openWorkspaceFile = (filename: string) => {
+    const target = workspaceRef.current;
+    const provider = activeTodoProvider();
+    if (filename.toLowerCase() === SNIPS_FILENAME) {
+      const source: SnipsLayerSource = target === "cloud" ? (provider ?? "r2") : "local";
+      void switchTo("snips", undefined, undefined, undefined, source);
+      return;
+    }
+    void switchTo(target, filename, provider);
+  };
+
+  const ensureSidebarData = (tab: SidebarTab) => {
+    const target = workspaceRef.current;
+    const provider = activeTodoProvider();
+    const cacheKey = workspaceCacheKey(target, provider, workspaceRootRef.current);
+    if (tab === "todos") {
+      if (todoLoadedKeyRef.current !== cacheKey) {
         void refreshTodos(target, provider);
       }
+      return;
+    }
+    if (explorerLoadedKeyRef.current !== cacheKey) {
+      void refreshExplorerFiles(target, provider);
+    }
+    // Load local todos cheaply for the `todos/ N` footer link; avoid eager cloud todo scans when browsing Files.
+    if (target === "local" && todoLoadedKeyRef.current !== cacheKey) {
+      void refreshTodos(target, provider);
+    }
+  };
+
+  const selectSidebarTab = (tab: SidebarTab) => {
+    setSidebarTab(tab);
+    sidebarTabRef.current = tab;
+    ensureSidebarData(tab);
+  };
+
+  const toggleTodoSidebar = () => {
+    if (closingRef.current) return;
+    closePalette();
+    closeThemes(true);
+    if (isConfigKind(kindRef.current)) {
+      void returnToWorkspace().then(() => {
+        if (isConfigKind(kindRef.current)) return;
+        sidebarUserToggledRef.current = true;
+        setSidebarTab("todos");
+        sidebarTabRef.current = "todos";
+        setTodoSidebarOpen(true);
+        ensureSidebarData("todos");
+      });
+      return;
+    }
+    if (todoSidebarOpenRef.current && sidebarTabRef.current === "todos") {
+      sidebarUserToggledRef.current = false;
+      setTodoSidebarOpen(false);
+      return;
+    }
+    sidebarUserToggledRef.current = true;
+    setSidebarTab("todos");
+    sidebarTabRef.current = "todos";
+    setTodoSidebarOpen(true);
+    ensureSidebarData("todos");
+  };
+
+  const toggleExplorerSidebar = () => {
+    if (closingRef.current) return;
+    closePalette();
+    closeThemes(true);
+    if (todoSidebarOpenRef.current && sidebarTabRef.current === "files") {
+      sidebarUserToggledRef.current = false;
+      setTodoSidebarOpen(false);
+      return;
+    }
+    sidebarUserToggledRef.current = true;
+    setSidebarTab("files");
+    sidebarTabRef.current = "files";
+    setTodoSidebarOpen(true);
+    ensureSidebarData("files");
+  };
+
+  const handleOpenSubtask = async (task: TodoTask, line: number) => {
+    const targetFull = fullPathForRel(task.mainFile);
+    if (targetFull && shownPath.current === targetFull) {
+      editor.current?.gotoLine(line);
+      return;
+    }
+    await switchTo(workspaceRef.current, undefined, activeTodoProvider(), task.mainFile);
+    if (targetFull && shownPath.current === targetFull) {
+      editor.current?.gotoLine(line);
+    } else if (
+      parseTodoContext(shownPath.current, workspaceRootRef.current)?.relPath === task.mainFile
+    ) {
+      editor.current?.gotoLine(line);
+    }
+  };
+
+  const updateTaskSubtasksState = (listName: string, taskName: string, subtasks: TodoSubItem[]) => {
+    setTodoLists((prev) => {
+      const next = prev.map((l) =>
+        l.name !== listName
+          ? l
+          : {
+              ...l,
+              tasks: l.tasks.map((t) => (t.name !== taskName ? t : { ...t, subtasks })),
+            },
+      );
+      todoListsRef.current = next;
+      return next;
+    });
+  };
+
+  const handleToggleTodoSubtask = async (list: TodoList, task: TodoTask, sub: TodoSubItem) => {
+    if (closingRef.current) return;
+    const targetFull = fullPathForRel(task.mainFile);
+    const applyInOpenEditor = () => {
+      if (!editor.current || !targetFull) return false;
+      const wasDirty = saver.isDirty(targetFull);
+      const toggled = toggleSubtodoLineInMarkdown(editor.current.text(), sub.line, !sub.done);
+      if (!toggled) {
+        updateTaskSubtasksState(list.name, task.name, parseTaskSubtodos(editor.current.text()));
+        return false;
+      }
+      editor.current.replace(toggled.content);
+      if (!wasDirty) void saver.save(false);
+      return true;
+    };
+
+    if (targetFull && shownPath.current === targetFull) {
+      applyInOpenEditor();
+      return;
+    }
+    // Preserve unsaved background edits by opening the dirty task file and editing in-memory.
+    if (targetFull && saver.isDirty(targetFull)) {
+      await switchTo(workspaceRef.current, undefined, activeTodoProvider(), task.mainFile);
+      if (shownPath.current === targetFull) {
+        applyInOpenEditor();
+      }
+      return;
+    }
+
+    const target = workspaceRef.current;
+    const provider = activeTodoProvider();
+    const expectedCacheKey = workspaceCacheKey(target, provider, workspaceRootRef.current);
+    const key = `${expectedCacheKey}:${list.name}/${task.name}`;
+    const seq = (subtaskToggleSeqRef.current.get(key) ?? 0) + 1;
+    subtaskToggleSeqRef.current.set(key, seq);
+    const optimistic = task.subtasks.map((item) =>
+      item.line === sub.line ? { ...item, done: !sub.done } : item,
+    );
+    updateTaskSubtasksState(list.name, task.name, optimistic);
+
+    try {
+      const result = await withCloudOp(target === "cloud", () =>
+        rpc.request.toggleTodoSubtask({
+          kind: target,
+          ...(provider && { provider }),
+          relativePath: task.mainFile,
+          line: sub.line,
+          done: !sub.done,
+        }),
+      );
+      const currentCacheKey = workspaceCacheKey(
+        workspaceRef.current,
+        activeTodoProvider(),
+        workspaceRootRef.current,
+      );
+      if (currentCacheKey !== expectedCacheKey) return;
+      syncListMainBuffer(result.path, result.content);
+      if (subtaskToggleSeqRef.current.get(key) !== seq) return;
+      updateTaskSubtasksState(list.name, task.name, result.subtasks);
+    } catch (err) {
+      const currentCacheKey = workspaceCacheKey(
+        workspaceRef.current,
+        activeTodoProvider(),
+        workspaceRootRef.current,
+      );
+      if (currentCacheKey === expectedCacheKey && subtaskToggleSeqRef.current.get(key) === seq) {
+        void refreshTodos(target, provider);
+      }
+      setError(errorMessage(err));
+    }
+  };
+
+  const handleQuickAddTodoSubtask = async (list: TodoList, task: TodoTask, text: string) => {
+    if (closingRef.current) return;
+    const clean = text.trim();
+    if (!clean) return;
+    const targetFull = fullPathForRel(task.mainFile);
+    const applyInOpenEditor = () => {
+      if (!editor.current || !targetFull) return false;
+      const wasDirty = saver.isDirty(targetFull);
+      const added = addSubtodoInMarkdown(editor.current.text(), clean);
+      editor.current.replace(added.content);
+      if (!wasDirty) void saver.save(false);
+      return true;
+    };
+
+    if (targetFull && shownPath.current === targetFull) {
+      applyInOpenEditor();
+      return;
+    }
+    if (targetFull && saver.isDirty(targetFull)) {
+      await switchTo(workspaceRef.current, undefined, activeTodoProvider(), task.mainFile);
+      if (shownPath.current === targetFull) {
+        applyInOpenEditor();
+      }
+      return;
+    }
+
+    const target = workspaceRef.current;
+    const provider = activeTodoProvider();
+    const expectedCacheKey = workspaceCacheKey(target, provider, workspaceRootRef.current);
+    const key = `${expectedCacheKey}:${list.name}/${task.name}`;
+    const seq = (subtaskToggleSeqRef.current.get(key) ?? 0) + 1;
+    subtaskToggleSeqRef.current.set(key, seq);
+    try {
+      const result = await withCloudOp(target === "cloud", () =>
+        rpc.request.addTodoSubtask({
+          kind: target,
+          ...(provider && { provider }),
+          relativePath: task.mainFile,
+          text: clean,
+        }),
+      );
+      const currentCacheKey = workspaceCacheKey(
+        workspaceRef.current,
+        activeTodoProvider(),
+        workspaceRootRef.current,
+      );
+      if (currentCacheKey !== expectedCacheKey) return;
+      syncListMainBuffer(result.path, result.content);
+      if (subtaskToggleSeqRef.current.get(key) !== seq) return;
+      updateTaskSubtasksState(list.name, task.name, result.subtasks);
+    } catch (err) {
+      setError(errorMessage(err));
     }
   };
 
@@ -973,12 +1357,14 @@ function App() {
     if (shownPath.current && match(shownPath.current)) setShownDirty(false);
   };
 
-  /** Sync an updated `<list>.md` from a backend todo mutation into the open editor or clean saver cache. */
+  /** Sync an updated file from a backend todo mutation into the open editor or clean saver cache. */
   const syncListMainBuffer = (listMainPath?: string, listMainContent?: string) => {
     if (!listMainPath || listMainContent === undefined) return;
+    // Never overwrite unsaved user edits or drop a dirty EditorState out from under saver.
+    if (saver.isDirty(listMainPath)) return;
     if (listMainPath === shownPath.current && editor.current) {
-      saver.show(listMainPath, listMainContent);
       editor.current.replace(listMainContent);
+      saver.show(listMainPath, listMainContent);
       saver.track(listMainPath, editor.current.source());
       const now = Date.now();
       lastSavedRef.current.set(listMainPath, now);
@@ -1001,6 +1387,10 @@ function App() {
     if (closingRef.current) return;
     const target = workspaceRef.current;
     const provider = activeTodoProvider();
+    const cacheKey = workspaceCacheKey(target, provider, workspaceRootRef.current);
+    const createKey = `${cacheKey}:${name.trim().toLowerCase()}`;
+    if (creatingListsRef.current.has(createKey)) return;
+    creatingListsRef.current.add(createKey);
     try {
       const { relativePath } = await withCloudOp(target === "cloud", () =>
         rpc.request.createTodoList({
@@ -1015,7 +1405,7 @@ function App() {
         files: [relativePath],
         tasks: [],
       };
-      todoLoadedKeyRef.current = workspaceKey(target, provider);
+      todoLoadedKeyRef.current = cacheKey;
       setTodoLists((prev) => {
         if (prev.some((l) => l.name === name)) return prev;
         const next = [...prev, created].sort((a, b) => naturalCompare(a.name, b.name));
@@ -1030,6 +1420,8 @@ function App() {
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
+    } finally {
+      creatingListsRef.current.delete(createKey);
     }
   };
 
@@ -1071,6 +1463,7 @@ function App() {
             done: false,
             mainFile: relativePath,
             files: [relativePath],
+            subtasks: [],
           };
           return {
             ...l,
@@ -1947,6 +2340,9 @@ function App() {
       case "toggle-todo-sidebar":
         toggleTodoSidebar();
         break;
+      case "toggle-explorer":
+        toggleExplorerSidebar();
+        break;
       case "toggle-cloud":
         pressCloud();
         break;
@@ -2204,9 +2600,10 @@ function App() {
         }
       }
       if (matchesKeybinding(kb["todos.toggleSidebar"], e)) {
-        if (!isConfigKind(kindRef.current)) {
-          return hit(() => toggleTodoSidebar());
-        }
+        return hit(() => toggleTodoSidebar());
+      }
+      if (matchesKeybinding(kb["view.toggleExplorer"], e)) {
+        return hit(() => toggleExplorerSidebar());
       }
       if (matchesKeybinding(kb["view.markdownPreview"], e)) return hit(() => togglePreview());
       if (matchesKeybinding(kb["view.toggleWordWrap"], e)) return hit(() => toggleWordWrap());
@@ -2299,6 +2696,13 @@ function App() {
       }
       if (settingsRef.current?.editor.wordWrap !== settings.editor.wordWrap) {
         wordWrapOverrideRef.current = undefined;
+      }
+      if (
+        settingsRef.current?.local.workingDirectory !== settings.local.workingDirectory ||
+        settingsRef.current?.cloud?.workingDirectory !== settings.cloud?.workingDirectory
+      ) {
+        todoLoadedKeyRef.current = undefined;
+        explorerLoadedKeyRef.current = undefined;
       }
       settingsRef.current = settings;
       document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
@@ -2440,6 +2844,7 @@ function App() {
                 done: false,
                 mainFile: todoContext.relPath,
                 files: [todoContext.relPath],
+                subtasks: [],
               },
             ]
           : [],
@@ -2479,6 +2884,10 @@ function App() {
       .dirtyPaths()
       .filter((path) => {
         if (parseTodoContext(path, workspaceRoot)) return false;
+        if (workspaceRoot) {
+          const rootPrefix = `${workspaceRoot.replace(/\/+$/, "")}/`;
+          return path.startsWith(rootPrefix) && !path.slice(rootPrefix.length).includes("/");
+        }
         return workspace === "cloud"
           ? cloudProvider
             ? path.startsWith(`${CLOUD_ROOT}/${cloudProvider}/`)
@@ -2717,11 +3126,24 @@ function App() {
             label: "todos: toggle checklist sidebar",
             keywords: "todo list panel view scratch",
             shortcut: kbBadge("todos.toggleSidebar"),
-            current: todoSidebarOpen,
+            current: todoSidebarOpen && sidebarTab === "todos",
             currentLabel: "open",
             run: () => {
               closePalette();
               toggleTodoSidebar();
+              editor.current?.focus();
+            },
+          },
+          {
+            id: "view:toggle-explorer",
+            label: "view: toggle files explorer",
+            keywords: "sidebar files tree workspace browser",
+            shortcut: kbBadge("view.toggleExplorer"),
+            current: todoSidebarOpen && sidebarTab === "files",
+            currentLabel: "open",
+            run: () => {
+              closePalette();
+              toggleExplorerSidebar();
               editor.current?.focus();
             },
           },
@@ -3194,7 +3616,11 @@ function App() {
         ? "snips"
         : `snips · ${snipsSource}`
       : "config";
-  const sidebarVisible = !inConfig && todoSidebarOpen;
+  const sidebarVisible = todoSidebarOpen && (sidebarTab === "files" || !inConfig);
+  const activeTaskSubDone = activeTodoTask
+    ? activeTodoTask.subtasks.filter((s) => s.done).length
+    : 0;
+  const activeTaskSubTotal = activeTodoTask ? activeTodoTask.subtasks.length : 0;
   const shownIsCloud = !!shownFilePath && isCloudPath(shownFilePath);
   const shownCloudProvider = shownFilePath
     ? (cloudProviderFromPath(shownFilePath) ?? cloudProvider)
@@ -3248,6 +3674,16 @@ function App() {
       )}
       {sidebarVisible && (
         <TodoSidebar
+          tab={inConfig ? "files" : sidebarTab}
+          onSelectTab={(nextTab) => {
+            if (inConfig && nextTab === "todos") {
+              void returnToWorkspace().then(() => {
+                if (!isConfigKind(kindRef.current)) selectSidebarTab("todos");
+              });
+              return;
+            }
+            selectSidebarTab(nextTab);
+          }}
           list={sidebarList}
           lists={todoLists}
           loading={todoLoading}
@@ -3255,9 +3691,18 @@ function App() {
           showShortcuts={!!activeTodoList && activeTodoList.name === sidebarList?.name}
           activeTask={activeTodoList?.name === sidebarList?.name ? activeTodoTask : undefined}
           activeRelPath={todoContext?.relPath}
+          activeLine={activeTodoTask ? cursorLine : undefined}
           dirtyRelPaths={dirtyRelPaths}
+          workspace={workspace}
+          cloudProvider={cloudProvider}
+          files={explorerFiles}
+          filesLoading={explorerLoading}
+          activeFileName={currentDocName}
+          activeConfigName={inConfig && shownFilePath ? fileName(shownFilePath) : undefined}
+          dirtyFileNames={dirtyNames}
           toggleShortcut={kbBadge("todos.toggle")}
           sidebarShortcut={kbBadge("todos.toggleSidebar")}
+          explorerShortcut={kbBadge("view.toggleExplorer")}
           openTodosShortcut={kbBadge("todos.open")}
           toggleDoneShortcut={kbBadge("todos.toggleDone")}
           onSelectList={(name) => {
@@ -3270,6 +3715,9 @@ function App() {
           onCreateList={(name) => void handleCreateTodoList(name, !!activeTodoList)}
           onOpenTodoSwitcher={() => openPalette("todos")}
           onToggleTaskDone={(list, task) => void handleToggleTodoDone(task, list)}
+          onToggleSubtask={(list, task, sub) => void handleToggleTodoSubtask(list, task, sub)}
+          onOpenSubtask={(task, line) => void handleOpenSubtask(task, line)}
+          onQuickAddSubtask={(list, task, text) => void handleQuickAddTodoSubtask(list, task, text)}
           onOpenRelPath={openTodoRelPath}
           onQuickAddTask={(list, name) => void handleCreateTodoTask(name, list, !!activeTodoList)}
           onDeleteTask={(list, task) => void handleDeleteTodoTask(task, list)}
@@ -3287,6 +3735,12 @@ function App() {
           }}
           onDeleteFile={(list, relPath) => void handleDeleteTodoFile(relPath, list)}
           onExitTodo={exitTodoView}
+          onOpenFile={openWorkspaceFile}
+          onCreateFile={openWorkspaceFile}
+          onRenameCurrentFile={() => {
+            if (!isConfigKind(kindRef.current)) openPalette("rename");
+          }}
+          onFileError={(msg) => setError(msg)}
           onClose={() => {
             sidebarUserToggledRef.current = false;
             setTodoSidebarOpen(false);
@@ -3395,6 +3849,55 @@ function App() {
         !toast &&
         !(updateState?.phase === "ready" && !updateDismissed) &&
         selectionStats && <p className="stats">{selectionStats}</p>}
+      {!error &&
+        !jumpStatus &&
+        !toast &&
+        !(updateState?.phase === "ready" && !updateDismissed) &&
+        !selectionStats &&
+        !sidebarVisible &&
+        !previewFull &&
+        !inConfig &&
+        shownFilePath && (
+          <button
+            type="button"
+            className="file-pill"
+            title={
+              todoContext
+                ? `${shownFilePath}${kbBadge("todos.toggleSidebar") ? ` — Toggle Todos (${kbBadge("todos.toggleSidebar")})` : ""}`
+                : `${shownFilePath}${kbBadge("view.toggleExplorer") ? ` — Toggle Files (${kbBadge("view.toggleExplorer")})` : ""}`
+            }
+            onClick={() => {
+              if (todoContext) toggleTodoSidebar();
+              else toggleExplorerSidebar();
+              editor.current?.focus();
+            }}
+          >
+            {shownIsCloud && (
+              <span className="file-pill-scope">{cloudShortLabel(shownCloudProvider ?? "r2")}</span>
+            )}
+            {shownDirty && <span className="todo-tab-dirty" aria-hidden="true" />}
+            <span className="file-pill-name">
+              {todoContext
+                ? todoContext.taskName
+                  ? activeTodoTask?.mainFile === todoContext.relPath
+                    ? `${todoContext.listName} / ${todoContext.taskName}`
+                    : `${todoContext.listName} / ${todoContext.taskName} / ${fileName(shownFilePath)}`
+                  : `${todoContext.listName} / ${fileName(shownFilePath)}`
+                : fileName(shownFilePath)}
+            </span>
+            {activeTaskSubTotal > 0 && (
+              <span
+                className={
+                  activeTaskSubDone === activeTaskSubTotal
+                    ? "file-pill-progress done"
+                    : "file-pill-progress"
+                }
+              >
+                {activeTaskSubDone}/{activeTaskSubTotal}
+              </span>
+            )}
+          </button>
+        )}
       {cloud !== "off" && (
         <button
           disabled={closing}
@@ -3471,17 +3974,7 @@ function App() {
           }
           onSelectFile={(filename) => {
             closePalette();
-            if (filename.toLowerCase() === SNIPS_FILENAME) {
-              const source: SnipsLayerSource =
-                workspace === "cloud" ? (cloudProviderRef.current ?? "r2") : "local";
-              void switchTo("snips", undefined, undefined, undefined, source);
-              return;
-            }
-            void switchTo(
-              workspace,
-              filename,
-              workspace === "cloud" ? cloudProviderRef.current : undefined,
-            );
+            openWorkspaceFile(filename);
           }}
           onRenameFile={(newFilename) => {
             closePalette();

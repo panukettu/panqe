@@ -2,6 +2,17 @@ import { isValidFilename } from "./cloud";
 
 export const TODOS_DIR = "todos";
 
+export type TodoSubItem = {
+  /** 1-based line number inside the task's primary markdown file. */
+  line: number;
+  /** Checkbox label text. */
+  text: string;
+  /** Whether the sub-todo is checked (`- [x]` / `- [X]`). */
+  done: boolean;
+  /** Visual nesting depth (0 = top-level, 1..3 = indented). */
+  indent: number;
+};
+
 export type TodoTask = {
   name: string;
   /** Whether the task is checked off (`- [x]`) in the list's `<list>.md` file. */
@@ -10,6 +21,8 @@ export type TodoTask = {
   mainFile: string;
   /** Workspace-relative paths of all files in this task folder (primary file first). */
   files: string[];
+  /** Sub-todos parsed from `- [ ]` / `- [x]` checkboxes inside the task's primary markdown file. */
+  subtasks: TodoSubItem[];
 };
 
 export type TodoList = {
@@ -78,6 +91,169 @@ export const sortScopedFiles = (files: readonly string[], mainFile: string): str
  * folders (e.g. a task whose files were deleted) remain visible.
  */
 const CHECKBOX_LINE_RE = /^([ \t]*[-*+][ \t]+\[)([ xX])(\][ \t]+)(.+?)\s*$/;
+const SUBTODO_LINE_RE = /^([ \t]*)((?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t]+)(.+?)([ \t]*)$/;
+const FENCE_OPEN_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+
+const measureIndent = (raw: string): number => {
+  let spaces = 0;
+  for (let i = 0; i < raw.length; i++) spaces += raw[i] === "\t" ? 2 : 1;
+  return Math.min(3, Math.floor(spaces / 2));
+};
+
+const parseFenceOpen = (line: string): { char: string; len: number } | null => {
+  const match = FENCE_OPEN_RE.exec(line);
+  if (!match) return null;
+  const marker = match[1]!;
+  const info = match[2] ?? "";
+  // CommonMark: backtick fence info strings cannot contain backticks (prevents matching inline ```code```).
+  if (marker[0] === "`" && info.includes("`")) return null;
+  return { char: marker[0]!, len: marker.length };
+};
+
+const isFenceClose = (line: string, char: string, minLen: number): boolean => {
+  const match = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return !!match && match[1]![0] === char && match[1]!.length >= minLen;
+};
+
+/**
+ * Parse Markdown task checkboxes (`- [ ] ...`, `- [x] ...`, `1. [ ] ...`) inside a
+ * task's `<task>.md` into sub-todos for the sidebar, ignoring fenced code blocks.
+ */
+export const parseTaskSubtodos = (markdown: string): TodoSubItem[] => {
+  const items: TodoSubItem[] = [];
+  const lines = markdown.split(/\r?\n/);
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (fenceChar) {
+      if (isFenceClose(line, fenceChar, fenceLen)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fenceChar = open.char;
+      fenceLen = open.len;
+      continue;
+    }
+    const match = SUBTODO_LINE_RE.exec(line);
+    if (!match) continue;
+    const label = match[5]!.trim();
+    if (!label) continue;
+    items.push({
+      line: i + 1,
+      text: label,
+      done: match[3]!.toLowerCase() === "x",
+      indent: measureIndent(match[1]!),
+    });
+  }
+  return items;
+};
+
+/** Toggle (or explicitly set) the checkbox at 1-based `lineNumber` inside `<task>.md`. */
+export const toggleSubtodoLineInMarkdown = (
+  markdown: string,
+  lineNumber: number,
+  explicitDone?: boolean,
+): { content: string; done: boolean } | undefined => {
+  if (!Number.isInteger(lineNumber) || lineNumber < 1) return undefined;
+  const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const hasTrailingNl = markdown.endsWith("\n");
+  const body = hasTrailingNl ? markdown.slice(0, markdown.endsWith("\r\n") ? -2 : -1) : markdown;
+  const lines = body ? body.split(/\r?\n/) : [];
+  const idx = lineNumber - 1;
+  if (idx < 0 || idx >= lines.length) return undefined;
+
+  // Verify the target line isn't inside a fenced code block.
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+  for (let i = 0; i <= idx; i++) {
+    const line = lines[i]!;
+    if (fenceChar) {
+      if (isFenceClose(line, fenceChar, fenceLen)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      if (i === idx) return undefined;
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      if (i === idx) return undefined;
+      fenceChar = open.char;
+      fenceLen = open.len;
+    }
+  }
+
+  const match = SUBTODO_LINE_RE.exec(lines[idx]!);
+  if (!match) return undefined;
+  const currentDone = match[3]!.toLowerCase() === "x";
+  const nextDone = explicitDone ?? !currentDone;
+  lines[idx] = `${match[1]}${match[2]}${nextDone ? "x" : " "}${match[4]}${match[5]}${match[6]}`;
+  return {
+    content: `${lines.join(eol)}${hasTrailingNl ? eol : ""}`,
+    done: nextDone,
+  };
+};
+
+/** Append `- [ ] <text>` after the last sub-todo checkbox (or at EOF) in `<task>.md`. */
+export const addSubtodoInMarkdown = (
+  markdown: string,
+  text: string,
+): { content: string; line: number } => {
+  const clean = text.replace(/[\r\n]+/g, " ").trim();
+  if (!clean) throw new Error("Sub-todo text cannot be empty.");
+  const entry = `- [ ] ${clean}`;
+  if (!markdown.trim()) return { content: `${entry}\n`, line: 1 };
+
+  const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const hasTrailingNl = markdown.endsWith("\n");
+  const body = hasTrailingNl ? markdown.slice(0, markdown.endsWith("\r\n") ? -2 : -1) : markdown;
+  const lines = body.split(/\r?\n/);
+
+  let lastCheckbox = -1;
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+  let unclosedFenceStart = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (fenceChar) {
+      if (isFenceClose(line, fenceChar, fenceLen)) {
+        fenceChar = null;
+        fenceLen = 0;
+        unclosedFenceStart = -1;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fenceChar = open.char;
+      fenceLen = open.len;
+      unclosedFenceStart = i;
+      continue;
+    }
+    if (SUBTODO_LINE_RE.test(line)) lastCheckbox = i;
+  }
+
+  let insertIndex: number;
+  if (lastCheckbox !== -1) {
+    insertIndex = lastCheckbox + 1;
+    lines.splice(insertIndex, 0, entry);
+  } else if (unclosedFenceStart !== -1) {
+    // Insert outside an unclosed trailing code fence so the new sub-todo stays parseable.
+    insertIndex = unclosedFenceStart;
+    lines.splice(insertIndex, 0, entry);
+  } else {
+    if (lines.length > 0 && lines.at(-1)!.trim() !== "") lines.push("");
+    insertIndex = lines.length;
+    lines.push(entry);
+  }
+  return { content: `${lines.join(eol)}${eol}`, line: insertIndex + 1 };
+};
 
 /** Extract the task identifier from a Markdown checklist item label (plain, `code`, or `[name](...)`). */
 const extractChecklistTaskName = (rawLabel: string): string => {
@@ -220,6 +396,7 @@ export const parseTodoTree = (
   listDirs: readonly string[] = [],
   taskDirs: readonly { list: string; task: string }[] = [],
   doneByList?: ReadonlyMap<string, ReadonlyMap<string, boolean>>,
+  subtasksByTask?: ReadonlyMap<string, TodoSubItem[]>,
 ): TodoList[] => {
   const lists = new Map<
     string,
@@ -286,6 +463,7 @@ export const parseTodoTree = (
         done: lookupChecklistDone(doneMap, taskName),
         mainFile: resolvedMain,
         files: sortedTaskFiles,
+        subtasks: subtasksByTask?.get(resolvedMain) ?? [],
       });
     }
     tasks.sort((a, b) => naturalCompare(a.name, b.name));

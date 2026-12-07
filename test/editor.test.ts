@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { history, redo, undo } from "@codemirror/commands";
 import { type ChangeSpec, EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { indentUnit } from "@codemirror/language";
-import { insertTabAtCursor, versionHistory, versions } from "../src/mainview/editor";
+import {
+  insertTabAtCursor,
+  runOptionKeyFallback,
+  versionHistory,
+  versions,
+} from "../src/mainview/editor";
+import { parseShortcut } from "../src/shared/shortcut";
 import { jsonLanguage, shellLanguage } from "../src/mainview/languages";
 import { THEMES } from "../src/mainview/themes";
 import { codemirrorTheme, resolveScope } from "../src/mainview/themes/codemirror";
@@ -177,5 +183,95 @@ describe("insertTabAtCursor", () => {
     const ro = runTab("b", EditorSelection.cursor(1), { readOnly: true });
     expect(ro.handled).toBe(false);
     expect(ro.state.doc.toString()).toBe("b");
+  });
+});
+
+describe("runOptionKeyFallback", () => {
+  test("matches macOS Option+<letter> glyphs via event.code and prevents typing the glyph", () => {
+    let ran = 0;
+    let prevented = false;
+    const handled = runOptionKeyFallback(
+      [
+        {
+          shortcut: parseShortcut("Opt+D"),
+          run: () => {
+            ran += 1;
+            return true;
+          },
+        },
+        {
+          shortcut: parseShortcut("Opt+Shift+E"),
+          run: () => {
+            ran += 10;
+            return true;
+          },
+        },
+      ],
+      {
+        altKey: true,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        key: "∂",
+        code: "KeyD",
+        preventDefault: () => {
+          prevented = true;
+        },
+      },
+      null,
+    );
+    expect(handled).toBe(true);
+    expect(ran).toBe(1);
+    expect(prevented).toBe(true);
+
+    // Dead keys on macOS (e.g. Opt+Shift+E) also match by physical code.
+    let deadPrevented = false;
+    const deadHandled = runOptionKeyFallback(
+      [
+        {
+          shortcut: parseShortcut("Opt+Shift+E"),
+          run: () => {
+            ran += 10;
+            return true;
+          },
+        },
+      ],
+      {
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        key: "Dead",
+        code: "KeyE",
+        preventDefault: () => {
+          deadPrevented = true;
+        },
+      },
+      null,
+    );
+    expect(deadHandled).toBe(true);
+    expect(ran).toBe(11);
+    expect(deadPrevented).toBe(true);
+  });
+
+  test("ignores unbound Option combinations (preserving Nordic/European special characters)", () => {
+    let prevented = false;
+    const handled = runOptionKeyFallback(
+      [{ shortcut: parseShortcut("Opt+D"), run: () => true }],
+      {
+        altKey: true,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        key: "@",
+        code: "Digit2",
+        preventDefault: () => {
+          prevented = true;
+        },
+      },
+      null,
+    );
+    expect(handled).toBe(false);
+    expect(prevented).toBe(false);
   });
 });

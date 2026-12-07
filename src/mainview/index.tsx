@@ -2582,18 +2582,22 @@ function App() {
         }
       }
       if (matchesKeybinding(kb["todos.toggleDone"], e)) {
-        if (activeTodoTaskRef.current) {
-          return hit(() => void handleToggleTodoDone(activeTodoTaskRef.current!));
-        }
         const activePath = shownPath.current;
         const lang = activePath ? languageForPath(activePath) : undefined;
-        if (
+        const inMarkdownEditor =
           paletteModeRef.current === null &&
           !themeOpenRef.current &&
           !isConfigKind(kindRef.current) &&
           (lang === "markdown" || lang === "plaintext") &&
-          document.activeElement?.closest(".cm-content")
-        ) {
+          !!document.activeElement?.closest(".cm-content");
+        // If the user explicitly bound `edit.toggleCheckbox` to this same shortcut, let it run in the editor.
+        if (inMarkdownEditor && matchesKeybinding(kb["edit.toggleCheckbox"], e)) {
+          return;
+        }
+        if (activeTodoTaskRef.current) {
+          return hit(() => void handleToggleTodoDone(activeTodoTaskRef.current!));
+        }
+        if (inMarkdownEditor) {
           return hit(() => {
             editor.current?.toggleCheckbox();
           });

@@ -92,9 +92,16 @@ import {
   computeToggleCheckboxEdits,
   type InlineFormatMarker,
 } from "../shared/markdown-edit";
-import { toCodeMirrorKey } from "../shared/shortcut";
+import { matchesShortcut, parseChord, toCodeMirrorKey } from "../shared/shortcut";
 import { findAdjacentPlaceholder, PLACEHOLDER_RE } from "../shared/templates";
-import type { DocKind, EditorOptions, Keybindings, SnipsMap, ThemeId } from "../shared/types";
+import type {
+  DocKind,
+  EditorOptions,
+  Keybindings,
+  Shortcut,
+  SnipsMap,
+  ThemeId,
+} from "../shared/types";
 import { jsonSchemaExtension } from "./json-schema";
 import { jumpMotion, startJumpMotion, type JumpStatus } from "./jump-motion";
 import { jsonLanguage, shellLanguage, support } from "./languages";
@@ -898,6 +905,35 @@ export const toggleInlineFormatInState =
     return true;
   };
 
+export type OptionBinding<V = EditorView> = {
+  shortcut: Shortcut;
+  run: (view: V) => boolean;
+  preventDefault?: boolean;
+};
+
+/**
+ * CodeMirror skips `event.code` fallback on macOS for Option-only letter/digit
+ * bindings (`Opt+D` reports `event.key === "∂"`). Match explicitly configured
+ * `Opt+<letter/digit>` editor bindings via `matchesShortcut` (`event.code`).
+ */
+export const runOptionKeyFallback = <V>(
+  optBindings: readonly OptionBinding<V>[],
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "key" | "code"> & {
+    preventDefault: () => void;
+  },
+  view: V,
+): boolean => {
+  if (!event.altKey || event.metaKey || event.ctrlKey) return false;
+  for (const binding of optBindings) {
+    if (!matchesShortcut(binding.shortcut, event)) continue;
+    if (binding.run(view) || binding.preventDefault) {
+      event.preventDefault();
+      return true;
+    }
+  }
+  return false;
+};
+
 /**
  * Tab key handler: indents selected lines when any selection is non-empty,
  * otherwise inserts a tab or spaces aligned to the next tab stop at each cursor.
@@ -1044,6 +1080,7 @@ export const createEditor = async (
 
   const buildKeymapExtension = (kb: Keybindings): Extension => {
     const bindings: KeyBinding[] = [];
+    const optBindings: OptionBinding[] = [];
     const explicitKeys = new Set<string>();
     const addBinding = (
       raw: string,
@@ -1059,6 +1096,24 @@ export const createEditor = async (
         ...(extra?.preventDefault && { preventDefault: true }),
         run,
       });
+      try {
+        const strokes = parseChord(raw);
+        if (
+          strokes.length === 1 &&
+          strokes[0]!.alt &&
+          !strokes[0]!.cmd &&
+          !strokes[0]!.ctrl &&
+          /^[a-z0-9]$/i.test(strokes[0]!.key)
+        ) {
+          optBindings.push({
+            shortcut: strokes[0]!,
+            run,
+            preventDefault: extra?.preventDefault,
+          });
+        }
+      } catch {
+        // Invalid binding already skipped by toCodeMirrorKey.
+      }
     };
 
     addBinding(
@@ -1108,7 +1163,16 @@ export const createEditor = async (
     }
     bindings.push(...relaxedBindings);
 
-    return Prec.highest(keymap.of(bindings));
+    return Prec.highest([
+      ...(optBindings.length
+        ? [
+            EditorView.domEventHandlers({
+              keydown: (event, view) => runOptionKeyFallback(optBindings, event, view),
+            }),
+          ]
+        : []),
+      keymap.of(bindings),
+    ]);
   };
 
   let currentKeymapExt = buildKeymapExtension(initialKeybindings);

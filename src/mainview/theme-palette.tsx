@@ -83,7 +83,7 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
       <div
         className="palette"
         role="dialog"
-        aria-label="Switch theme"
+        aria-label="switch theme"
         tabIndex={-1}
         onKeyDown={handleKeyDown}
       >
@@ -93,7 +93,7 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
             className="palette-input"
             type="text"
             value={query}
-            placeholder="Switch theme (live preview)…"
+            placeholder="switch theme (live preview)…"
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => {
@@ -105,7 +105,7 @@ export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: The
           <span className="palette-scope">theme</span>
         </div>
         <ul ref={listRef} className="palette-list" role="listbox">
-          {!items.length && <li className="palette-empty">No matching theme</li>}
+          {!items.length && <li className="palette-empty">no matching theme</li>}
           {items.map((theme, index) => {
             const active = index === activeIndex;
             const current = theme === currentTheme;

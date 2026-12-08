@@ -7,10 +7,10 @@ export const dialogs = {
   confirmClose: async (paths: string[]): Promise<CloseChoice> => {
     const { response } = await Utils.showMessageBox({
       type: "warning",
-      title: "Unsaved changes",
-      message: "Save changes before quitting?",
+      title: "unsaved changes",
+      message: "save changes before quitting?",
       detail: paths.map(fileName).join("\n"),
-      buttons: ["Save", "Discard", "Cancel"],
+      buttons: ["save", "discard", "cancel"],
       defaultId: 0,
       cancelId: 2,
     });
@@ -19,10 +19,10 @@ export const dialogs = {
   confirmHide: async (paths: string[]): Promise<HideChoice> => {
     const { response } = await Utils.showMessageBox({
       type: "warning",
-      title: "Unsaved changes",
-      message: "Save changes before hiding?",
+      title: "unsaved changes",
+      message: "save changes before hiding?",
       detail: paths.map(fileName).join("\n"),
-      buttons: ["Save", "Hide Without Saving", "Cancel"],
+      buttons: ["save", "hide without saving", "cancel"],
       defaultId: 0,
       cancelId: 2,
     });
@@ -31,10 +31,10 @@ export const dialogs = {
   confirmDelete: async (label: string, detail?: string): Promise<boolean> => {
     const { response } = await Utils.showMessageBox({
       type: "warning",
-      title: `Delete ${label}?`,
-      message: `Delete ${label}?`,
+      title: `delete ${label}?`,
+      message: `delete ${label}?`,
       ...(detail && { detail }),
-      buttons: ["Delete", "Cancel"],
+      buttons: ["delete", "cancel"],
       defaultId: 1,
       cancelId: 1,
     });

@@ -188,7 +188,7 @@ function TestResultsView({ parsed, exitFailed }: { parsed: ParsedTestRun; exitFa
             {allPassed ? "✓" : "✗"}
           </span>
           <span className="test-summary-title">
-            {allPassed ? "Tests passed" : "Tests failed"} ({parsed.passed}/{parsed.total})
+            {allPassed ? "tests passed" : "tests failed"} ({parsed.passed}/{parsed.total})
             {extras.length > 0 && (
               <span className="test-summary-extra"> · {extras.join(", ")}</span>
             )}
@@ -249,7 +249,7 @@ function TestResultsView({ parsed, exitFailed }: { parsed: ParsedTestRun; exitFa
             <span className="test-chevron" aria-hidden="true">
               {consoleOpen ? "▾" : "▸"}
             </span>
-            <span>Console output</span>
+            <span>console output</span>
           </button>
           {consoleOpen && <pre className="test-console-body">{parsed.consoleOutput}</pre>}
         </div>
@@ -370,16 +370,16 @@ export function Output({
   const headerTitle =
     run.kind === "check"
       ? checkShortcut
-        ? `Check again (${checkShortcut})`
-        : "Check again"
+        ? `check again (${checkShortcut})`
+        : "check again"
       : runShortcut
-        ? `Run again (${runShortcut})`
-        : "Run again";
+        ? `run again (${runShortcut})`
+        : "run again";
 
   return (
     <section
       className="output"
-      aria-label={`Output of ${run.name}`}
+      aria-label={`output of ${run.name}`}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -392,7 +392,7 @@ export function Output({
         className="output-resize"
         role="separator"
         aria-orientation="horizontal"
-        aria-label="Resize output panel"
+        aria-label="resize output panel"
         onMouseDown={startResize}
       />
       <header>
@@ -410,7 +410,7 @@ export function Output({
           <button
             type="button"
             className="output-button"
-            title={showRaw ? "Show collapsible test results" : "Show raw output"}
+            title={showRaw ? "show collapsible test results" : "show raw output"}
             onClick={() => setShowRaw((raw) => !raw)}
           >
             {showRaw ? "tests" : "raw"}
@@ -420,22 +420,22 @@ export function Output({
           <button
             type="button"
             className="output-button"
-            title="Copy output"
+            title="copy output"
             onClick={() => void copyOutput()}
           >
             {copied ? "copied" : "copy"}
           </button>
         )}
         {running && (
-          <button type="button" className="output-button" title="Stop the run" onClick={onStop}>
+          <button type="button" className="output-button" title="stop the run" onClick={onStop}>
             stop
           </button>
         )}
         <button
           type="button"
           className="output-button"
-          aria-label="Close output"
-          title={running ? `Stop and close (${closeHint})` : `Close (${closeHint})`}
+          aria-label="close output"
+          title={running ? `stop and close (${closeHint})` : `close (${closeHint})`}
           onClick={onClose}
         >
           ×

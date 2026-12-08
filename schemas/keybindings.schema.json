@@ -225,6 +225,11 @@
       "default": "Cmd+Shift+L",
       "description": "Select all occurrences of the current selection (supports chords)."
     },
+    "edit.insertLineAbove": {
+      "type": "string",
+      "default": "Cmd+Shift+Enter",
+      "description": "Insert a blank line above the cursor and keep its indentation (supports chords)."
+    },
     "edit.moveLineUp": {
       "type": "string",
       "default": "Opt+Up",

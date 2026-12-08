@@ -497,41 +497,41 @@ export function Palette({
 
   const placeholder =
     mode === "commands"
-      ? "Type a command…"
+      ? "type a command…"
       : mode === "symbols"
-        ? "Go to symbol or heading…"
+        ? "go to symbol or heading…"
         : mode === "todos"
-          ? `Open or create todo list in ${folderLabel}…`
+          ? `open or create todo list in ${folderLabel}…`
           : mode === "create"
-            ? `New filename in ${folderLabel}…`
+            ? `new filename in ${folderLabel}…`
             : mode === "rename"
-              ? `Rename "${currentName ?? ""}" to…`
+              ? `rename "${currentName ?? ""}" to…`
               : mode === "create-todo-list"
-                ? "New todo list name (e.g. sprint-a-todos)…"
+                ? "new todo list name (e.g. sprint-a-todos)…"
                 : mode === "create-todo-task"
-                  ? `New task in ${activeTodoListName ?? "todo"} (e.g. do-task-a)…`
+                  ? `new task in ${activeTodoListName ?? "todo"} (e.g. do-task-a)…`
                   : mode === "create-todo-file"
-                    ? `New file in ${activeTodoTaskName ?? activeTodoListName ?? "todo"}/…`
+                    ? `new file in ${activeTodoTaskName ?? activeTodoListName ?? "todo"}/…`
                     : mode === "rename-todo-list"
-                      ? `Rename todo list "${activeTodoListName ?? ""}" to…`
+                      ? `rename todo list "${activeTodoListName ?? ""}" to…`
                       : mode === "rename-todo-task"
-                        ? `Rename task "${activeTodoTaskName ?? ""}" to…`
-                        : `Switch file in ${folderLabel} (type > for commands, @ for symbols)…`;
+                        ? `rename task "${activeTodoTaskName ?? ""}" to…`
+                        : `switch file in ${folderLabel} (type > for commands, @ for symbols)…`;
 
   const promptActionLabel =
     promptMode === "create"
-      ? `Create "${trimmedPrompt}"`
+      ? `create "${trimmedPrompt}"`
       : promptMode === "rename"
-        ? `Rename to "${trimmedPrompt}"`
+        ? `rename to "${trimmedPrompt}"`
         : promptMode === "create-todo-list"
-          ? `Create todo list "${trimmedPrompt}"`
+          ? `create todo list "${trimmedPrompt}"`
           : promptMode === "create-todo-task"
-            ? `Create task "${trimmedPrompt}"`
+            ? `create task "${trimmedPrompt}"`
             : promptMode === "create-todo-file"
-              ? `Create file "${trimmedPrompt}"`
+              ? `create file "${trimmedPrompt}"`
               : promptMode === "rename-todo-list"
-                ? `Rename list to "${trimmedPrompt}"`
-                : `Rename task to "${trimmedPrompt}"`;
+                ? `rename list to "${trimmedPrompt}"`
+                : `rename task to "${trimmedPrompt}"`;
 
   return (
     <div
@@ -546,7 +546,7 @@ export function Palette({
       <div
         className="palette"
         role="dialog"
-        aria-label={mode === "commands" ? "Command palette" : "Quick open"}
+        aria-label={mode === "commands" ? "command palette" : "quick open"}
         tabIndex={-1}
         onKeyDown={handleKeyDown}
       >
@@ -587,19 +587,19 @@ export function Palette({
             ) : (
               <div className="palette-empty">
                 {trimmedPrompt
-                  ? "Enter a plain name without slashes or leading dot"
-                  : "Type a name and press Enter"}
+                  ? "enter a plain name without slashes or leading dot"
+                  : "type a name and press Enter"}
               </div>
             )}
           </div>
         ) : (
           <ul ref={listRef} className="palette-list" role="listbox">
             {mode === "files" && loading && !fileItems.length && (
-              <li className="palette-empty">Loading files…</li>
+              <li className="palette-empty">loading files…</li>
             )}
             {mode === "files" && !loading && !fileItems.length && (
               <li className="palette-empty">
-                {parsed.query.trim() ? "Enter a plain file name to create it" : "No files yet"}
+                {parsed.query.trim() ? "enter a plain file name to create it" : "no files yet"}
               </li>
             )}
             {mode === "files" &&
@@ -620,10 +620,10 @@ export function Palette({
                     }}
                   >
                     <span className="palette-name">
-                      {item.create ? `Create "${item.name}"` : item.name}
+                      {item.create ? `create "${item.name}"` : item.name}
                     </span>
                     <span className="palette-meta">
-                      {dirty && <span className="palette-dirty" title="Unsaved edits" />}
+                      {dirty && <span className="palette-dirty" title="unsaved edits" />}
                       {current && <span>open</span>}
                       {item.create && <span>new</span>}
                     </span>
@@ -634,8 +634,8 @@ export function Palette({
             {mode === "todos" && !todoItems.length && (
               <li className="palette-empty">
                 {parsed.query.trim()
-                  ? "Enter a plain todo list name to create it"
-                  : "No todo lists yet — type a name to create one"}
+                  ? "enter a plain todo list name to create it"
+                  : "no todo lists yet — type a name to create one"}
               </li>
             )}
             {mode === "todos" &&
@@ -657,7 +657,7 @@ export function Palette({
                     }}
                   >
                     <span className="palette-name">
-                      {item.create ? `Create todo list "${item.name}"` : item.name}
+                      {item.create ? `create todo list "${item.name}"` : item.name}
                     </span>
                     <span className="palette-meta">
                       {!item.create && (
@@ -673,7 +673,7 @@ export function Palette({
               })}
 
             {mode === "commands" && !commandItems.length && (
-              <li className="palette-empty">No matching commands</li>
+              <li className="palette-empty">no matching commands</li>
             )}
             {mode === "commands" &&
               commandItems.map((cmd, index) => {
@@ -701,7 +701,7 @@ export function Palette({
 
             {mode === "symbols" && !symbolItems.length && (
               <li className="palette-empty">
-                {symbols.length ? "No matching symbols" : "No symbols found in this file"}
+                {symbols.length ? "no matching symbols" : "no symbols found in this file"}
               </li>
             )}
             {mode === "symbols" &&

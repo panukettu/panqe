@@ -164,19 +164,19 @@ const cloudButton = (
   if (status === "connecting") {
     return {
       state: "connecting",
-      label: `Signing in to ${name}: finish in the browser (click to start over)`,
+      label: `signing in to ${name}: finish in the browser (click to start over)`,
     };
   }
-  if (status !== "connected") return { state: "disconnected", label: `Connect ${name}` };
+  if (status !== "connected") return { state: "disconnected", label: `connect ${name}` };
   if (syncing) {
     return {
       state: workspace === "cloud" ? "cloud" : "local",
-      label: `Syncing with ${name}…`,
+      label: `syncing with ${name}…`,
     };
   }
   return workspace === "cloud"
-    ? { state: "cloud", label: `Back to the local file${suffix}` }
-    : { state: "local", label: `Open the ${name} file${suffix}` };
+    ? { state: "cloud", label: `back to the local file${suffix}` }
+    : { state: "local", label: `open the ${name} file${suffix}` };
 };
 
 const EMPTY_COMMANDS: PaletteCommand[] = [];
@@ -235,9 +235,9 @@ function SaveStatus({
       : undefined;
   if (!text) return null;
   const title = syncing
-    ? `Syncing with ${cloudLabel(provider)}…`
+    ? `syncing with ${cloudLabel(provider)}…`
     : lastSavedAt !== undefined
-      ? `${dirty ? "Unsaved edits — last" : "Last"} saved ${new Date(lastSavedAt).toLocaleString()}`
+      ? `${dirty ? "unsaved edits — last" : "last"} saved ${new Date(lastSavedAt).toLocaleString()}`
       : undefined;
 
   return (
@@ -422,7 +422,7 @@ function App() {
     wordWrapOverrideRef.current = nextWrap;
     setWordWrapActive(nextWrap);
     void editor.current.setOptions(effectiveOptions(base));
-    flash(nextWrap ? "Word wrap on" : "Word wrap off");
+    flash(nextWrap ? "word wrap on" : "word wrap off");
   };
 
   const applyZoom = (delta: number | "reset") => {
@@ -441,7 +441,7 @@ function App() {
     const next = effectiveOptions(base);
     void editor.current.setOptions(next);
     flash(
-      delta === "reset" ? `Font size reset (${next.fontSize} px)` : `Font size ${next.fontSize} px`,
+      delta === "reset" ? `font size reset (${next.fontSize} px)` : `font size ${next.fontSize} px`,
     );
   };
 
@@ -935,7 +935,7 @@ function App() {
         await show(opened);
       } catch (err) {
         if (next === "snips") {
-          setError(`Could not open snips.json (${snipsSource ?? "local"}): ${errorMessage(err)}`);
+          setError(`could not open snips.json (${snipsSource ?? "local"}): ${errorMessage(err)}`);
         } else {
           setError(errorMessage(err));
         }
@@ -1079,7 +1079,7 @@ function App() {
         }
       }
       setError(undefined);
-      flash(`Renamed to ${fileName(doc.path)}`);
+      flash(`renamed to ${fileName(doc.path)}`);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -1416,7 +1416,7 @@ function App() {
       if (openAfter) {
         await switchTo(target, undefined, provider, relativePath);
       }
-      flash(`Created todo list "${name}"`);
+      flash(`created todo list "${name}"`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1436,7 +1436,7 @@ function App() {
       activeTodoListRef.current ??
       (todoSidebarOpenRef.current ? sidebarListRef.current : undefined);
     if (!list) {
-      setError("Open a todo list first before adding a task.");
+      setError("open a todo list first before adding a task.");
       return;
     }
     const target = workspaceRef.current;
@@ -1476,7 +1476,7 @@ function App() {
       if (openAfter) {
         await switchTo(target, undefined, provider, relativePath);
       }
-      flash(`Created task "${taskName}"`);
+      flash(`created task "${taskName}"`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1494,7 +1494,7 @@ function App() {
     pendingFileTaskRef.current = undefined;
     if (!list) {
       todoFileAtListRootRef.current = false;
-      setError("Open a todo list first.");
+      setError("open a todo list first.");
       return;
     }
     const task = todoFileAtListRootRef.current
@@ -1533,7 +1533,7 @@ function App() {
         return next;
       });
       await switchTo(target, undefined, provider, relativePath);
-      flash(`Created ${filename}`);
+      flash(`created ${filename}`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1570,7 +1570,7 @@ function App() {
       editor.current.replace(content);
       setTaskDone(done);
       void saver.save(false);
-      flash(done ? `Done · ${task.name}` : `Undone · ${task.name}`);
+      flash(done ? `done · ${task.name}` : `undone · ${task.name}`);
       return;
     }
 
@@ -1581,7 +1581,7 @@ function App() {
     const seq = (toggleSeqRef.current.get(taskKey) ?? 0) + 1;
     toggleSeqRef.current.set(taskKey, seq);
     setTaskDone(optimisticDone);
-    flash(optimisticDone ? `Done · ${task.name}` : `Undone · ${task.name}`);
+    flash(optimisticDone ? `done · ${task.name}` : `undone · ${task.name}`);
 
     try {
       // Flush only `<list>.md` if dirty in background so toggling on disk/cloud won't overwrite it.
@@ -1616,7 +1616,7 @@ function App() {
     const provider = activeTodoProvider();
     try {
       if (!(await saver.saveAll())) {
-        setError("Save pending changes before renaming this todo list.");
+        setError("save pending changes before renaming this todo list.");
         return;
       }
       const { mainFile } = await withCloudOp(target === "cloud", () =>
@@ -1630,7 +1630,7 @@ function App() {
       forgetTodoPrefix(`${TODOS_DIR}/${list.name}`);
       await refreshTodos(target, provider);
       await switchTo(target, undefined, provider, mainFile);
-      flash(`Renamed todo list to "${newName}"`);
+      flash(`renamed todo list to "${newName}"`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1646,7 +1646,7 @@ function App() {
     const provider = activeTodoProvider();
     try {
       if (!(await saver.saveAll())) {
-        setError("Save pending changes before renaming this task.");
+        setError("save pending changes before renaming this task.");
         return;
       }
       const { mainFile } = await withCloudOp(target === "cloud", () =>
@@ -1661,7 +1661,7 @@ function App() {
       forgetTodoPrefix(`${TODOS_DIR}/${list.name}/${task.name}`);
       await refreshTodos(target, provider);
       await switchTo(target, undefined, provider, mainFile);
-      flash(`Renamed task to "${newName}"`);
+      flash(`renamed task to "${newName}"`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1705,7 +1705,7 @@ function App() {
       ) {
         await switchTo(target, undefined, provider, list.mainFile);
       }
-      flash(`Deleted task "${task.name}"`);
+      flash(`deleted task "${task.name}"`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1744,7 +1744,7 @@ function App() {
       }
       const scratch = lastScratchFileRef.current.get(wsKey) ?? defaultScratchFilename(target);
       await switchTo(target, scratch, provider);
-      flash(`Deleted todo list "${list.name}"`);
+      flash(`deleted todo list "${list.name}"`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1794,7 +1794,7 @@ function App() {
         const fallback = activeTodoTaskRef.current?.mainFile ?? list.mainFile;
         await switchTo(target, undefined, provider, fallback);
       }
-      flash(`Deleted ${name}`);
+      flash(`deleted ${name}`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1837,7 +1837,7 @@ function App() {
           if (closingRef.current) return;
           if (!savedAll) {
             setError((previous) =>
-              [previous, "Some changes could not be saved."].filter(Boolean).join(" "),
+              [previous, "some changes could not be saved."].filter(Boolean).join(" "),
             );
             editor.current?.focus();
             return;
@@ -1959,7 +1959,7 @@ function App() {
     }
     if (languageForPath(path) === "markdown") {
       setError(
-        "No runnable code block here: put the cursor inside a ```ts/js fence, or switch files (⌘P).",
+        "no runnable code block here: put the cursor inside a ```ts/js fence, or switch files (⌘P).",
       );
       return;
     }
@@ -1972,12 +1972,12 @@ function App() {
     const path = shownPath.current;
     if (!path || !editor.current) return;
     if (isConfigKind(kindRef.current) || languageForPath(path) !== "markdown") {
-      setError("Run all code blocks is only available in Markdown (.md / .mdx) files.");
+      setError("run all code blocks is only available in Markdown (.md / .mdx) files.");
       return;
     }
     const fences = findRunnableFences(editor.current.text());
     if (!fences.length) {
-      setError("No runnable JS/TS code blocks in this Markdown file.");
+      setError("no runnable JS/TS code blocks in this Markdown file.");
       return;
     }
     setError(undefined);
@@ -2025,7 +2025,7 @@ function App() {
     }
     if (settingsPath.current && saver.isDirty(settingsPath.current)) {
       editor.current?.setTheme(currentSettings.theme);
-      setError("Save settings.json (⌘S) before switching themes with the picker.");
+      setError("save settings.json (⌘S) before switching themes with the picker.");
       editor.current?.focus();
       return;
     }
@@ -2051,7 +2051,7 @@ function App() {
           saver.track(settingsPath.current, editor.current.source());
         }
         setError(undefined);
-        flash(`Theme · ${theme}`);
+        flash(`theme · ${theme}`);
       }
     } catch (err) {
       if (closingRef.current || seq !== themeSeqRef.current) return;
@@ -2078,7 +2078,7 @@ function App() {
         const result = editor.current.formatJson();
         if (result.ok) {
           setError(undefined);
-          flash("Formatted JSON");
+          flash("formatted JSON");
         }
         return;
       }
@@ -2106,12 +2106,12 @@ function App() {
             : res.formatted;
         if (formatted === selected) {
           setError(undefined);
-          flash("Already formatted");
+          flash("already formatted");
           return;
         }
         editor.current.replaceSelection(formatted);
         setError(undefined);
-        flash("Formatted selection");
+        flash("formatted selection");
       } catch (err) {
         if (!closingRef.current && shownPath.current === path) setError(errorMessage(err));
       }
@@ -2122,7 +2122,7 @@ function App() {
       const result = editor.current.formatJson();
       if (result.ok) {
         setError(undefined);
-        flash("Formatted JSON");
+        flash("formatted JSON");
       }
       return;
     }
@@ -2144,12 +2144,12 @@ function App() {
       }
       if (res.formatted === text) {
         setError(undefined);
-        flash("Already formatted");
+        flash("already formatted");
         return;
       }
       editor.current.replace(res.formatted);
       setError(undefined);
-      flash("Formatted");
+      flash("formatted");
     } catch (err) {
       if (!closingRef.current && shownPath.current === path) setError(errorMessage(err));
     }
@@ -2172,7 +2172,7 @@ function App() {
       setError(undefined);
       if (res.ok) {
         if (outputViewRef.current?.kind === "check") runs.showCheck(path, res);
-        flash(`Check passed · 0 errors (${res.ms} ms)`);
+        flash(`check passed · 0 errors (${res.ms} ms)`);
       } else {
         runs.showCheck(path, res);
       }
@@ -2302,8 +2302,8 @@ function App() {
     if (closingRef.current || !editor.current) return;
     const text = editor.current.text();
     void copyText(text).then((ok) => {
-      if (ok) flash(`Copied · ${formatStats(text)}`);
-      else setError("Could not copy to clipboard.");
+      if (ok) flash(`copied · ${formatStats(text)}`);
+      else setError("could not copy to clipboard.");
     });
   };
 
@@ -2372,7 +2372,7 @@ function App() {
         editor.current?.focus();
         break;
       case "next-placeholder":
-        if (!editor.current?.jumpPlaceholder(true)) flash("No {{placeholders}} in file");
+        if (!editor.current?.jumpPlaceholder(true)) flash("no {{placeholders}} in file");
         editor.current?.focus();
         break;
       case "zoom-in":
@@ -2420,10 +2420,10 @@ function App() {
       if (state.error) setError(state.error);
       else {
         const count = Object.keys(state.snips).length;
-        flash(`Loaded ${count} ${count === 1 ? "snip" : "snips"}`);
+        flash(`loaded ${count} ${count === 1 ? "snip" : "snips"}`);
       }
     } catch (err) {
-      setError(`Could not reload snips: ${errorMessage(err)}`);
+      setError(`could not reload snips: ${errorMessage(err)}`);
     }
   };
 
@@ -2440,7 +2440,7 @@ function App() {
     rpc.send.cloudLoaded({ path: change.path, md5: change.md5 });
     setPendingCloudChange(undefined);
     setError(undefined);
-    flash(`Reloaded from ${cloudLabel(cloudProviderFromPath(change.path))}`);
+    flash(`reloaded from ${cloudLabel(cloudProviderFromPath(change.path))}`);
     editor.current.focus();
   };
 
@@ -2466,7 +2466,7 @@ function App() {
         allow = await saver.saveAll();
         if (!allow)
           setError((previous) =>
-            [previous, "Some changes could not be saved. The window has been kept open."]
+            [previous, "some changes could not be saved. The window has been kept open."]
               .filter(Boolean)
               .join(" "),
           );
@@ -2519,7 +2519,7 @@ function App() {
       if (matchesKeybinding(kb["file.rename"], e)) {
         return hit(() => {
           if (isConfigKind(kindRef.current) || !shownPath.current) {
-            setError("Open a local or cloud file to rename it.");
+            setError("open a local or cloud file to rename it.");
             return;
           }
           openPalette("rename");
@@ -2547,7 +2547,7 @@ function App() {
           !!activeTodoListRef.current || (todoSidebarOpenRef.current && !!sidebarListRef.current);
         return hit(() => {
           if (!hasTargetList) {
-            setError("Open a todo list or task first to create a file inside it.");
+            setError("open a todo list or task first to create a file inside it.");
             return;
           }
           openPalette("create-todo-file");
@@ -2614,7 +2614,7 @@ function App() {
       if (matchesKeybinding(kb["view.toggleFloat"], e)) {
         return hit(() => {
           rpc.send.toggleFloat({});
-          flash("Toggled float on top");
+          flash("toggled float on top");
         });
       }
       if (matchesKeybinding(kb["workspace.local"], e)) {
@@ -2789,7 +2789,7 @@ function App() {
         return;
       }
       if (next.phase === "applying") {
-        flash(next.message ?? "Restarting to install update…");
+        flash(next.message ?? "restarting to install update…");
         return;
       }
       if (next.manual) {
@@ -3065,7 +3065,7 @@ function App() {
             shortcut: kbBadge("file.rename"),
             run: () => {
               closePalette();
-              setError("Open a local or cloud file to rename it.");
+              setError("open a local or cloud file to rename it.");
               editor.current?.focus();
             },
           },
@@ -3174,7 +3174,7 @@ function App() {
             shortcut: kbBadge("todos.newTask"),
             run: () => {
               closePalette();
-              setError("Open a todo list first to create a task.");
+              setError("open a todo list first to create a task.");
               editor.current?.focus();
             },
           },
@@ -3185,7 +3185,7 @@ function App() {
             shortcut: kbBadge("todos.createFile"),
             run: () => {
               closePalette();
-              setError("Open a todo list or task first to create a file inside it.");
+              setError("open a todo list or task first to create a file inside it.");
               editor.current?.focus();
             },
           },
@@ -3406,7 +3406,7 @@ function App() {
             run: () => {
               closePalette();
               rpc.send.toggleFloat({});
-              flash("Toggled float on top");
+              flash("toggled float on top");
               editor.current?.focus();
             },
           },
@@ -3445,7 +3445,7 @@ function App() {
             run: () => {
               closePalette();
               const changed = editor.current?.sortLines("asc");
-              flash(changed ? "Sorted lines (A→Z)" : "Lines already sorted");
+              flash(changed ? "sorted lines (A→Z)" : "lines already sorted");
               editor.current?.focus();
             },
           },
@@ -3457,7 +3457,7 @@ function App() {
             run: () => {
               closePalette();
               const changed = editor.current?.sortLines("desc");
-              flash(changed ? "Sorted lines (Z→A)" : "Lines already sorted");
+              flash(changed ? "sorted lines (Z→A)" : "lines already sorted");
               editor.current?.focus();
             },
           },
@@ -3471,8 +3471,8 @@ function App() {
               const removed = editor.current?.deduplicateLines() ?? 0;
               flash(
                 removed > 0
-                  ? `Removed ${removed} duplicate ${removed === 1 ? "line" : "lines"}`
-                  : "No duplicate lines",
+                  ? `removed ${removed} duplicate ${removed === 1 ? "line" : "lines"}`
+                  : "no duplicate lines",
               );
               editor.current?.focus();
             },
@@ -3547,7 +3547,7 @@ function App() {
             shortcut: kbBadge("edit.nextPlaceholder"),
             run: () => {
               closePalette();
-              if (!editor.current?.jumpPlaceholder(true)) flash("No {{placeholders}} in file");
+              if (!editor.current?.jumpPlaceholder(true)) flash("no {{placeholders}} in file");
               editor.current?.focus();
             },
           },
@@ -3558,7 +3558,7 @@ function App() {
             shortcut: kbBadge("edit.prevPlaceholder"),
             run: () => {
               closePalette();
-              if (!editor.current?.jumpPlaceholder(false)) flash("No {{placeholders}} in file");
+              if (!editor.current?.jumpPlaceholder(false)) flash("no {{placeholders}} in file");
               editor.current?.focus();
             },
           },
@@ -3594,10 +3594,10 @@ function App() {
       if (ok) {
         flash(
           inKeybindings
-            ? "Copied keybindings path"
+            ? "copied keybindings path"
             : inSnips
-              ? "Copied snips path"
-              : "Copied config path",
+              ? "copied snips path"
+              : "copied config path",
         );
       }
     });
@@ -3643,20 +3643,20 @@ function App() {
         <div
           className="cloud-progress"
           role="progressbar"
-          aria-label={`Syncing with ${cloudLabel(shownCloudProvider)}`}
+          aria-label={`syncing with ${cloudLabel(shownCloudProvider)}`}
         />
       )}
       {inConfig && activeConfigPath && (
         <div
           className={cloud !== "off" ? "config-bar has-cloud" : "config-bar"}
           role="region"
-          aria-label="Configuration file location"
+          aria-label="configuration file location"
         >
           <span className="config-label">{configBadgeLabel}</span>
           <button
             type="button"
             className="config-path"
-            title={`Click to copy path: ${activeConfigPath}`}
+            title={`click to copy path: ${activeConfigPath}`}
             onClick={copyConfigPath}
           >
             {activeConfigPath}
@@ -3666,10 +3666,10 @@ function App() {
             className="config-close"
             title={
               kbBadge("file.close")
-                ? `Close and return to scratch (${kbBadge("file.close")})`
-                : "Close and return to scratch"
+                ? `close and return to scratch (${kbBadge("file.close")})`
+                : "close and return to scratch"
             }
-            aria-label="Close configuration file"
+            aria-label="close configuration file"
             onClick={() => void returnToWorkspace()}
           >
             ×
@@ -3758,7 +3758,7 @@ function App() {
           className="preview-resize"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize markdown preview"
+          aria-label="resize markdown preview"
           onMouseDown={startPreviewResize}
         />
       )}
@@ -3791,13 +3791,13 @@ function App() {
           <span className="notice-text">{error}</span>
           {canReloadCloud && (
             <button type="button" className="notice-action" onClick={reloadCloudChange}>
-              Reload
+              reload
             </button>
           )}
           <button
             type="button"
             className="notice-dismiss"
-            aria-label="Dismiss notice"
+            aria-label="dismiss notice"
             onClick={() => setError(undefined)}
           >
             ×
@@ -3833,15 +3833,15 @@ function App() {
       {!error && !jumpStatus && !toast && updateState?.phase === "ready" && !updateDismissed && (
         <div className="notice update-banner" role="status">
           <span className="notice-text">
-            {updateState.version ? `Update v${updateState.version} ready` : "Update ready"}
+            {updateState.version ? `update v${updateState.version} ready` : "update ready"}
           </span>
           <button type="button" className="notice-action" onClick={() => void installAppUpdate()}>
-            Restart to update
+            restart to update
           </button>
           <button
             type="button"
             className="notice-dismiss"
-            aria-label="Dismiss update notice"
+            aria-label="dismiss update notice"
             onClick={() => setUpdateDismissed(true)}
           >
             ×
@@ -3867,8 +3867,8 @@ function App() {
             className="file-pill"
             title={
               todoContext
-                ? `${shownFilePath}${kbBadge("todos.toggleSidebar") ? ` — Toggle Todos (${kbBadge("todos.toggleSidebar")})` : ""}`
-                : `${shownFilePath}${kbBadge("view.toggleExplorer") ? ` — Toggle Files (${kbBadge("view.toggleExplorer")})` : ""}`
+                ? `${shownFilePath}${kbBadge("todos.toggleSidebar") ? ` — toggle todos (${kbBadge("todos.toggleSidebar")})` : ""}`
+                : `${shownFilePath}${kbBadge("view.toggleExplorer") ? ` — toggle files (${kbBadge("view.toggleExplorer")})` : ""}`
             }
             onClick={() => {
               if (todoContext) toggleTodoSidebar();
@@ -3931,8 +3931,8 @@ function App() {
           disabled={closing}
           type="button"
           className="icon-button help"
-          aria-label="Editor options reference"
-          title="Editor options reference (opens in browser)"
+          aria-label="editor options reference"
+          title="editor options reference (opens in browser)"
           onClick={() => rpc.send.openOptionsReference({})}
         >
           <HelpIcon />
@@ -3942,12 +3942,12 @@ function App() {
         disabled={closing}
         type="button"
         className="icon-button cog"
-        aria-label={inSettings ? "Back to file" : "Settings"}
+        aria-label={inSettings ? "back to file" : "settings"}
         aria-pressed={inSettings}
         title={
           inSettings
-            ? `Back to file${settingsShortcut ? ` (${settingsShortcut})` : ""}`
-            : `Settings${settingsShortcut ? ` (${settingsShortcut})` : ""}`
+            ? `back to file${settingsShortcut ? ` (${settingsShortcut})` : ""}`
+            : `settings${settingsShortcut ? ` (${settingsShortcut})` : ""}`
         }
         onClick={() => void toggleSettings()}
       >

@@ -43,6 +43,7 @@
   "edit.gotoLine": "Opt+Cmd+G",
   "edit.selectNext": "Cmd+D",
   "edit.selectMatches": "Cmd+Shift+L",
+  "edit.insertLineAbove": "Cmd+Shift+Enter",
   "edit.moveLineUp": "Opt+Up",
   "edit.moveLineDown": "Opt+Down",
   "edit.copyLineUp": "Opt+Shift+Up",

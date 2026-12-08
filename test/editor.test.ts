@@ -3,6 +3,7 @@ import { history, redo, undo } from "@codemirror/commands";
 import { type ChangeSpec, EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { indentUnit } from "@codemirror/language";
 import {
+  insertLineAbove,
   insertTabAtCursor,
   runOptionKeyFallback,
   versionHistory,
@@ -107,6 +108,43 @@ describe("versions", () => {
     const retyped = edit(append(state, "b", 1000), { from: 1, to: 2 }, 1100);
     expect(retyped.doc.toString()).toBe("a");
     expect(retyped.field(versions)).not.toBe(state.field(versions));
+  });
+});
+
+describe("insertLineAbove", () => {
+  test("opens one indented line per cursor line and undoes the edit in one step", () => {
+    const original = EditorState.create({
+      doc: "\tfirst\n  second",
+      selection: EditorSelection.create(
+        [EditorSelection.cursor(2), EditorSelection.cursor(4), EditorSelection.range(7, 12)],
+        2,
+      ),
+      extensions: [EditorState.allowMultipleSelections.of(true), history()],
+    });
+    let state = original;
+    const dispatch = (tr: Transaction) => {
+      state = tr.state;
+    };
+    expect(insertLineAbove({ state, dispatch })).toBe(true);
+    expect(state.doc.toString()).toBe("\t\n\tfirst\n  \n  second");
+    expect(state.selection.ranges.map((r) => r.head)).toEqual([1, 11]);
+    expect(state.selection.main.head).toBe(11);
+    expect(undo({ state, dispatch })).toBe(true);
+    expect(state.doc.eq(original.doc)).toBe(true);
+    expect(state.selection.eq(original.selection)).toBe(true);
+  });
+
+  test("works in an empty document and respects read-only editors", () => {
+    let state = EditorState.create();
+    const dispatch = (tr: Transaction) => {
+      state = tr.state;
+    };
+    expect(insertLineAbove({ state, dispatch })).toBe(true);
+    expect(state.doc.toString()).toBe("\n");
+    expect(state.selection.main.head).toBe(0);
+    state = EditorState.create({ extensions: EditorState.readOnly.of(true) });
+    expect(insertLineAbove({ state, dispatch })).toBe(false);
+    expect(state.doc.length).toBe(0);
   });
 });
 

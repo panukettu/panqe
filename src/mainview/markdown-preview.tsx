@@ -109,10 +109,10 @@ const renderBlocks = (
                   <button
                     type="button"
                     className="md-run-button"
-                    title={`Run ${block.lang} block`}
+                    title={`run ${block.lang} block`}
                     onClick={() => onRunCode(block.code, runnableExt, lowerLang)}
                   >
-                    ▶ Run
+                    ▶ run
                   </button>
                 )}
               </div>
@@ -224,13 +224,13 @@ export function MarkdownPreview({
     >
       <header className="preview-header">
         <span className="preview-title">
-          Preview · {filename}
+          preview · {filename}
           {isMdx && <span className="preview-badge">mdx</span>}
         </span>
         <button
           type="button"
           className="output-button"
-          title={full ? "Switch to split editor + preview" : "Expand preview to full width"}
+          title={full ? "switch to split editor + preview" : "expand preview to full width"}
           onClick={onToggleFull}
         >
           {full ? "split" : "full"}
@@ -238,8 +238,8 @@ export function MarkdownPreview({
         <button
           type="button"
           className="output-button"
-          aria-label="Close preview"
-          title={closeShortcut ? `Close preview (${closeShortcut})` : "Close preview"}
+          aria-label="close preview"
+          title={closeShortcut ? `close preview (${closeShortcut})` : "close preview"}
           onClick={onClose}
         >
           ×

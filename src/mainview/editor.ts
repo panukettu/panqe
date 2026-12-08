@@ -438,6 +438,23 @@ export type EditorCommandDef = {
   run: (view: EditorView) => boolean;
 };
 
+export const insertLineAbove: StateCommand = ({ state, dispatch }) => {
+  if (state.readOnly) return false;
+  const starts = state.selection.ranges.map((range) => state.doc.lineAt(range.head).from);
+  const changes = state.changes(
+    Array.from(new Set(starts), (from) => {
+      const indent = /^[\t ]*/.exec(state.doc.lineAt(from).text)![0];
+      return { from, insert: indent + state.lineBreak };
+    }),
+  );
+  const selection = EditorSelection.create(
+    starts.map((from) => EditorSelection.cursor(changes.mapPos(from, 1) - 1)),
+    state.selection.mainIndex,
+  );
+  dispatch(state.update({ changes, selection, scrollIntoView: true, userEvent: "input" }));
+  return true;
+};
+
 /** CodeMirror editing, search, selection, and folding actions exposed in the Command Palette and keybindings.json. */
 export const EDITOR_COMMANDS: readonly EditorCommandDef[] = [
   {
@@ -508,6 +525,12 @@ export const EDITOR_COMMANDS: readonly EditorCommandDef[] = [
     label: "editor: unfold all",
     keybinding: "edit.unfoldAll",
     run: unfoldAll,
+  },
+  {
+    id: "cm:insert-line-above",
+    label: "editor: insert line above",
+    keybinding: "edit.insertLineAbove",
+    run: insertLineAbove,
   },
   {
     id: "cm:move-line-up",

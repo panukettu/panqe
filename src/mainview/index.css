@@ -799,7 +799,6 @@ body {
 .explorer-workspace-badge {
   color: var(--muted);
   font-size: var(--ui-font-2xs);
-  text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 .explorer-count {
@@ -834,7 +833,6 @@ body {
   border-radius: 3px;
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   font-size: var(--ui-font-3xs);
-  text-transform: uppercase;
 }
 .explorer-context-name {
   flex: 1;
@@ -1010,7 +1008,6 @@ body {
   padding: 0 4px 3px;
   color: var(--muted);
   font-size: var(--ui-font-2xs);
-  text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 .todo-list-files {

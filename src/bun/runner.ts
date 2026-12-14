@@ -10,6 +10,16 @@ export { usesBunTest };
 
 /** Output batched into one message per stream switch, at most this often. */
 const FLUSH_MS = 30;
+
+/**
+ * The run's environment. Drops the variables `bun test` reads to detect an AI
+ * agent (it then hides passing tests), so the output panel always shows every
+ * result even when panqe was launched from an agent's terminal.
+ */
+const runEnv = () => {
+  const { CLAUDECODE: _claude, REPL_ID: _repl, AGENT: _agent, ...env } = process.env;
+  return { ...env, NO_COLOR: "1" };
+};
 /** Past this much output a run's text stops being forwarded (it keeps running). */
 const MAX_OUTPUT_CHARS = 2_000_000;
 
@@ -139,7 +149,7 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, NO_COLOR: "1" },
+        env: runEnv(),
       });
     } catch (error) {
       if (temp) await rm(temp, { force: true });
@@ -234,7 +244,7 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
               stdin: "ignore",
               stdout: "pipe",
               stderr: "pipe",
-              env: { ...process.env, NO_COLOR: "1" },
+              env: runEnv(),
             });
           } catch (error) {
             if (temp) await rm(temp, { force: true });

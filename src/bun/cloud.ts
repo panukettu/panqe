@@ -1,3 +1,4 @@
+import { cloudFolders } from "../shared/cloud";
 import type { CloudChange, CloudEntry, CloudLocation, Doc, Drive } from "../shared/types";
 
 /**
@@ -59,15 +60,29 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
           if (p.includes(marker)) entries.delete(p);
         }
       }),
+    listDir: (workingDirectory: string, relDir: string) =>
+      serial(() => {
+        if (!drive.listDir)
+          throw new Error("Listing folders isn't supported for this cloud provider.");
+        return drive.listDir(workingDirectory, relDir);
+      }),
+    mkdir: (workingDirectory: string, relDir: string) =>
+      serial(() => {
+        if (!drive.mkdir)
+          throw new Error("Creating folders isn't supported for this cloud provider.");
+        return drive.mkdir(workingDirectory, relDir);
+      }),
     deletePath: (workingDirectory: string, relPath: string, recursive: boolean) =>
       serial(async () => {
         if (!drive.deletePath) {
           throw new Error("Deleting isn't supported for this cloud provider.");
         }
         await drive.deletePath(workingDirectory, relPath, recursive);
-        const clean = relPath.replace(/^\/+|\/+$/g, "");
+        // Virtual paths are /cloud/<provider>/<working directory>/<relPath>.
+        const removed = [...cloudFolders(workingDirectory), ...cloudFolders(relPath)].join("/");
         for (const p of entries.keys()) {
-          if (p.endsWith(`/${clean}`) || p.includes(`/${clean}/`)) entries.delete(p);
+          const inWorkspace = p.split("/").slice(3).join("/");
+          if (inWorkspace === removed || inWorkspace.startsWith(`${removed}/`)) entries.delete(p);
         }
       }),
     /**

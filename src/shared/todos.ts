@@ -503,3 +503,30 @@ export const parseTodoContext = (
     relPath: `${TODOS_DIR}/${tail}`,
   };
 };
+
+/** Tasks numbered from 1 across lists, in listing order: the numbers `panqe todos ls` prints. */
+export const numberedTasks = (lists: readonly TodoList[]) =>
+  lists.flatMap((list) =>
+    list.tasks.map((task) => ({ list: list.name, task: task.name, done: task.done })),
+  );
+
+/** The task `panqe todos rm <index>` names, if any. */
+export const todoAtIndex = (lists: readonly TodoList[], index: number) =>
+  Number.isInteger(index) && index >= 1 ? numberedTasks(lists)[index - 1] : undefined;
+
+/** `panqe todos ls` output: each list, then its tasks with their numbers and checkboxes. */
+export const formatTodoListing = (lists: readonly TodoList[]): string => {
+  const width = String(numberedTasks(lists).length).length;
+  let n = 0;
+  const lines: string[] = [];
+  for (const list of lists) {
+    const done = list.tasks.filter((t) => t.done).length;
+    lines.push(list.tasks.length ? `${list.name} (${done}/${list.tasks.length})` : list.name);
+    if (list.tasks.length === 0) lines.push(`  ${" ".repeat(width)}  (no tasks)`);
+    for (const task of list.tasks) {
+      n += 1;
+      lines.push(`  ${String(n).padStart(width)}  [${task.done ? "x" : " "}] ${task.name}`);
+    }
+  }
+  return lines.join("\n");
+};

@@ -54,7 +54,7 @@ export default {
   app: {
     name: appCheck ? "panqe-check" : "panqe",
     identifier: appCheck ? `dev.pk.panqe.check.${checkId}` : "dev.pk.panqe",
-    version: "0.7.4",
+    version: "0.8.0",
   },
   build: {
     mainProcess: "bun",
@@ -76,6 +76,10 @@ export default {
     copy: {
       "src/mainview/index.html": `${view}/index.html`,
       "src/mainview/index.css": `${view}/index.css`,
+      // The `panqe` command: run as is by the bundled Bun (src/bun/cli-server.ts writes its shim).
+      "src/cli/panqe.ts": "cli/panqe.ts",
+      // TypeScript 7's native compiler, run as the editor's language server (src/bun/lsp.ts), and its lib .d.ts files.
+      "node_modules/@typescript/typescript-darwin-arm64/lib": "typescript",
       "assets/fonts/OFL.txt": `${view}/fonts/OFL.txt`,
       ...Object.fromEntries(
         fonts.map((style) => [

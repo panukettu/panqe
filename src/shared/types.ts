@@ -314,6 +314,25 @@ export type MenuAction =
   | "zoom-reset"
   | "check-updates";
 
+/** A `panqe` command the window carries out (see src/cli/panqe.ts). */
+export type CliAction =
+  | { action: "workspace"; kind: Workspace; provider?: CloudProvider }
+  | { action: "open"; kind: Workspace; provider?: CloudProvider; relativePath: string }
+  | { action: "todos"; kind: Workspace; provider?: CloudProvider }
+  /** Save these files if they have unsaved edits (before the command changes them). */
+  | { action: "flush"; paths: string[] };
+
+/** Files changed outside the window (the `panqe` command): `removed` are full paths (and everything under them). */
+export type WorkspaceChange = {
+  kind: Workspace;
+  provider?: CloudProvider;
+  /** Full path of that workspace's root. */
+  root: string;
+  removed: string[];
+  /** A file whose content changed meanwhile (a todo list's `<list>.md`). */
+  updated?: { path: string; content: string };
+};
+
 export type RunnableBlockInput = {
   code: string;
   ext: string;
@@ -522,10 +541,16 @@ export type AppRPC = {
       stopRun: {};
       /** Hide the window (same as global toggle hotkey) when `file.close` is pressed on scratch. */
       hideWindow: {};
+      /** A JSON-RPC message for the TypeScript language server (src/bun/lsp.ts). */
+      lspSend: { message: string };
     };
   }>;
   webview: RPCSchema<{
-    requests: { prepareClose: { params: {}; response: boolean } };
+    requests: {
+      prepareClose: { params: {}; response: boolean };
+      /** Carry out a `panqe` command; `error` says why it couldn't be. */
+      cli: { params: CliAction; response: { error?: string } };
+    };
     messages: {
       /** App menu "Settings…": switch between settings.json and the scratch file. */
       toggleSettings: {};
@@ -539,6 +564,12 @@ export type AppRPC = {
       snips: SnipsState;
       /** The cloud button's state changed. */
       cloud: CloudState;
+      /** The `panqe` command removed or created files: refresh lists, drop removed buffers. */
+      workspaceChanged: WorkspaceChange;
+      /** A JSON-RPC message from the TypeScript language server. */
+      lspMessage: { message: string };
+      /** The language server stopped: start a new client (the server restarts on its first message). */
+      lspExit: { reason: string };
       /** See `CloudChange`: reload it if there are no unsaved edits, else say so. */
       cloudChanged: CloudChange;
       runOutput: RunOutput;
@@ -603,6 +634,9 @@ export type DriveFile = {
   modifiedTime?: string;
 };
 
+/** A file or folder in a workspace listing. */
+export type DirEntry = { name: string; dir: boolean };
+
 /** A plain file in Drive opened as a cloud scratch file. */
 export type CloudFile = { id: string; mimeType: string; path: string; lastModifiedMs?: number };
 
@@ -629,6 +663,10 @@ export type Drive = {
     newRelDir: string,
     primaryFileRename?: { oldName: string; newName: string },
   ) => Promise<void>;
+  /** Files and folders directly inside `<workingDirectory>/<relDir>` ("" for the root), folders first. */
+  listDir?: (workingDirectory: string, relDir: string) => Promise<DirEntry[]>;
+  /** Create the folder `<workingDirectory>/<relDir>` (and missing parents). */
+  mkdir?: (workingDirectory: string, relDir: string) => Promise<void>;
   /** Delete a file or folder/prefix at `relPath` under `workingDirectory`. */
   deletePath?: (workingDirectory: string, relPath: string, recursive: boolean) => Promise<void>;
   /** The content's md5, "" for an empty file without one. Throws when the file is in the trash. */

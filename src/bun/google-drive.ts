@@ -1,5 +1,12 @@
 import { cloudFolders, cloudPath } from "../shared/cloud";
-import type { AccessTokens, CloudFile, CloudLocation, Drive, DriveFile } from "../shared/types";
+import type {
+  AccessTokens,
+  CloudFile,
+  CloudLocation,
+  DirEntry,
+  Drive,
+  DriveFile,
+} from "../shared/types";
 
 const FILES = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
@@ -277,6 +284,27 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
           });
         }
       }
+    },
+
+    listDir: async (workingDirectory: string, relDir: string): Promise<DirEntry[]> => {
+      const parent = await findFolder([...cloudFolders(workingDirectory), ...cloudFolders(relDir)]);
+      if (!parent) return [];
+      const found = await search(`${quote(parent)} in parents`);
+      const dirs = new Set<string>();
+      const files = new Set<string>();
+      for (const item of found) {
+        if (item.mimeType === FOLDER) dirs.add(item.name);
+        else if (!item.mimeType.startsWith(GOOGLE_TYPES)) files.add(item.name);
+      }
+      const sorted = (names: Set<string>) => [...names].sort((a, b) => a.localeCompare(b));
+      return [
+        ...sorted(dirs).map((name) => ({ name, dir: true })),
+        ...sorted(files).map((name) => ({ name, dir: false })),
+      ];
+    },
+
+    mkdir: async (workingDirectory: string, relDir: string): Promise<void> => {
+      await folder([...cloudFolders(workingDirectory), ...cloudFolders(relDir)]);
     },
 
     deletePath: async (

@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { cloudFolders, cloudPath, fileName } from "../shared/cloud";
-import type { CloudFile, CloudLocation, Drive, R2Config } from "../shared/types";
+import type { CloudFile, CloudLocation, DirEntry, Drive, R2Config } from "../shared/types";
 
 const REGION = "auto";
 const SERVICE = "s3";
@@ -118,6 +118,8 @@ const parseLastModified = (value: string | null): number | undefined => {
 
 type ListResult = {
   items: { key: string; modifiedMs: number }[];
+  /** Folder-like key prefixes when listing with a delimiter. */
+  prefixes: string[];
   nextToken?: string;
 };
 
@@ -130,9 +132,14 @@ const parseListXml = (xml: string): ListResult => {
     const modified = tag(block, "LastModified");
     items.push({ key, modifiedMs: modified ? Date.parse(modified) || 0 : 0 });
   }
+  const prefixes: string[] = [];
+  for (const match of xml.matchAll(/<CommonPrefixes>([\s\S]*?)<\/CommonPrefixes>/g)) {
+    const prefix = tag(match[1] ?? "", "Prefix");
+    if (prefix) prefixes.push(prefix);
+  }
   const truncated = tag(xml, "IsTruncated") === "true";
   const nextToken = truncated ? tag(xml, "NextContinuationToken") : undefined;
-  return { items, nextToken };
+  return { items, prefixes, nextToken };
 };
 
 /** Cloudflare R2 over S3-compatible REST (SigV4): the calls a cloud scratch file needs. */
@@ -436,6 +443,42 @@ export const createR2 = (
         }),
       );
       await Promise.all(sourceKeys.map((oldKey) => checked("DELETE", objectUrl(oldKey))));
+    },
+
+    listDir: async (workingDirectory: string, relDir: string): Promise<DirEntry[]> => {
+      const folders = [...cloudFolders(workingDirectory), ...cloudFolders(relDir)];
+      const prefix = folders.length ? `${folders.join("/")}/` : "";
+      const dirs = new Set<string>();
+      const files = new Set<string>();
+      let token: string | undefined;
+      do {
+        const url = new URL(`${base}${bucketPath}`);
+        url.searchParams.set("list-type", "2");
+        url.searchParams.set("delimiter", "/");
+        if (prefix) url.searchParams.set("prefix", prefix);
+        if (token) url.searchParams.set("continuation-token", token);
+        const page = parseListXml(await (await checked("GET", url)).text());
+        for (const p of page.prefixes) {
+          const name = p.slice(prefix.length).replace(/\/$/, "");
+          if (name) dirs.add(name);
+        }
+        for (const item of page.items) {
+          const name = item.key.slice(prefix.length);
+          if (name && !name.includes("/")) files.add(name);
+        }
+        token = page.nextToken;
+      } while (token);
+      const sorted = (names: Set<string>) => [...names].sort((a, b) => a.localeCompare(b));
+      return [
+        ...sorted(dirs).map((name) => ({ name, dir: true })),
+        ...sorted(files).map((name) => ({ name, dir: false })),
+      ];
+    },
+
+    mkdir: async (workingDirectory: string, relDir: string): Promise<void> => {
+      // R2 has no folders: an empty "<dir>/" object keeps an empty one listed.
+      const key = [...cloudFolders(workingDirectory), ...cloudFolders(relDir)].join("/");
+      await checked("PUT", objectUrl(`${key}/`));
     },
 
     deletePath: async (

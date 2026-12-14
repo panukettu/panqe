@@ -163,4 +163,28 @@ describe("cloud files", () => {
     });
     expect(await files.save(renamed.path, "next edit", false)).toBe(true);
   });
+  test("deletePath forgets only the removed path and what is below it", async () => {
+    const drive: Drive = {
+      open: async (at) => ({
+        id: at.defaultFilename,
+        mimeType: "text/markdown",
+        path: `/cloud/gdrive/${at.workingDirectory}/${at.defaultFilename}`,
+      }),
+      md5: async () => "m1",
+      download: async () => "text",
+      upload: async () => "m2",
+      deletePath: async () => {},
+    };
+    const files = createCloudFiles(drive, () => {});
+    const at = (workingDirectory: string, defaultFilename: string) =>
+      files.open({ provider: "gdrive", workingDirectory, defaultFilename });
+    await at("panqe", "notes.md");
+    await at("panqe/sub", "notes.md");
+    await at("panqe/dir", "a.md");
+    await files.deletePath("panqe", "notes.md", false);
+    await files.deletePath("panqe", "dir", true);
+    await expect(files.save("/cloud/gdrive/panqe/notes.md", "x", false)).rejects.toThrow();
+    await expect(files.save("/cloud/gdrive/panqe/dir/a.md", "x", false)).rejects.toThrow();
+    expect(await files.save("/cloud/gdrive/panqe/sub/notes.md", "x", false)).toBe(true);
+  });
 });

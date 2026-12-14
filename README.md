@@ -35,6 +35,8 @@ Scripts also run without `run` (`hutch dev`, `hutch release`) unless the name is
 src/
 ├── bun/
 │   ├── index.ts         # main process: window, app menu (Cmd+, = settings), RPC handlers
+│   ├── cli-server.ts    # unix socket for the `panqe` command + the ~/.local/bin/panqe shim
+│   ├── lsp.ts           # spawns TypeScript's native `tsc --lsp`, frames its JSON-RPC
 │   ├── cloud.ts         # cloud scratch files: open/save/poll, checksum conflict checks before upload
 │   ├── google-auth.ts   # Google sign-in (browser + loopback, PKCE), refresh token in the Keychain
 │   ├── google-drive.ts  # Drive v3 REST: folder path → file, md5, download, upload
@@ -46,6 +48,7 @@ src/
 │   ├── frame-rate.ts    # lifts WebKit's near-60fps cap on the WKWebView (fullFrameRate setting)
 │   ├── objc.ts          # minimal Objective-C runtime over bun:ffi (typed objc_msgSend, main-thread calls)
 │   └── store.ts         # settings.json merged over the defaults + open/create the scratch file
+├── cli/panqe.ts         # the `panqe` command (standalone; run by the app's Bun)
 ├── mainview/            # webview UI, served as views://mainview/
 │   ├── index.html       # page shell
 │   ├── index.css        # Erisevka @font-face, cog button, settings error line
@@ -56,6 +59,7 @@ src/
 │   ├── palette.tsx      # quick file switcher & creator (Cmd+P)
 │   ├── theme-palette.tsx # live-preview theme switcher (Opt+Cmd+T)
 │   ├── rpc.ts           # Electroview RPC
+│   ├── lsp.ts           # @codemirror/lsp-client over RPC: hover types, completions, signature help
 │   ├── saver.ts         # saving: autosave (autoSave/autoSaveDelay), Cmd+S, unsaved-edits state
 │   ├── output.tsx       # run/check output panel: streamed stdout/stderr, stop, exit code
 │   └── themes/          # the 25 overload VS Code themes (JSON, MIT); loader.ts loads them on demand and codemirror.ts compiles them
@@ -105,6 +109,30 @@ It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc
 - **Text that runs:** the editor's, unsaved edits included. A local file without unsaved edits runs as is, from its folder. With unsaved edits (or a Markdown fenced block), a hidden copy runs next to it (`.name.panqe-run-N-<unique-id>.<ext>`, deleted afterwards), so relative imports and `node_modules` resolve the same. Cloud files run from a temp folder.
 - **Environment:** the app's own, which is not your shell's PATH. Output past 2 MB isn't shown.
 - **`runOnSave`:** `true` runs the file (or active/sole runnable Markdown code block) after each save, autosaves included. `"outputOpen"` does so only while the output panel is open. Missing or `false` turns it off.
+
+## Command line (`panqe`)
+
+The stable app installs `~/.local/bin/panqe` at launch: a small shell script that runs `Contents/Resources/app/cli/panqe.ts` with the app's own Bun. Add `~/.local/bin` to `PATH` to use it. It won't overwrite a `panqe` that it didn't write. The command talks to the running app over a unix socket (`panqe.sock` in the app's data folder, mode 600). If the app isn't running, the command starts it first.
+
+```sh
+panqe                    # open panqe (or bring it to the front)
+panqe -o notes/today.md  # open a file, creating it if missing (like `nvim foo.txt`)
+panqe -t                 # open the todos view
+panqe -p r2              # switch the workspace: local, r2 or gdrive (gcloud works too)
+panqe ls [dir]           # list the workspace (folders first, with a trailing /)
+panqe mkdir <dir>        # create a folder
+panqe rm [-r] <path>     # remove a file (-r: a folder and everything in it)
+panqe todos ls           # list todo lists with numbered tasks
+panqe todos rm <index>   # remove the task numbered by `todos ls`
+```
+
+- **Workspace:** without `-p`, commands use the window's current workspace. With `-p`, `ls`/`rm`/`mkdir`/`todos` use that provider for that one command only; `-o`/`-t` and a bare `-p` also switch the window.
+- **Paths:** paths are relative to the workspace root. A path starting with `./`, `../` or `~`, or an absolute path, is a filesystem path. It must be inside the local workspace, and it picks the local workspace.
+- **Exit codes:** `2` for a usage error, `1` for any other failure.
+
+## TypeScript language server
+
+In `.ts`, `.tsx`, `.js` and `.jsx` files (local and cloud), hovering a name shows its inferred type and docs. Completions come from the language server, and signature help appears while typing call arguments. The server is TypeScript 7's native `tsc --lsp`, which ships inside the app (`Contents/Resources/app/typescript`). It starts the first time such a file is opened, in about 10 ms. Local files resolve their own `tsconfig.json` and `node_modules`. `PANQE_LSP_LOG=1` logs the server traffic to stdout.
 
 ## Scratchbook & prompt templating
 

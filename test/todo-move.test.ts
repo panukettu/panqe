@@ -6,7 +6,10 @@ import {
   createLocalTodoFile,
   createLocalTodoList,
   createLocalTodoTask,
+  listLocalDir,
+  makeLocalDir,
   readLocalTree,
+  removeLocalPath,
   writeLocalFiles,
 } from "../src/bun/store";
 
@@ -47,5 +50,36 @@ describe("local todo tree copy", () => {
 
   test("refuses paths outside the workspace", async () => {
     await expect(writeLocalFiles(dst, "/home", new Map([["../escape.md", "x"]]))).rejects.toThrow();
+  });
+});
+
+describe("local workspace folders", () => {
+  let ws: string;
+  beforeEach(async () => {
+    ws = await mkdtemp(join(tmpdir(), "panqe-ws-"));
+  });
+  afterEach(async () => {
+    await rm(ws, { recursive: true, force: true });
+  });
+
+  test("ls, mkdir and rm", async () => {
+    await Bun.write(join(ws, "b.md"), "b");
+    await Bun.write(join(ws, "a.ts"), "a");
+    await Bun.write(join(ws, ".hidden"), "h");
+    await makeLocalDir(ws, "/home", "notes/deep");
+    await expect(makeLocalDir(ws, "/home", "notes")).rejects.toThrow("already exists");
+    expect(await listLocalDir(ws, "/home", "")).toEqual([
+      { name: "notes", dir: true },
+      { name: "a.ts", dir: false },
+      { name: "b.md", dir: false },
+    ]);
+    expect(await listLocalDir(ws, "/home", "notes")).toEqual([{ name: "deep", dir: true }]);
+
+    await removeLocalPath(ws, "/home", "a.ts", false);
+    await expect(removeLocalPath(ws, "/home", "a.ts", false)).rejects.toThrow("doesn't exist");
+    await expect(removeLocalPath(ws, "/home", "notes", false)).rejects.toThrow("rm -r");
+    await removeLocalPath(ws, "/home", "notes", true);
+    await expect(removeLocalPath(ws, "/home", "../x", true)).rejects.toThrow();
+    expect(await listLocalDir(ws, "/home", "")).toEqual([{ name: "b.md", dir: false }]);
   });
 });

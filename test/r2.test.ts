@@ -217,4 +217,32 @@ describe("cloudflare r2", () => {
     expect(batch?.get("b.md")).toBe("content-b");
     expect(batch?.has("nope.md")).toBe(false);
   });
+
+  test("listDir lists folders (common prefixes) and files under a folder; mkdir writes a folder marker", async () => {
+    const { r2, calls } = setup((call) => {
+      if (call.method === "PUT") return new Response(null, { status: 200 });
+      return new Response(
+        `<ListBucketResult><IsTruncated>false</IsTruncated>
+        <Contents><Key>panqe/sub/notes/b.md</Key><LastModified>2026-11-28T00:00:00Z</LastModified></Contents>
+        <Contents><Key>panqe/sub/notes/a.md</Key><LastModified>2026-11-28T00:00:00Z</LastModified></Contents>
+        <Contents><Key>panqe/sub/notes/</Key><LastModified>2026-11-28T00:00:00Z</LastModified></Contents>
+        <CommonPrefixes><Prefix>panqe/sub/notes/z/</Prefix></CommonPrefixes>
+        <CommonPrefixes><Prefix>panqe/sub/notes/empty/</Prefix></CommonPrefixes>
+        </ListBucketResult>`,
+        { status: 200 },
+      );
+    });
+    expect(await r2.listDir!("/panqe/sub/", "notes")).toEqual([
+      { name: "empty", dir: true },
+      { name: "z", dir: true },
+      { name: "a.md", dir: false },
+      { name: "b.md", dir: false },
+    ]);
+    expect(calls[0]!.url.searchParams.get("prefix")).toBe("panqe/sub/notes/");
+    expect(calls[0]!.url.searchParams.get("delimiter")).toBe("/");
+
+    await r2.mkdir!("/panqe/sub/", "notes/new");
+    expect(calls[1]!.method).toBe("PUT");
+    expect(calls[1]!.url.pathname).toBe("/my-bucket/panqe/sub/notes/new/");
+  });
 });

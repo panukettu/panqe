@@ -672,6 +672,8 @@ export type ScratchEditor = {
   setSnips: (snips: SnipsMap) => void;
   /** Switch the editor and app colours to another theme. */
   setTheme: (theme: ThemeId) => void;
+  /** Re-attach the shown file to the language server (after it restarted). */
+  refreshLanguageServer: () => void;
 };
 
 export type EditorEvents = {
@@ -682,6 +684,8 @@ export type EditorEvents = {
   formatError?: (message: string) => void;
   jumpStatus?: (status: JumpStatus | null) => void;
   openLink?: (url: string) => void;
+  /** Language server support for a file (src/mainview/lsp.ts); none when absent. */
+  languageServer?: (path: string, kind?: DocKind) => Extension;
 };
 
 const redrawHoveredLink = StateEffect.define<null>();
@@ -1084,6 +1088,9 @@ export const createEditor = async (
   const schemaSlot = new Compartment();
   const placeholderSlot = new Compartment();
   const keymapSlot = new Compartment();
+  const lspSlot = new Compartment();
+  const lspExt = (filePath: string, kind?: DocKind): Extension =>
+    on.languageServer?.(filePath, kind) ?? [];
 
   const runFormatJson = () => {
     const result = formatJsonInView(view, options.insertSpaces ? options.tabSize : "\t");
@@ -1273,6 +1280,7 @@ export const createEditor = async (
       themeSlot.of(currentThemeExt),
       optionSlot.of(optionExtensions(options)),
       lockSlot.of(lockExtension(locked)),
+      lspSlot.of(lspExt(filePath, kind)),
     ];
   };
 
@@ -1311,13 +1319,14 @@ export const createEditor = async (
   void document.fonts.ready.then(() => view.requestMeasure());
 
   /** A stored state brought up to the current settings, before it is shown. */
-  const withSettings = (state: EditorState) => {
+  const withSettings = (state: EditorState, filePath: string, kind?: DocKind) => {
     const effects = (
       [
         [keymapSlot, currentKeymapExt],
         [themeSlot, currentThemeExt],
         [optionSlot, optionExtensions(options)],
         [lockSlot, lockExtension(locked)],
+        [lspSlot, lspExt(filePath, kind)],
       ] as const
     )
       .filter(([slot, extension]) => slot.get(state) !== extension)
@@ -1354,7 +1363,7 @@ export const createEditor = async (
     docKind = nextKind;
     view.setState(
       state
-        ? withSettings(state)
+        ? withSettings(state, nextPath, nextKind)
         : EditorState.create({ doc: content, extensions: extensionsFor(nextPath, nextKind) }),
     );
     // setState keeps the scroller where the previous file had it.
@@ -1399,7 +1408,9 @@ export const createEditor = async (
       if (oldLang === "json" || newLang === "json") {
         effects.push(schemaSlot.reconfigure(schemaExt(newPath, newLang, docKind)));
       }
-      if (effects.length) view.dispatch({ effects });
+      // The language server knows files by path.
+      effects.push(lspSlot.reconfigure(lspExt(newPath, docKind)));
+      view.dispatch({ effects });
       return;
     }
     const savedState = states.get(oldPath);
@@ -1540,6 +1551,9 @@ export const createEditor = async (
         .catch(() => {
           if (seq === themeLoadSeq) theme = appliedTheme;
         });
+    },
+    refreshLanguageServer: () => {
+      view.dispatch({ effects: lspSlot.reconfigure(lspExt(path, docKind)) });
     },
     dispose: () => {
       view.destroy();

@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import Electrobun, {
   ApplicationMenu,
   BrowserView,
@@ -15,6 +15,7 @@ import {
   cloudLabel,
   cloudPath,
   cloudProviderFromPath,
+  cloudShortLabel,
   fileName,
   isCloudPath,
 } from "../shared/cloud";
@@ -23,6 +24,7 @@ import { seedSnips, SNIPS_FILENAME, type SnipsState } from "../shared/snips";
 import {
   addSubtodoInMarkdown,
   addTodoCheckboxInMarkdown,
+  formatTodoListing,
   isValidRelativePath,
   isValidTodoSegment,
   parseTaskSubtodos,
@@ -31,6 +33,7 @@ import {
   removeTodoCheckboxInMarkdown,
   renameTodoCheckboxInMarkdown,
   todoFileRelPath,
+  todoAtIndex,
   todoListMainRelPath,
   TODOS_DIR,
   todoTaskMainRelPath,
@@ -49,9 +52,13 @@ import type {
   Opened,
   Settings,
   SettingsState,
+  TodoList,
   Workspace,
 } from "../shared/types";
+import type { CliProvider, CliRequest, CliResponse } from "../cli/panqe";
 import { checkCode } from "./checker";
+import { cliShim, cliSocketPath, installCliShim, startCliServer } from "./cli-server";
+import { createLanguageServer, findTsServer } from "./lsp";
 import { dialogs } from "./dialogs";
 import { createCloseGuard } from "./close-guard";
 import { createCloudFiles } from "./cloud";
@@ -81,9 +88,11 @@ import {
   deleteLocalTodoPath,
   expandHome,
   keybindingsPath,
+  listLocalDir,
   listLocalFiles,
   listLocalTodos,
   localRelativePath,
+  makeLocalDir,
   openDoc,
   openKeybindingsFile,
   openSettingsFile,
@@ -91,6 +100,7 @@ import {
   readKeybindings,
   readLocalTree,
   readSettings,
+  removeLocalPath,
   renameLocalFile,
   renameLocalTodoList,
   renameLocalTodoTask,
@@ -325,6 +335,21 @@ const runner = createRunner({
 });
 // A run outlives nothing: quitting stops it.
 process.on("exit", () => runner.stop());
+
+/** PANQE_LSP_LOG=1 prints language server traffic (debugging). */
+const logLsp = process.env["PANQE_LSP_LOG"] === "1";
+const languageServer = createLanguageServer({
+  binary: () => findTsServer(process.execPath, process.cwd()),
+  onMessage: (text) => {
+    if (logLsp) console.log(`lsp <- ${text.slice(0, 300)}`);
+    rpc.send.lspMessage({ message: text });
+  },
+  onExit: (reason) => {
+    console.error(reason);
+    if (webviewReady) rpc.send.lspExit({ reason });
+  },
+});
+process.on("exit", () => languageServer.stop());
 
 /** The browser sign-in in progress; a second click on the cloud starts over. */
 let signingIn: AbortController | undefined;
@@ -619,7 +644,127 @@ const todoTreeStore = async (settings: Settings, kind: Workspace, provider?: Clo
   };
 };
 
+/** Every todo list in a workspace, with tasks' done states and sub-todos. */
+const listTodosIn = async (
+  settings: Settings,
+  kind: Workspace,
+  provider?: CloudProvider,
+): Promise<TodoList[]> => {
+  if (kind === "cloud") {
+    const activeProvider =
+      provider ??
+      (last.cloud ? cloudProviderFromPath(last.cloud) : undefined) ??
+      settings.cloud?.provider;
+    const location = resolveCloudLocation(settings, activeProvider);
+    if (!location) return [];
+    await syncProviders();
+    const store = cloudFilesFor(location.provider);
+    if (!store) return [];
+    const relPaths = await withCloud(() => store.listTree(location.workingDirectory, TODOS_DIR));
+    const prelim = parseTodoTree(relPaths);
+    const doneByList = new Map<string, Map<string, boolean>>();
+    const subtasksByTask = new Map<string, TodoSubItem[]>();
+    const mainRels = prelim
+      .map((list) => ({ name: list.name, rel: todoListMainRelPath(list.name) }))
+      .filter((entry) => prelim.find((l) => l.name === entry.name)?.files.includes(entry.rel));
+    const taskMainRels = prelim.flatMap((list) =>
+      list.tasks
+        .filter((task) => /\.mdx?$/i.test(task.mainFile) && task.files.includes(task.mainFile))
+        .map((task) => task.mainFile),
+    );
+    const allToRead = [...new Set([...mainRels.map((e) => e.rel), ...taskMainRels])];
+    if (allToRead.length > 0) {
+      const batch = await withCloud(() => store.readMany(location.workingDirectory, allToRead));
+      for (const entry of mainRels) {
+        const content = batch.get(entry.rel);
+        if (content !== undefined) {
+          doneByList.set(entry.name, parseTodoChecklist(content));
+        }
+      }
+      for (const rel of taskMainRels) {
+        const content = batch.get(rel);
+        if (content !== undefined) {
+          subtasksByTask.set(rel, parseTaskSubtodos(content));
+        }
+      }
+    }
+    return parseTodoTree(relPaths, [], [], doneByList, subtasksByTask);
+  }
+  return listLocalTodos(settings.local.workingDirectory, home);
+};
+
+/**
+ * Delete a todo list, task, or file (`cleanRel`, validated under todos/). A
+ * deleted task also leaves its list's `<list>.md` checkbox; that file's new
+ * path and content come back so open editors can follow.
+ */
+const removeTodoPathIn = async (
+  settings: Settings,
+  kind: Workspace,
+  provider: CloudProvider | undefined,
+  cleanRel: string,
+  recursive: boolean,
+): Promise<{ deleted: true; listMainPath?: string; listMainContent?: string }> => {
+  if (kind === "cloud") {
+    const { location, store } = await getCloudStoreForTodo(settings, provider);
+    await withCloud(() => store.deletePath(location.workingDirectory, cleanRel, recursive));
+    let listMainPath: string | undefined;
+    let listMainContent: string | undefined;
+    const parts = cleanRel.split("/");
+    if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
+      try {
+        const listMainOpened = await withCloud(() =>
+          store.open(cloudLocationForRelPath(location, todoListMainRelPath(parts[1]!))),
+        );
+        const updatedListMd = removeTodoCheckboxInMarkdown(listMainOpened.doc.content, parts[2]!);
+        if (updatedListMd !== listMainOpened.doc.content) {
+          await withCloud(() => store.save(listMainOpened.doc.path, updatedListMd, true));
+        }
+        listMainPath = listMainOpened.doc.path;
+        listMainContent = updatedListMd;
+      } catch {
+        // Ignore if list markdown doesn't exist.
+      }
+    }
+    const root = cloudWorkspaceRoot(location.provider, location.workingDirectory);
+    purgePathPrefix(`${root}/${cleanRel}`, "cloud");
+    return {
+      deleted: true,
+      ...(listMainPath && { listMainPath }),
+      ...(listMainContent !== undefined && { listMainContent }),
+    };
+  }
+  const target = localRelativePath(settings.local.workingDirectory, home, cleanRel);
+  await deleteLocalTodoPath(settings.local.workingDirectory, home, cleanRel, recursive);
+  purgePathPrefix(target, "local");
+  let listMainPath: string | undefined;
+  let listMainContent: string | undefined;
+  const parts = cleanRel.split("/");
+  if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
+    listMainPath = localRelativePath(
+      settings.local.workingDirectory,
+      home,
+      todoListMainRelPath(parts[1]!),
+    );
+    listMainContent = await Bun.file(listMainPath)
+      .text()
+      .catch(() => undefined);
+  }
+  return {
+    deleted: true,
+    ...(listMainPath && { listMainPath }),
+    ...(listMainContent !== undefined && { listMainContent }),
+  };
+};
+
 let webviewReady = false;
+let markWebviewReady: () => void = () => {};
+/** Resolves once the page asked for its first file: the window can take commands. */
+const webviewReadyNow = new Promise<void>((done) => {
+  markWebviewReady = done;
+});
+/** The workspace the window last opened a file in: `panqe` commands act on it. */
+let activeWorkspace: { kind: Workspace; provider?: CloudProvider } = { kind: "local" };
 let inFlightSaves = 0;
 let activeClosePrompts = 0;
 let lastCloseActivity = 0;
@@ -669,58 +814,9 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         }
         return { files: await listLocalFiles(now.settings.local.workingDirectory, home) };
       },
-      listTodos: async ({ kind, provider }) => {
-        const now = await loadState();
-        if (kind === "cloud") {
-          const activeProvider =
-            provider ??
-            (last.cloud ? cloudProviderFromPath(last.cloud) : undefined) ??
-            now.settings.cloud?.provider;
-          const location = resolveCloudLocation(now.settings, activeProvider);
-          if (!location) return { lists: [] };
-          await syncProviders();
-          const store = cloudFilesFor(location.provider);
-          if (!store) return { lists: [] };
-          const relPaths = await withCloud(() =>
-            store.listTree(location.workingDirectory, TODOS_DIR),
-          );
-          const prelim = parseTodoTree(relPaths);
-          const doneByList = new Map<string, Map<string, boolean>>();
-          const subtasksByTask = new Map<string, TodoSubItem[]>();
-          const mainRels = prelim
-            .map((list) => ({ name: list.name, rel: todoListMainRelPath(list.name) }))
-            .filter((entry) =>
-              prelim.find((l) => l.name === entry.name)?.files.includes(entry.rel),
-            );
-          const taskMainRels = prelim.flatMap((list) =>
-            list.tasks
-              .filter(
-                (task) => /\.mdx?$/i.test(task.mainFile) && task.files.includes(task.mainFile),
-              )
-              .map((task) => task.mainFile),
-          );
-          const allToRead = [...new Set([...mainRels.map((e) => e.rel), ...taskMainRels])];
-          if (allToRead.length > 0) {
-            const batch = await withCloud(() =>
-              store.readMany(location.workingDirectory, allToRead),
-            );
-            for (const entry of mainRels) {
-              const content = batch.get(entry.rel);
-              if (content !== undefined) {
-                doneByList.set(entry.name, parseTodoChecklist(content));
-              }
-            }
-            for (const rel of taskMainRels) {
-              const content = batch.get(rel);
-              if (content !== undefined) {
-                subtasksByTask.set(rel, parseTaskSubtodos(content));
-              }
-            }
-          }
-          return { lists: parseTodoTree(relPaths, [], [], doneByList, subtasksByTask) };
-        }
-        return { lists: await listLocalTodos(now.settings.local.workingDirectory, home) };
-      },
+      listTodos: async ({ kind, provider }) => ({
+        lists: await listTodosIn((await loadState()).settings, kind, provider),
+      }),
       createTodoList: async ({ kind, provider, name }) => {
         const clean = name.trim();
         if (!isValidTodoSegment(clean)) {
@@ -960,60 +1056,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         }
         const confirmed = await dialogs.confirmDelete(label, cleanRel);
         if (!confirmed) return { deleted: false };
-        const now = await loadState();
-        if (kind === "cloud") {
-          const { location, store } = await getCloudStoreForTodo(now.settings, provider);
-          await withCloud(() => store.deletePath(location.workingDirectory, cleanRel, recursive));
-          let listMainPath: string | undefined;
-          let listMainContent: string | undefined;
-          const parts = cleanRel.split("/");
-          if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
-            try {
-              const listMainOpened = await withCloud(() =>
-                store.open(cloudLocationForRelPath(location, todoListMainRelPath(parts[1]!))),
-              );
-              const updatedListMd = removeTodoCheckboxInMarkdown(
-                listMainOpened.doc.content,
-                parts[2]!,
-              );
-              if (updatedListMd !== listMainOpened.doc.content) {
-                await withCloud(() => store.save(listMainOpened.doc.path, updatedListMd, true));
-              }
-              listMainPath = listMainOpened.doc.path;
-              listMainContent = updatedListMd;
-            } catch {
-              // Ignore if list markdown doesn't exist.
-            }
-          }
-          const root = cloudWorkspaceRoot(location.provider, location.workingDirectory);
-          purgePathPrefix(`${root}/${cleanRel}`, "cloud");
-          return {
-            deleted: true,
-            ...(listMainPath && { listMainPath }),
-            ...(listMainContent !== undefined && { listMainContent }),
-          };
-        }
-        const target = localRelativePath(now.settings.local.workingDirectory, home, cleanRel);
-        await deleteLocalTodoPath(now.settings.local.workingDirectory, home, cleanRel, recursive);
-        purgePathPrefix(target, "local");
-        let listMainPath: string | undefined;
-        let listMainContent: string | undefined;
-        const parts = cleanRel.split("/");
-        if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
-          listMainPath = localRelativePath(
-            now.settings.local.workingDirectory,
-            home,
-            todoListMainRelPath(parts[1]!),
-          );
-          listMainContent = await Bun.file(listMainPath)
-            .text()
-            .catch(() => undefined);
-        }
-        return {
-          deleted: true,
-          ...(listMainPath && { listMainPath }),
-          ...(listMainContent !== undefined && { listMainContent }),
-        };
+        return removeTodoPathIn((await loadState()).settings, kind, provider, cleanRel, recursive);
       },
       toggleTodoDone: async ({ kind, provider, listName, taskName, done: explicitDone }) => {
         const cleanList = listName.trim();
@@ -1147,6 +1190,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       },
       open: async ({ kind, keep, filename, relativePath, provider }) => {
         webviewReady = true;
+        markWebviewReady();
         const now = await loadState();
         const kb = await loadKeybindings();
         if (!snipsState) snipsState = await loadLocalSnipsOnly(now.settings);
@@ -1209,7 +1253,13 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         }
         current = { path: opened.doc.path, kind: opened.doc.kind };
         openedDocuments.set(current.path, current);
-        if (current.kind === "local" || current.kind === "cloud") last[current.kind] = current.path;
+        if (current.kind === "local" || current.kind === "cloud") {
+          last[current.kind] = current.path;
+          activeWorkspace =
+            current.kind === "cloud"
+              ? { kind: "cloud", provider: cloudProviderFromPath(current.path) }
+              : { kind: "local" };
+        }
         setTitle();
         return {
           ...opened,
@@ -1384,6 +1434,14 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       stopRun: () => runner.stop(),
       hideWindow: () => {
         hideWindow();
+      },
+      lspSend: ({ message: text }) => {
+        if (logLsp) console.log(`lsp -> ${text.slice(0, 300)}`);
+        try {
+          languageServer.send(text);
+        } catch (error) {
+          console.error(`language server: ${message(error)}`);
+        }
       },
     },
   },
@@ -1636,6 +1694,294 @@ Electrobun.events.on("before-quit", (event: QuitEvent) => {
 Electrobun.events.on("will-close", (event: CloseEvent) => {
   if (event.data.id === win.id) event.response = { allow: closeGuard.request() };
 });
+
+// The `panqe` command line (src/cli/panqe.ts) talks to this process over a unix socket.
+
+type CliTarget = { kind: Workspace; provider?: CloudProvider };
+
+const cliTarget = (provider?: CliProvider): CliTarget =>
+  provider === undefined
+    ? activeWorkspace
+    : provider === "local"
+      ? { kind: "local" }
+      : { kind: "cloud", provider };
+
+const targetLabel = (target: CliTarget) =>
+  target.kind === "cloud" ? cloudShortLabel(target.provider) : "local";
+
+/** `path` with symlinks resolved (e.g. /tmp -> /private/tmp), also when its tail doesn't exist yet. */
+const realPath = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(realPath(parent), basename(path));
+  }
+};
+
+const outside = (rel: string) => rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+
+/**
+ * A command's path as a workspace-relative one ("" for the root). `~`, `./`,
+ * `../` and absolute paths are filesystem paths: they must be inside the local
+ * workspace, and pick it unless a cloud provider was asked for. Local paths
+ * mustn't lead outside the workspace through symlinks either: `follow: false`
+ * (rm) checks only the folders on the way, as the entry itself is what's acted on.
+ */
+const cliPath = (
+  input: string,
+  cwd: string,
+  target: CliTarget,
+  explicitProvider: boolean,
+  settings: Settings,
+  follow = true,
+): { rel: string; target: CliTarget } => {
+  let path = input;
+  if (path === "~" || path.startsWith("~/")) path = join(home, path.slice(1));
+  else if (/^\.\.?(\/|$)/.test(path)) path = resolve(cwd, path);
+  const root = resolve(expandHome(settings.local.workingDirectory, home));
+  const realRoot = realPath(root);
+  let rel: string;
+  if (isAbsolute(path)) {
+    if (explicitProvider && target.kind === "cloud") {
+      throw new Error(`${input} is a local path, but you asked for ${targetLabel(target)}.`);
+    }
+    const abs = resolve(path);
+    const real = abs === dirname(abs) ? abs : join(realPath(dirname(abs)), basename(abs));
+    const fromRoot = relative(realRoot, real);
+    if (outside(fromRoot)) throw new Error(`${input} is outside the local workspace (${root}).`);
+    rel = fromRoot.split(sep).join("/");
+    target = { kind: "local" };
+  } else {
+    rel = path.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  }
+  // Workspace paths are trimmed elsewhere, so a padded name would name a different entry.
+  if (rel && (!isValidRelativePath(rel) || rel.split("/").some((seg) => seg !== seg.trim()))) {
+    throw new Error(`"${input}" isn't a usable workspace path.`);
+  }
+  if (target.kind === "local" && rel) {
+    const full = join(root, rel);
+    if (outside(relative(realRoot, realPath(follow ? full : dirname(full))))) {
+      throw new Error(`${input} leads outside the local workspace (${root}) through a symlink.`);
+    }
+  }
+  return { rel, target };
+};
+
+/** Full (absolute or virtual /cloud/...) path of a workspace-relative path. */
+const cliFullPath = async (settings: Settings, target: CliTarget, rel: string) => {
+  if (target.kind === "local") {
+    const root = resolve(expandHome(settings.local.workingDirectory, home));
+    return rel ? localRelativePath(settings.local.workingDirectory, home, rel) : root;
+  }
+  const { location } = await getCloudStoreForTodo(settings, target.provider);
+  const root = cloudWorkspaceRoot(location.provider, location.workingDirectory);
+  return rel ? `${root}/${rel}` : root;
+};
+
+class MissingFolder extends Error {}
+
+const listIn = async (settings: Settings, target: CliTarget, rel: string) => {
+  if (target.kind === "local") {
+    return listLocalDir(settings.local.workingDirectory, home, rel).catch((error: unknown) => {
+      if ((error as { code?: string }).code === "ENOENT") {
+        throw new MissingFolder(`${rel || "the workspace"} doesn't exist.`);
+      }
+      if ((error as { code?: string }).code === "ENOTDIR") throw new Error(`${rel} is a file.`);
+      throw error;
+    });
+  }
+  const { location, store } = await getCloudStoreForTodo(settings, target.provider);
+  return withCloud(() => store.listDir(location.workingDirectory, rel));
+};
+
+/** The entry at `rel` in its parent folder, if any. */
+const entryIn = async (settings: Settings, target: CliTarget, rel: string) => {
+  const parent = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+  const name = basename(rel);
+  // A missing parent folder means no entry; any other failure (e.g. the provider's) is reported.
+  const entries = await listIn(settings, target, parent).catch((error: unknown) => {
+    if (error instanceof MissingFolder) return [];
+    throw error;
+  });
+  return entries.find((entry) => entry.name === name);
+};
+
+const handleCli = async (request: CliRequest): Promise<CliResponse> => {
+  await webviewReadyNow;
+  const { settings } = await loadState();
+  const explicit = request.provider !== undefined;
+  let target = cliTarget(request.provider);
+  /** Show the window and run `action` there; a cloud target must be set up first. */
+  const tell = async (action: Parameters<typeof rpc.request.cli>[0]) => {
+    if (target.kind === "cloud") await getCloudStoreForTodo(settings, target.provider);
+    showWindow();
+    const { error } = await rpc.request.cli(action, { maxRequestTime: 120_000 });
+    if (error) throw new Error(error);
+  };
+  const changed = async (removed: string[], updated?: { path: string; content: string }) =>
+    rpc.send.workspaceChanged({
+      ...target,
+      root: await cliFullPath(settings, target, ""),
+      removed,
+      ...(updated && { updated }),
+    });
+
+  switch (request.cmd) {
+    case "show":
+      if (!explicit) showWindow();
+      else await tell({ action: "workspace", ...target });
+      return { ok: true };
+    case "todos":
+      await tell({ action: "todos", ...target });
+      return { ok: true };
+    case "open": {
+      const resolved = cliPath(request.path, request.cwd, target, explicit, settings);
+      target = resolved.target;
+      if (!resolved.rel) throw new Error("give a file to open.");
+      // Signed out of Google Drive: the window's open starts the sign-in.
+      const signedOut =
+        target.kind === "cloud" &&
+        target.provider === "gdrive" &&
+        !(await auth?.connected().catch(() => false));
+      const entry = signedOut ? undefined : await entryIn(settings, target, resolved.rel);
+      if (entry?.dir) throw new Error(`${resolved.rel} is a folder.`);
+      await tell({ action: "open", ...target, relativePath: resolved.rel });
+      return { ok: true };
+    }
+    case "ls": {
+      const resolved = cliPath(request.path ?? "", request.cwd, target, explicit, settings);
+      target = resolved.target;
+      if (target.kind === "cloud" && resolved.rel) {
+        // Cloud listings of a missing folder (or a file) are just empty.
+        const entry = await entryIn(settings, target, resolved.rel);
+        if (!entry) throw new Error(`${resolved.rel} doesn't exist.`);
+        if (!entry.dir) throw new Error(`${resolved.rel} is a file.`);
+      }
+      const entries = await listIn(settings, target, resolved.rel);
+      return {
+        ok: true,
+        output: entries.map((entry) => (entry.dir ? `${entry.name}/` : entry.name)).join("\n"),
+      };
+    }
+    case "mkdir": {
+      const resolved = cliPath(request.path, request.cwd, target, explicit, settings);
+      target = resolved.target;
+      if (!resolved.rel) throw new Error("give a folder name.");
+      if (target.kind === "local") {
+        await makeLocalDir(settings.local.workingDirectory, home, resolved.rel);
+      } else {
+        if (await entryIn(settings, target, resolved.rel))
+          throw new Error(`${resolved.rel} already exists.`);
+        // Cloud folders are created on the way, even next to a file of the same name.
+        const parts = resolved.rel.split("/");
+        for (let i = 1; i < parts.length; i++) {
+          const ancestor = parts.slice(0, i).join("/");
+          if ((await entryIn(settings, target, ancestor))?.dir === false) {
+            throw new Error(`${ancestor} is a file.`);
+          }
+        }
+        const { location, store } = await getCloudStoreForTodo(settings, target.provider);
+        await withCloud(() => store.mkdir(location.workingDirectory, resolved.rel));
+      }
+      await changed([]);
+      return { ok: true };
+    }
+    case "rm": {
+      const resolved = cliPath(request.path, request.cwd, target, explicit, settings, false);
+      target = resolved.target;
+      if (!resolved.rel) throw new Error("refusing to remove the whole workspace.");
+      const full = await cliFullPath(settings, target, resolved.rel);
+      if (target.kind === "local") {
+        await removeLocalPath(
+          settings.local.workingDirectory,
+          home,
+          resolved.rel,
+          request.recursive,
+        );
+        purgePathPrefix(full, "local");
+      } else {
+        const entry = await entryIn(settings, target, resolved.rel);
+        if (!entry) throw new Error(`${resolved.rel} doesn't exist.`);
+        if (entry.dir && !request.recursive) {
+          throw new Error(
+            `${resolved.rel} is a folder: use rm -r to remove it and everything in it.`,
+          );
+        }
+        const { location, store } = await getCloudStoreForTodo(settings, target.provider);
+        await withCloud(() => store.deletePath(location.workingDirectory, resolved.rel, entry.dir));
+        purgePathPrefix(full, "cloud");
+      }
+      // A removed snippets layer drops out of the merged snippets.
+      if (resolved.rel.toLowerCase() === SNIPS_FILENAME) void refreshSnips();
+      await changed([full]);
+      return { ok: true };
+    }
+    case "todos-ls": {
+      if (target.kind === "cloud") await getCloudStoreForTodo(settings, target.provider);
+      const lists = await listTodosIn(settings, target.kind, target.provider);
+      if (lists.length === 0)
+        return { ok: true, output: `no todo lists in ${targetLabel(target)}` };
+      return { ok: true, output: formatTodoListing(lists) };
+    }
+    case "todos-rm": {
+      if (target.kind === "cloud") await getCloudStoreForTodo(settings, target.provider);
+      const lists = await listTodosIn(settings, target.kind, target.provider);
+      const found = todoAtIndex(lists, request.index);
+      if (!found) {
+        throw new Error(
+          `no task ${request.index}: \`panqe todos ls\` numbers the tasks in ${targetLabel(target)}.`,
+        );
+      }
+      const rel = `${TODOS_DIR}/${found.list}/${found.task}`;
+      const full = await cliFullPath(settings, target, rel);
+      // Unsaved edits to the list's Markdown are saved first, as the sidebar's delete does.
+      const listMain = await cliFullPath(settings, target, todoListMainRelPath(found.list));
+      const flushed = await rpc.request
+        .cli({ action: "flush", paths: [listMain] }, { maxRequestTime: 5_000 })
+        // A window that doesn't answer (suspended while hidden) isn't editing it.
+        .catch(() => ({ error: undefined }));
+      if (flushed.error) throw new Error(flushed.error);
+      const { listMainPath, listMainContent } = await removeTodoPathIn(
+        settings,
+        target.kind,
+        target.provider,
+        rel,
+        true,
+      );
+      await changed(
+        [full],
+        listMainPath && listMainContent !== undefined
+          ? { path: listMainPath, content: listMainContent }
+          : undefined,
+      );
+      return { ok: true, output: `removed ${found.list}/${found.task}` };
+    }
+  }
+};
+
+/** Install the `panqe` command in ~/.local/bin (stable builds only) and listen for it. */
+const startCommandLine = async () => {
+  const { channel } = await Updater.getLocalInfo();
+  const socket = cliSocketPath(Utils.paths.userData, process.getuid?.() ?? 0, channel);
+  const server = await startCliServer(socket, handleCli);
+  process.on("exit", () => server.stop());
+  if (channel !== "stable") return;
+  const macos = dirname(process.execPath);
+  const app = resolve(macos, "../..");
+  const script = resolve(macos, "../Resources/app/cli/panqe.ts");
+  if (!app.endsWith(".app") || !(await Bun.file(script).exists())) return;
+  const target = join(home, ".local/bin/panqe");
+  const installed = await installCliShim(
+    target,
+    cliShim({ bun: process.execPath, script, socket, app }),
+  );
+  if (!installed)
+    console.error(`panqe command: ${target} belongs to something else; not replaced.`);
+};
+void startCommandLine().catch((error: unknown) =>
+  console.error(`panqe command line: ${message(error)}`),
+);
 
 // Register window.toggle hotkey & menu accelerators from keybindings.json at launch.
 void loadKeybindings().then(({ keybindings }) => {

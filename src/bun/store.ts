@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isValidFilename } from "../shared/cloud";
 import defaults from "../shared/default-settings.json";
@@ -36,6 +36,7 @@ import {
 } from "../shared/todos";
 import type {
   CloudLocation,
+  DirEntry,
   EditorOptions,
   CloudProvider,
   Doc,
@@ -994,4 +995,54 @@ export const writeLocalFiles = async (
     await mkdir(dirname(full), { recursive: true });
     await Bun.write(full, content);
   }
+};
+
+/** Files and folders directly inside a workspace-relative folder ("" for the root), folders first. Dot-files are skipped. */
+export const listLocalDir = async (
+  workingDirectory: string,
+  home: string,
+  relDir: string,
+): Promise<DirEntry[]> => {
+  const dir = relDir
+    ? localRelativePath(workingDirectory, home, relDir)
+    : resolve(expandHome(workingDirectory, home));
+  const entries = await readdir(dir, { withFileTypes: true });
+  const visible = entries.filter((e) => !e.name.startsWith("."));
+  const names = (dirs: boolean) =>
+    visible
+      .filter((e) => e.isDirectory() === dirs)
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b));
+  return [
+    ...names(true).map((name) => ({ name, dir: true })),
+    ...names(false).map((name) => ({ name, dir: false })),
+  ];
+};
+
+/** Create a workspace-relative folder (and missing parents); throws when it already exists. */
+export const makeLocalDir = async (
+  workingDirectory: string,
+  home: string,
+  relDir: string,
+): Promise<void> => {
+  const dir = localRelativePath(workingDirectory, home, relDir);
+  if (existsSync(dir)) throw new Error(`${relDir} already exists.`);
+  await mkdir(dir, { recursive: true });
+};
+
+/** Remove a workspace-relative file, or a folder when `recursive`. */
+export const removeLocalPath = async (
+  workingDirectory: string,
+  home: string,
+  relPath: string,
+  recursive: boolean,
+): Promise<void> => {
+  const target = localRelativePath(workingDirectory, home, relPath);
+  // lstat: a symlink is removed itself, never what it points to.
+  const info = await lstat(target).catch(() => undefined);
+  if (!info) throw new Error(`${relPath} doesn't exist.`);
+  if (info.isDirectory() && !recursive) {
+    throw new Error(`${relPath} is a folder: use rm -r to remove it and everything in it.`);
+  }
+  await rm(target, { recursive: info.isDirectory() });
 };

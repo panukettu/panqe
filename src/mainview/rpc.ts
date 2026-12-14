@@ -1,6 +1,7 @@
 import { Electroview } from "electrobun/view";
 import type {
   AppRPC,
+  CliAction,
   CloudChange,
   CloudState,
   KeybindingsState,
@@ -10,6 +11,7 @@ import type {
   SettingsState,
   SnipsState,
   UpdateState,
+  WorkspaceChange,
 } from "../shared/types";
 
 /** A set of listeners; `on` returns the matching unsubscribe. */
@@ -34,6 +36,9 @@ const cloudChanged = channel<CloudChange>();
 const runOutput = channel<RunOutput>();
 const runExit = channel<RunExit>();
 const update = channel<UpdateState>();
+const workspaceChanged = channel<WorkspaceChange>();
+const lspMessage = channel<string>();
+const lspExit = channel<string>();
 
 /** The main process asks to switch to or from settings.json (app menu "Settings…"). */
 export const onToggleSettings = toggleSettings.on;
@@ -54,6 +59,20 @@ export const onRunOutput = runOutput.on;
 export const onRunExit = runExit.on;
 /** App auto-update status changed. */
 export const onUpdate = update.on;
+/** The `panqe` command changed files in a workspace. */
+export const onWorkspaceChanged = workspaceChanged.on;
+/** A message from the TypeScript language server, and when it stopped. */
+export const onLspMessage = lspMessage.on;
+export const onLspExit = lspExit.on;
+
+let cliHandler: ((action: CliAction) => Promise<{ error?: string }>) | undefined;
+/** Carry out `panqe` commands (open a file, the todos view, a workspace). */
+export const onCli = (handler: (action: CliAction) => Promise<{ error?: string }>) => {
+  cliHandler = handler;
+  return () => {
+    if (cliHandler === handler) cliHandler = undefined;
+  };
+};
 
 let prepareClose: (() => Promise<boolean>) | undefined;
 export const onPrepareClose = (handler: () => Promise<boolean>) => {
@@ -71,6 +90,10 @@ export const rpc = Electroview.defineRPC<AppRPC>({
         if (!prepareClose) throw new Error("The editor is not ready to close.");
         return prepareClose();
       },
+      cli: async (action) => {
+        if (!cliHandler) return { error: "the window isn't ready yet." };
+        return cliHandler(action);
+      },
     },
     messages: {
       toggleSettings: () => toggleSettings.emit(),
@@ -83,6 +106,9 @@ export const rpc = Electroview.defineRPC<AppRPC>({
       runOutput: (chunk) => runOutput.emit(chunk),
       runExit: (exit) => runExit.emit(exit),
       update: (state) => update.emit(state),
+      workspaceChanged: (change) => workspaceChanged.emit(change),
+      lspMessage: ({ message }) => lspMessage.emit(message),
+      lspExit: ({ reason }) => lspExit.emit(reason),
     },
   },
 });

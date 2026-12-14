@@ -37,6 +37,7 @@ import {
 } from "../shared/todos";
 import type {
   AutoSave,
+  CliAction,
   CloudChange,
   CloudProvider,
   CloudStatus,
@@ -51,6 +52,7 @@ import type {
   ThemeId,
   UpdateState,
   Workspace,
+  WorkspaceChange,
 } from "../shared/types";
 import { copyText } from "./clipboard";
 import { createEditor, EDITOR_COMMANDS, type JumpStatus, type ScratchEditor } from "./editor";
@@ -60,6 +62,7 @@ import { Palette, type PaletteCommand, type PaletteInitialMode } from "./palette
 import {
   errorMessage,
   onCloud,
+  onCli,
   onCloudChanged,
   onKeybindings,
   onMenuAction,
@@ -68,8 +71,10 @@ import {
   onSnips,
   onToggleSettings,
   onUpdate,
+  onWorkspaceChanged,
   rpc,
 } from "./rpc";
+import { languageServerFor, onLanguageServerReset } from "./lsp";
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
 import { type SidebarTab, TodoSidebar } from "./todo-sidebar";
@@ -84,6 +89,12 @@ const workspaceCacheKey = (kind: Workspace, provider?: CloudProvider, root?: str
   `${workspaceKey(kind, provider)}:${root ?? ""}`;
 
 const isConfigKind = isConfigDocKind;
+
+/** `path` relative to the workspace `root` (its file name when outside it). */
+const relativeToRoot = (path: string, root: string | undefined): string => {
+  const prefix = root ? `${root.replace(/\/+$/, "")}/` : undefined;
+  return prefix && path.startsWith(prefix) ? path.slice(prefix.length) : fileName(path);
+};
 
 const snipsSourceForPath = (path?: string): SnipsLayerSource =>
   path ? (cloudProviderFromPath(path) ?? "local") : "local";
@@ -299,6 +310,8 @@ function App() {
   const [lastSavedAt, setLastSavedAt] = useState<number>();
   const [shownDirty, setShownDirty] = useState(false);
   const [error, setError] = useState<string>();
+  const errorRef = useRef(error);
+  errorRef.current = error;
   const [toast, setToast] = useState<string>();
   const [updateState, setUpdateState] = useState<UpdateState>();
   const updateStateRef = useRef<UpdateState | undefined>(undefined);
@@ -371,6 +384,7 @@ function App() {
   const todoContextRef = useRef<ReturnType<typeof parseTodoContext>>(undefined);
   const sidebarListRef = useRef<TodoList | undefined>(undefined);
   const lastTodoRelPathRef = useRef(new Map<string, string>());
+  /** Per workspace, the last non-todo file shown: workspace-relative (it may be in a folder). */
   const lastScratchFileRef = useRef(new Map<string, string>());
   const [outputHeight, setOutputHeight] = useState<number>();
   const runs = useRuns();
@@ -721,6 +735,7 @@ function App() {
         settings.theme,
         nextKb,
         {
+          languageServer: languageServerFor,
           change: (changedPath, src) => {
             saver.change(changedPath, src);
             if (changedPath === shownPath.current) {
@@ -837,9 +852,12 @@ function App() {
         }
       } else {
         const openedName = fileName(doc.path);
-        lastScratchFileRef.current.set(wsKey, openedName);
+        const openedRel = relativeToRoot(doc.path, resolvedRoot);
+        lastScratchFileRef.current.set(wsKey, openedRel);
+        // The explorer lists the workspace root only.
         setExplorerFiles((prev) =>
           explorerLoadedKeyRef.current === cacheKey &&
+          openedRel === openedName &&
           !openedName.startsWith(".") &&
           !prev.includes(openedName)
             ? [openedName, ...prev]
@@ -943,28 +961,33 @@ function App() {
         }
       } finally {
         switching.current = false;
-        const queued = queuedSwitchRef.current;
-        queuedSwitchRef.current = undefined;
-        const waiters = queuedSwitchWaitersRef.current;
-        queuedSwitchWaitersRef.current = [];
-        if (queued && !closingRef.current) {
-          void switchTo(
-            queued.next,
-            queued.filename,
-            queued.provider,
-            queued.relativePath,
-            queued.snipsSource,
-          ).finally(() => {
-            for (const done of waiters) done();
-          });
-        } else {
-          for (const done of waiters) done();
-          editor.current?.focus();
-        }
+        runQueuedSwitch();
       }
     };
     switchPending.current = task();
     return switchPending.current;
+  };
+
+  /** After a switch (or startup) ends: run the switch asked for meanwhile, then wake its waiters. */
+  const runQueuedSwitch = () => {
+    const queued = queuedSwitchRef.current;
+    queuedSwitchRef.current = undefined;
+    const waiters = queuedSwitchWaitersRef.current;
+    queuedSwitchWaitersRef.current = [];
+    if (queued && !closingRef.current) {
+      void switchTo(
+        queued.next,
+        queued.filename,
+        queued.provider,
+        queued.relativePath,
+        queued.snipsSource,
+      ).finally(() => {
+        for (const done of waiters) done();
+      });
+    } else {
+      for (const done of waiters) done();
+      editor.current?.focus();
+    }
   };
 
   const returnToWorkspace = () =>
@@ -1004,19 +1027,7 @@ function App() {
           }
         } finally {
           switching.current = false;
-          const queued = queuedSwitchRef.current;
-          queuedSwitchRef.current = undefined;
-          if (queued && !closingRef.current) {
-            void switchTo(
-              queued.next,
-              queued.filename,
-              queued.provider,
-              queued.relativePath,
-              queued.snipsSource,
-            );
-          } else {
-            editor.current?.focus();
-          }
+          runQueuedSwitch();
         }
       };
       switchPending.current = task();
@@ -1072,7 +1083,7 @@ function App() {
             doc.kind,
             doc.kind === "cloud" ? cloudProviderFromPath(doc.path) : undefined,
           );
-          lastScratchFileRef.current.set(wsKey, fileName(doc.path));
+          lastScratchFileRef.current.set(wsKey, relativeToRoot(doc.path, workspaceRootRef.current));
         }
         if (todoSidebarOpenRef.current && sidebarTabRef.current === "files") {
           void refreshExplorerFiles();
@@ -1091,6 +1102,15 @@ function App() {
 
   const activeTodoProvider = (): CloudProvider | undefined =>
     workspaceRef.current === "cloud" ? cloudProviderRef.current : undefined;
+
+  /** The last non-todo file of a workspace, or its default file. */
+  const openLastScratch = (target: Workspace, provider?: CloudProvider) => {
+    const rel = lastScratchFileRef.current.get(workspaceKey(target, provider));
+    // A root file opens by name: relative paths can't start with "." (e.g. .scratch.ts).
+    return rel?.includes("/")
+      ? switchTo(target, undefined, provider, rel)
+      : switchTo(target, rel ?? defaultScratchFilename(target), provider);
+  };
 
   const defaultScratchFilename = (target: Workspace): string | undefined =>
     target === "cloud"
@@ -1186,6 +1206,14 @@ function App() {
       exitTodoView();
       return;
     }
+    await openTodos();
+  };
+
+  /** Open the todos sidebar and the last todo file (or the selected/first list, or the switcher). */
+  const openTodos = async () => {
+    const inTodo =
+      !isConfigKind(kindRef.current) &&
+      !!parseTodoContext(shownPath.current, workspaceRootRef.current);
     sidebarUserToggledRef.current = true;
     setSidebarTab("todos");
     sidebarTabRef.current = "todos";
@@ -1213,6 +1241,100 @@ function App() {
       return;
     }
     openPalette("todos");
+  };
+
+  /** Carry out a `panqe` command in the window (see src/cli/panqe.ts). */
+  const runCliAction = async (action: CliAction): Promise<{ error?: string }> => {
+    if (action.action === "flush") {
+      for (const path of action.paths) {
+        if (saver.isDirty(path) && !(await saver.savePath(path, false))) {
+          return { error: `couldn't save the unsaved edits to ${fileName(path)} first.` };
+        }
+      }
+      return {};
+    }
+    // Startup (or another switch) first, so the workspace below is the current one.
+    await switchPending.current;
+    if (closingRef.current || hidingRef.current) return { error: "panqe is closing." };
+    closePalette();
+    closeThemes(true);
+    setError(undefined);
+    errorRef.current = undefined;
+    // Let a failed switch's setError render before reading errorRef.
+    const settled = () => new Promise((done) => setTimeout(done, 0));
+    const provider = action.kind === "cloud" ? action.provider : undefined;
+    const inWorkspace = () =>
+      !isConfigKind(kindRef.current) &&
+      workspaceRef.current === action.kind &&
+      (action.kind !== "cloud" || cloudProviderRef.current === provider);
+    const failed = (fallback: string) => {
+      const error = errorRef.current ?? fallback;
+      if (provider === "gdrive" && error.includes("isn't signed in")) {
+        // Sign in, then open Google Drive (as the provider switcher does).
+        openCloudWhenConnected.current = "gdrive";
+        rpc.send.connectCloud({ provider: "gdrive" });
+        return {
+          error:
+            "Google Drive isn't signed in yet: finish signing in in panqe, then run this again.",
+        };
+      }
+      return { error };
+    };
+    if (action.action === "open") {
+      await switchTo(action.kind, undefined, provider, action.relativePath);
+      await settled();
+      const opened = fullPathForRel(action.relativePath);
+      return inWorkspace() && opened && shownPath.current === opened
+        ? {}
+        : failed(`couldn't open ${action.relativePath}.`);
+    }
+    if (!inWorkspace()) {
+      await switchTo(action.kind, undefined, provider);
+      await settled();
+      if (!inWorkspace()) return failed("couldn't switch the workspace.");
+    }
+    if (action.action === "todos") await openTodos();
+    return {};
+  };
+
+  /** The `panqe` command removed or created files: drop removed buffers and reload the lists. */
+  const applyWorkspaceChange = (change: WorkspaceChange) => {
+    const removed = (p: string) =>
+      change.removed.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
+    const provider = change.kind === "cloud" ? change.provider : undefined;
+    const wsKey = workspaceKey(change.kind, provider);
+    const root = change.root.replace(/\/+$/, "");
+    if (change.removed.length) {
+      saver.forget(removed);
+      editor.current?.forget(removed);
+      for (const p of lastSavedRef.current.keys()) if (removed(p)) lastSavedRef.current.delete(p);
+      for (const p of lastFenceIndexRef.current.keys()) {
+        if (removed(p)) lastFenceIndexRef.current.delete(p);
+      }
+      const lastTodo = lastTodoRelPathRef.current.get(wsKey);
+      if (lastTodo && removed(`${root}/${lastTodo}`)) lastTodoRelPathRef.current.delete(wsKey);
+      const lastScratch = lastScratchFileRef.current.get(wsKey);
+      if (lastScratch && removed(`${root}/${lastScratch}`))
+        lastScratchFileRef.current.delete(wsKey);
+    }
+    if (change.updated) {
+      const { path, content } = change.updated;
+      if (saver.isDirty(path)) {
+        setError(
+          `${fileName(path)} changed on disk since your unsaved edits began. ⌘S overwrites it with your text.`,
+        );
+      } else {
+        syncListMainBuffer(path, content);
+      }
+    }
+    if (shownPath.current && removed(shownPath.current)) {
+      // The shown file is gone (whatever its kind): open the last other file, or the default one.
+      setShownDirty(false);
+      void openLastScratch(change.kind, provider);
+    }
+    if (workspaceRef.current !== change.kind || activeTodoProvider() !== provider) return;
+    void refreshTodos(change.kind, provider);
+    void refreshExplorerFiles(change.kind, provider);
   };
 
   const toggleExplorerSidebar = () => {
@@ -1849,8 +1971,7 @@ function App() {
       if (lastRel?.startsWith(`${listRel}/`)) {
         lastTodoRelPathRef.current.delete(wsKey);
       }
-      const scratch = lastScratchFileRef.current.get(wsKey) ?? defaultScratchFilename(target);
-      await switchTo(target, scratch, provider);
+      await openLastScratch(target, provider);
       flash(`deleted todo list "${list.name}"`);
     } catch (err) {
       setError(errorMessage(err));
@@ -1911,9 +2032,7 @@ function App() {
   const exitTodoView = () => {
     const target = workspaceRef.current;
     const provider = activeTodoProvider();
-    const wsKey = workspaceKey(target, provider);
-    const scratch = lastScratchFileRef.current.get(wsKey) ?? defaultScratchFilename(target);
-    void switchTo(target, scratch, provider);
+    void openLastScratch(target, provider);
   };
 
   /** Hide the window like the global toggle hotkey, autosaving or prompting if dirty. */
@@ -2570,7 +2689,9 @@ function App() {
         saver.dispose();
         editor.current?.dispose();
         editor.current = null;
+        return;
       }
+      if (queuedSwitchRef.current || queuedSwitchWaitersRef.current.length) runQueuedSwitch();
     });
     switchPending.current = startup;
 
@@ -2831,6 +2952,9 @@ function App() {
         }
       }
     });
+    const stopLspReset = onLanguageServerReset(() => editor.current?.refreshLanguageServer());
+    const stopCli = onCli(runCliAction);
+    const stopWorkspaceChanged = onWorkspaceChanged(applyWorkspaceChange);
     const stopCloudChanged = onCloudChanged((change) => {
       const { path, md5, content } = change;
       if (saver.isDirty(path)) {
@@ -2886,6 +3010,9 @@ function App() {
       stopSnips();
       stopCloud();
       stopCloudChanged();
+      stopCli();
+      stopLspReset();
+      stopWorkspaceChanged();
       stopUpdate();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", autoSave);

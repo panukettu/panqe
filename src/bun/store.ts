@@ -14,7 +14,6 @@ import {
 } from "../shared/keybindings";
 import { FORMATTER_LANGUAGES } from "../shared/languages";
 import { isPlainObject, mergeDeep, type PlainObject } from "../shared/objects";
-import { parseShortcut } from "../shared/shortcut";
 import { THEME_IDS } from "../shared/themes";
 import {
   addSubtodoInMarkdown,
@@ -242,18 +241,6 @@ export const validateSettings = (input: Settings, home: string): Settings => {
   if (runOnSave !== undefined && typeof runOnSave !== "boolean" && runOnSave !== "outputOpen") {
     throw new Error('runOnSave must be true, false or "outputOpen".');
   }
-  const runShortcut = input.runShortcut.trim();
-  try {
-    parseShortcut(runShortcut);
-  } catch (error) {
-    throw new Error(`runShortcut: ${message(error)}`);
-  }
-  const toggleShortcut = input.toggleShortcut.trim();
-  try {
-    if (toggleShortcut) parseShortcut(toggleShortcut);
-  } catch (error) {
-    throw new Error(`toggleShortcut: ${message(error)}`);
-  }
   validateEditor(editor);
   validateFormatter(formatter);
   if (!Number.isFinite(autoSaveDelay) || autoSaveDelay < 0) {
@@ -270,8 +257,6 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     autoSaveDelay,
     theme,
     uiFontSize,
-    runShortcut,
-    toggleShortcut,
     ...(runOnSave !== undefined && { runOnSave }),
     fullFrameRate,
     autoUpdate,
@@ -353,8 +338,6 @@ const SETTINGS_SHAPE: Shape = {
   autoSaveDelay: "number",
   theme: "string",
   uiFontSize: "number",
-  runShortcut: "string",
-  toggleShortcut: "string",
   fullFrameRate: "boolean",
   autoUpdate: "boolean",
   alwaysOnTop: "boolean",
@@ -398,16 +381,6 @@ const checkTypes = (saved: PlainObject, shape: Shape, prefix = ""): void => {
   }
 };
 
-/**
- * settings.json from before `local` set workingDirectory and defaultFilename
- * at the top level: read them as `local`'s, which wins where both are set.
- */
-const liftLegacyLocal = (saved: PlainObject): PlainObject => {
-  const { workingDirectory, defaultFilename, ...rest } = saved;
-  if (workingDirectory === undefined && defaultFilename === undefined) return saved;
-  return { ...rest, local: mergeDeep({ workingDirectory, defaultFilename }, rest["local"]) };
-};
-
 /** settings.json text merged over the defaults; throws an Error saying what is wrong. */
 export const parseSettings = (text: string, home: string): Settings => {
   let parsed: unknown = {};
@@ -419,7 +392,7 @@ export const parseSettings = (text: string, home: string): Settings => {
     }
   }
   if (!isPlainObject(parsed)) throw new Error("must be a JSON object.");
-  const saved = liftLegacyLocal(parsed);
+  const saved = parsed;
   checkTypes(saved, SETTINGS_SHAPE);
   const merged = mergeDeep(DEFAULT_SETTINGS, saved);
   if (saved["cloud"] === null) delete merged.cloud;
@@ -448,16 +421,7 @@ export const readSettings = async (file: string, home: string): Promise<Settings
 
 /** settings.json as first created: the app keys, and an empty editor section to fill in. */
 export const seedSettings = (settings: Settings): string => {
-  const {
-    local,
-    autoSave,
-    autoSaveDelay,
-    theme,
-    uiFontSize,
-    runShortcut,
-    toggleShortcut,
-    fullFrameRate,
-  } = settings;
+  const { local, autoSave, autoSaveDelay, theme, uiFontSize, fullFrameRate } = settings;
   const seed = {
     $schema: SETTINGS_SCHEMA_URL,
     local,
@@ -465,8 +429,6 @@ export const seedSettings = (settings: Settings): string => {
     autoSaveDelay,
     theme,
     uiFontSize,
-    runShortcut,
-    toggleShortcut,
     fullFrameRate,
     editor: {},
   };
@@ -500,27 +462,11 @@ export const openSettingsFile = async (file: string, settings: Settings): Promis
   return { kind: "settings", path: file, content, lastModifiedMs: Date.now() };
 };
 
-/** Deprecated settings.json shortcut keys carried forward when non-default. */
-export const legacyShortcutFallback = (settings: Settings) => ({
-  ...(settings.runShortcut !== DEFAULT_SETTINGS.runShortcut && {
-    runShortcut: settings.runShortcut,
-  }),
-  ...(settings.toggleShortcut !== DEFAULT_SETTINGS.toggleShortcut && {
-    toggleShortcut: settings.toggleShortcut,
-  }),
-});
-
-/** Keybindings at launch: missing gives defaults (+ legacy settings fallback), broken gives defaults plus why. */
-export const readKeybindings = async (
-  file: string,
-  settings?: Settings,
-): Promise<KeybindingsState> => {
-  const fallback = settings ? legacyShortcutFallback(settings) : undefined;
+/** Keybindings at launch: missing gives defaults, broken gives defaults plus why. */
+export const readKeybindings = async (file: string): Promise<KeybindingsState> => {
   const saved = Bun.file(file);
-  if (!(await saved.exists())) {
-    return applyKeybindingsText("", DEFAULT_KEYBINDINGS, fallback);
-  }
-  return applyKeybindingsText(await saved.text(), DEFAULT_KEYBINDINGS, fallback);
+  if (!(await saved.exists())) return { keybindings: DEFAULT_KEYBINDINGS };
+  return applyKeybindingsText(await saved.text(), DEFAULT_KEYBINDINGS);
 };
 
 /** Create keybindings.json next to settings.json when missing, then read it. */

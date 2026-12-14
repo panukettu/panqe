@@ -20,6 +20,14 @@ import {
   type JsonSchema,
 } from "../src/shared/json-schema";
 
+const DEPRECATED_SCHEMA: JsonSchema = {
+  type: "object",
+  properties: {
+    old: { type: "string", deprecated: true },
+    current: { type: "string" },
+  },
+};
+
 const completeAt = (docWithCursor: string, schema: JsonSchema, explicit = false) => {
   const pos = docWithCursor.indexOf("|");
   if (pos === -1) throw new Error("Missing | cursor marker");
@@ -155,10 +163,7 @@ describe("JSON Schema path resolution and suggestions", () => {
     });
     expect(hover?.description).toContain("Run runnable files");
 
-    const depHover = formatSchemaHover(
-      "runShortcut",
-      resolveSchemaAtPath(BUILTIN_JSON_SCHEMAS.settings, ["runShortcut"]),
-    );
+    const depHover = formatSchemaHover("old", resolveSchemaAtPath(DEPRECATED_SCHEMA, ["old"]));
     expect(depHover?.deprecated).toBe(true);
   });
 });
@@ -174,8 +179,10 @@ describe("CodeMirror JSON Schema completion integration", () => {
     expect(labels).toContain("autoSave");
     expect(labels).toContain("editor");
     expect(labels).not.toContain("theme");
+
     // Deprecated keys are sorted after active keys.
-    expect(labels.indexOf("autoSave")).toBeLessThan(labels.indexOf("workingDirectory"));
+    const deprecated = completeAt('{\n  "|"\n}', DEPRECATED_SCHEMA).result!.options;
+    expect(deprecated.map((o) => o.label)).toEqual(["current", "old"]);
 
     const nested = completeAt(
       '{\n  "editor": {\n    "fontSize": 13,\n    "|"\n  }\n}',

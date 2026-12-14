@@ -14,9 +14,7 @@
   "autoSaveDelay": 2000,
   "theme": "overload-violet",
   "uiFontSize": 12,
-  "runShortcut": "opt+r",
   "runOnSave": "outputOpen",
-  "toggleShortcut": "Shift+Ctrl+Opt+Cmd+<",
   "fullFrameRate": true,
   "autoUpdate": true,
   "editor": {

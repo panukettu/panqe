@@ -135,6 +135,11 @@
       "default": "Cmd+Shift+E",
       "description": "Toggle the Files explorer tab in the left sidebar."
     },
+    "view.toggleTodos": {
+      "type": "string",
+      "default": "Opt+B",
+      "description": "Toggle the Todos tab in the left sidebar."
+    },
     "view.toggleWordWrap": {
       "type": "string",
       "default": "Opt+Z",
@@ -374,11 +379,6 @@
       "type": "string",
       "default": "Opt+D",
       "description": "Toggle done/undone for the active todo task, or toggle Markdown checkboxes on the current/selected lines in scratch and Markdown files."
-    },
-    "todos.toggleSidebar": {
-      "type": "string",
-      "default": "Opt+B",
-      "description": "Toggle the Todos checklist tab in the left sidebar."
     },
     "todos.createList": {
       "type": "string",

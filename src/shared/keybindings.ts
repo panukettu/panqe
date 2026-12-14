@@ -44,16 +44,8 @@ const validateBinding = (id: KeybindingId, raw: unknown): string => {
   return trimmed;
 };
 
-/**
- * Parse keybindings.json merged over DEFAULT_KEYBINDINGS.
- * Optional `legacyFallback` applies deprecated `settings.json` keys
- * (`runShortcut` -> `run.code`, `toggleShortcut` -> `window.toggle`) only
- * when `keybindings.json` doesn't explicitly set them.
- */
-export const parseKeybindings = (
-  text: string,
-  legacyFallback?: { runShortcut?: string; toggleShortcut?: string },
-): Keybindings => {
+/** Parse keybindings.json merged over DEFAULT_KEYBINDINGS. */
+export const parseKeybindings = (text: string): Keybindings => {
   let parsed: unknown = {};
   if (text.trim()) {
     try {
@@ -72,13 +64,6 @@ export const parseKeybindings = (
   }
 
   const result: Keybindings = { ...DEFAULT_KEYBINDINGS };
-
-  if (legacyFallback?.runShortcut !== undefined && !("run.code" in parsed)) {
-    result["run.code"] = validateBinding("run.code", legacyFallback.runShortcut);
-  }
-  if (legacyFallback?.toggleShortcut !== undefined && !("window.toggle" in parsed)) {
-    result["window.toggle"] = validateBinding("window.toggle", legacyFallback.toggleShortcut);
-  }
 
   for (const id of KEYBINDING_IDS) {
     if (id in parsed) {
@@ -119,13 +104,9 @@ export const parseKeybindings = (
 export type KeybindingsState = { keybindings: Keybindings; error?: string };
 
 /** Parse keybindings.json text, keeping `previous` plus an error message when invalid. */
-export const applyKeybindingsText = (
-  text: string,
-  previous: Keybindings,
-  legacyFallback?: { runShortcut?: string; toggleShortcut?: string },
-): KeybindingsState => {
+export const applyKeybindingsText = (text: string, previous: Keybindings): KeybindingsState => {
   try {
-    return { keybindings: parseKeybindings(text, legacyFallback) };
+    return { keybindings: parseKeybindings(text) };
   } catch (error) {
     return { keybindings: previous, error: `keybindings.json: ${message(error)}` };
   }

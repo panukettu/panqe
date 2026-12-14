@@ -155,19 +155,6 @@ export type Settings = {
   /** Base font size in pixels for UI chrome (palette, todo sidebar, output panel, status indicators). */
   uiFontSize: number;
   /**
-   * Runs the open .ts, .mts, .js, .mjs, .tsx or .jsx file with Bun and shows
-   * its output: modifiers (Cmd, Ctrl, Alt, Shift) and a key joined by "+",
-   * e.g. "Cmd+Enter", "Ctrl+Shift+R", "F5".
-   */
-  runShortcut: string;
-  /**
-   * Shows panqe from any app, or hides it when it is in front: a system-wide
-   * shortcut in the runShortcut format, e.g. "Shift+Ctrl+Opt+Cmd+<". The key
-   * is the one typing that character in the keyboard layout at launch or save.
-   * "" turns it off.
-   */
-  toggleShortcut: string;
-  /**
    * Run a .ts, .mts, .js, .mjs, .tsx or .jsx file after each save of it,
    * autosaves included: always (true), or only while the output panel is open
    * ("outputOpen"). Off when false or missing.
@@ -192,7 +179,7 @@ export type Settings = {
 
 export type AutoSave = Pick<Settings, "autoSave" | "autoSaveDelay">;
 
-/** `runShortcut` parsed. `key` is a KeyboardEvent.key: lowercase for one character. */
+/** A keybinding shortcut parsed. `key` is a KeyboardEvent.key: lowercase for one character. */
 export type Shortcut = { cmd: boolean; ctrl: boolean; alt: boolean; shift: boolean; key: string };
 
 /** A chunk of a run's output, or how it ended. `id` is the webview's for that run. */

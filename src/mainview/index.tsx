@@ -2650,7 +2650,7 @@ function App() {
           });
         }
       }
-      if (matchesKeybinding(kb["todos.toggleSidebar"], e)) {
+      if (matchesKeybinding(kb["view.toggleTodos"], e)) {
         return hit(() => toggleTodoSidebar());
       }
       if (matchesKeybinding(kb["view.toggleExplorer"], e)) {
@@ -3173,10 +3173,10 @@ function App() {
             },
           },
           {
-            id: "todos:toggle-sidebar",
-            label: "todos: toggle checklist sidebar",
-            keywords: "todo list panel view scratch",
-            shortcut: kbBadge("todos.toggleSidebar"),
+            id: "view:toggle-todos",
+            label: "view: toggle todos sidebar",
+            keywords: "todo list checklist panel sidebar",
+            shortcut: kbBadge("view.toggleTodos"),
             current: todoSidebarOpen && sidebarTab === "todos",
             currentLabel: "open",
             run: () => {
@@ -3775,7 +3775,7 @@ function App() {
           activeConfigName={inConfig && shownFilePath ? fileName(shownFilePath) : undefined}
           dirtyFileNames={dirtyNames}
           toggleShortcut={kbBadge("todos.toggle")}
-          sidebarShortcut={kbBadge("todos.toggleSidebar")}
+          sidebarShortcut={kbBadge("view.toggleTodos")}
           explorerShortcut={kbBadge("view.toggleExplorer")}
           openTodosShortcut={kbBadge("todos.open")}
           toggleDoneShortcut={kbBadge("todos.toggleDone")}
@@ -3937,7 +3937,7 @@ function App() {
             className="file-pill"
             title={
               todoContext
-                ? `${shownFilePath}${kbBadge("todos.toggleSidebar") ? ` — toggle todos (${kbBadge("todos.toggleSidebar")})` : ""}`
+                ? `${shownFilePath}${kbBadge("view.toggleTodos") ? ` — toggle todos (${kbBadge("view.toggleTodos")})` : ""}`
                 : `${shownFilePath}${kbBadge("view.toggleExplorer") ? ` — toggle files (${kbBadge("view.toggleExplorer")})` : ""}`
             }
             onClick={() => {

@@ -204,21 +204,6 @@ describe("parseSettings", () => {
     };
     expect(parseSettings(JSON.stringify({ cloud: r2Cloud }), "/h").cloud).toEqual(r2Cloud);
   });
-  test("reads top-level workingDirectory and defaultFilename as local's", () => {
-    const legacy = '{"workingDirectory": "~/old", "defaultFilename": "s.ts", "theme": "overload"}';
-    expect(parseSettings(legacy, "/h")).toMatchObject({
-      local: { workingDirectory: "~/old", defaultFilename: "s.ts" },
-      theme: "overload",
-    });
-    expect(parseSettings('{"defaultFilename": "s.ts"}', "/h").local).toEqual({
-      ...DEFAULT_SETTINGS.local,
-      defaultFilename: "s.ts",
-    });
-    expect(
-      parseSettings('{"defaultFilename": "old.ts", "local": {"defaultFilename": "new.ts"}}', "/h")
-        .local.defaultFilename,
-    ).toBe("new.ts");
-  });
   test('runOnSave defaults to "outputOpen" and accepts true, false or "outputOpen"', () => {
     expect(DEFAULT_SETTINGS.runOnSave).toBe("outputOpen");
     expect(parseSettings("{}", "/h").runOnSave).toBe("outputOpen");
@@ -271,13 +256,6 @@ describe("parseSettings", () => {
       "uiFontSize must be between 8 and 32 pixels",
     );
     expect(parseSettings('{"uiFontSize": 14}', "/h").uiFontSize).toBe(14);
-    expect(() => parseSettings('{"runShortcut": "Shift+R"}', "/h")).toThrow(
-      "runShortcut: needs Cmd, Ctrl or Alt",
-    );
-    expect(() => parseSettings('{"toggleShortcut": "Cmd+Nope"}', "/h")).toThrow(
-      'toggleShortcut: "Nope" isn\'t a key',
-    );
-    expect(parseSettings('{"toggleShortcut": ""}', "/h").toggleShortcut).toBe("");
     expect(() => parseSettings('{"fullFrameRate": "on"}', "/h")).toThrow(
       "fullFrameRate must be a boolean",
     );
@@ -318,8 +296,6 @@ describe("settings file", () => {
       autoSaveDelay: 2000,
       theme: "overload-violet",
       uiFontSize: 12,
-      runShortcut: "opt+r",
-      toggleShortcut: "Shift+Ctrl+Opt+Cmd+<",
       fullFrameRate: true,
       editor: {},
     });

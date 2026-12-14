@@ -106,19 +106,6 @@
       "default": 12,
       "description": "Base font size in pixels for UI elements (command palette, todo sidebar, status indicators, and output panel)."
     },
-    "runShortcut": {
-      "type": "string",
-      "minLength": 1,
-      "default": "opt+r",
-      "deprecated": true,
-      "description": "Deprecated: configure \"run.code\" in keybindings.json instead. Still honored as a fallback if keybindings.json does not override it."
-    },
-    "toggleShortcut": {
-      "type": "string",
-      "default": "Shift+Ctrl+Opt+Cmd+<",
-      "deprecated": true,
-      "description": "Deprecated: configure \"window.toggle\" in keybindings.json instead. Still honored as a fallback if keybindings.json does not override it."
-    },
     "runOnSave": {
       "description": "Run runnable files automatically after each save.",
       "default": "outputOpen",
@@ -368,16 +355,6 @@
           "description": "Formatter overrides for YAML (.yaml, .yml)."
         }
       }
-    },
-    "workingDirectory": {
-      "type": "string",
-      "deprecated": true,
-      "description": "Deprecated: use local.workingDirectory instead."
-    },
-    "defaultFilename": {
-      "type": "string",
-      "deprecated": true,
-      "description": "Deprecated: use local.defaultFilename instead."
     }
   },
   "definitions": {

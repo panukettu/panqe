@@ -1,5 +1,5 @@
 /*
- * A system-wide hotkey for the main process (settings.toggleShortcut), through
+ * A system-wide hotkey for the main process (window.toggle in keybindings.json), through
  * Carbon's RegisterEventHotKey: unlike an NSEvent global monitor (Electrobun's
  * GlobalShortcut) it needs no Accessibility permission, sees no other key
  * presses, and consumes the press. macOS only.

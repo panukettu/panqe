@@ -81,7 +81,6 @@ import {
   deleteLocalTodoPath,
   expandHome,
   keybindingsPath,
-  legacyShortcutFallback,
   listLocalFiles,
   listLocalTodos,
   localRelativePath,
@@ -132,10 +131,7 @@ let allWorkspaces = false;
 
 const loadState = async () => (state ??= await readSettings(settingsFile, home));
 const loadKeybindings = async () => {
-  if (!keybindingsState) {
-    const { settings } = await loadState();
-    keybindingsState = await readKeybindings(keybindingsFile, settings);
-  }
+  keybindingsState ??= await readKeybindings(keybindingsFile);
   return keybindingsState;
 };
 
@@ -220,7 +216,7 @@ const showWindow = () =>
     onMainThread(app, "activateIgnoringOtherApps:", [{ bool: true }]);
   });
 
-/** settings.toggleShortcut: show panqe from any app, or hide it when it is in front. */
+/** window.toggle: show panqe from any app, or hide it when it is in front. */
 export const toggleWindow = () =>
   withPool(() => {
     const app = send.id(cls("NSApplication"), sel("sharedApplication"));
@@ -237,10 +233,10 @@ export const toggleWindow = () =>
 
 const hotkey = createHotkey(toggleWindow);
 let toggleStatus: "pending" | "registered" | "off" | "failed" = "pending";
-/** Whether toggleShortcut is registered (for the app check). */
+/** Whether window.toggle is registered (for the app check). */
 export const toggleShortcutStatus = () => toggleStatus;
 
-/** Register settings.toggleShortcut when it changes; a failure is shown, not thrown. */
+/** Register window.toggle when it changes; a failure is shown, not thrown. */
 const applyToggleShortcut = (shortcut: string) => {
   try {
     hotkey.set(shortcut);
@@ -1249,22 +1245,12 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             applyWindowOptions(state.settings);
             appUpdater.setAutoUpdate(state.settings.autoUpdate);
             rpc.send.settings(state);
-            // Re-evaluate keybindings in case legacy settings shortcuts changed and keybindings.json doesn't override them.
-            keybindingsState = await readKeybindings(keybindingsFile, state.settings);
-            applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
-            applyApplicationMenu(keybindingsState.keybindings);
-            rpc.send.keybindings(keybindingsState);
             // Adding or removing `cloud` shows or hides the cloud button.
             await sendCloud();
             void refreshSnips(true);
           } else if (doc.kind === "keybindings") {
-            const currentSettings = (await loadState()).settings;
             const previousKb = (await loadKeybindings()).keybindings;
-            keybindingsState = applyKeybindingsText(
-              content,
-              previousKb,
-              legacyShortcutFallback(currentSettings),
-            );
+            keybindingsState = applyKeybindingsText(content, previousKb);
             applyToggleShortcut(keybindingsState.keybindings["window.toggle"]);
             applyApplicationMenu(keybindingsState.keybindings);
             rpc.send.keybindings(keybindingsState);
@@ -1479,7 +1465,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
         menuItem("switch file…", "open-palette", kb["file.switch"]),
         menuItem("toggle files explorer", "toggle-explorer", kb["view.toggleExplorer"]),
         menuItem("toggle todos / scratch", "toggle-todos", kb["todos.toggle"]),
-        menuItem("toggle todo sidebar", "toggle-todo-sidebar", kb["todos.toggleSidebar"]),
+        menuItem("toggle todos sidebar", "toggle-todo-sidebar", kb["view.toggleTodos"]),
         menuItem("todos…", "open-todos", kb["todos.open"]),
         menuItem("command palette…", "open-commands", kb["palette.commands"]),
         menuItem("go to symbol…", "open-symbols", kb["palette.symbols"]),

@@ -1,5 +1,5 @@
 /**
- * settings.toggleShortcut: one system-wide hotkey, registered through Carbon
+ * keybindings.json's window.toggle: one system-wide hotkey, registered through Carbon
  * by hotkey.c (see there for why not Electrobun's GlobalShortcut). macOS only.
  */
 import { cc, dlopen, FFIType, JSCallback, type Pointer } from "bun:ffi";

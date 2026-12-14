@@ -2,12 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  DEFAULT_SETTINGS,
-  keybindingsPath,
-  openKeybindingsFile,
-  readKeybindings,
-} from "../src/bun/store";
+import { keybindingsPath, openKeybindingsFile, readKeybindings } from "../src/bun/store";
 import {
   applyKeybindingsText,
   DEFAULT_KEYBINDINGS,
@@ -50,17 +45,6 @@ describe("keybindings.json", () => {
     expect(parsed["window.toggle"]).toBe("");
     expect(parsed["edit.toggleComment"]).toBe("Cmd+K C");
     expect(parsed["palette.commands"]).toBe(DEFAULT_KEYBINDINGS["palette.commands"]);
-  });
-
-  test("parseKeybindings honors legacy settings fallback unless keybindings.json overrides it", () => {
-    const fallback = { runShortcut: "Cmd+Enter", toggleShortcut: "" };
-    const fromLegacy = parseKeybindings("{}", fallback);
-    expect(fromLegacy["run.code"]).toBe("Cmd+Enter");
-    expect(fromLegacy["window.toggle"]).toBe("");
-
-    const overridden = parseKeybindings('{"run.code": "F5"}', fallback);
-    expect(overridden["run.code"]).toBe("F5");
-    expect(overridden["window.toggle"]).toBe("");
   });
 
   test("rejects unknown keybinding names, chords on single-stroke actions, chord prefix collisions, and invalid JSON", () => {
@@ -113,7 +97,7 @@ describe("keybindings.json", () => {
     expect("view.toggleFloat" in seeded).toBe(false);
 
     await Bun.write(file, JSON.stringify({ "run.allBlocks": "Cmd+Shift+R" }));
-    const loaded = await readKeybindings(file, DEFAULT_SETTINGS);
+    const loaded = await readKeybindings(file);
     expect(loaded.error).toBeUndefined();
     expect(loaded.keybindings["run.allBlocks"]).toBe("Cmd+Shift+R");
     expect(loaded.keybindings["run.code"]).toBe(DEFAULT_KEYBINDINGS["run.code"]);

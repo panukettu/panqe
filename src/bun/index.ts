@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import Electrobun, {
@@ -89,6 +90,7 @@ import {
   openSettingsFile,
   plainFilename,
   readKeybindings,
+  readLocalTree,
   readSettings,
   renameLocalFile,
   renameLocalTodoList,
@@ -98,6 +100,7 @@ import {
   toggleLocalTodoDone,
   toggleLocalTodoSubtask,
   updateThemeSetting,
+  writeLocalFiles,
 } from "./store";
 import { loadWindowFrame, saveWindowFrame } from "./window-state";
 import { createAppUpdater } from "./updater";
@@ -569,6 +572,57 @@ const purgePathPrefix = (prefix: string, kind: Workspace) => {
   }
 };
 
+/** Read, write, and delete whole workspace-relative folders (todo lists) in a local or cloud workspace. */
+const todoTreeStore = async (settings: Settings, kind: Workspace, provider?: CloudProvider) => {
+  if (kind === "local") {
+    const dir = settings.local.workingDirectory;
+    return {
+      where: "local",
+      has: async (relDir: string) => existsSync(localRelativePath(dir, home, relDir)),
+      read: (relDir: string) => readLocalTree(dir, home, relDir),
+      write: (files: ReadonlyMap<string, string>) => writeLocalFiles(dir, home, files),
+      remove: async (relDir: string) => {
+        await deleteLocalTodoPath(dir, home, relDir, true);
+        purgePathPrefix(localRelativePath(dir, home, relDir), "local");
+      },
+    };
+  }
+  const { location, store } = await getCloudStoreForTodo(settings, provider);
+  const where = location.provider;
+  const list = (relDir: string) =>
+    withCloud(() => store.listTree(location.workingDirectory, relDir));
+  return {
+    where,
+    has: async (relDir: string) => (await list(relDir)).length > 0,
+    read: async (relDir: string) => {
+      const relPaths = await list(relDir);
+      const files = await withCloud(() => store.readMany(location.workingDirectory, relPaths));
+      const missing = relPaths.filter((rel) => !files.has(rel));
+      if (missing.length > 0) {
+        throw new Error(`Couldn't read ${missing.join(", ")} from ${cloudLabel(where)}.`);
+      }
+      return files;
+    },
+    write: async (files: ReadonlyMap<string, string>) => {
+      for (const [relPath, content] of files) {
+        const opened = await withCloud(() =>
+          store.open(cloudLocationForRelPath(location, relPath)),
+        );
+        if (opened.doc.content === content) continue;
+        const saved = await withCloud(() => store.save(opened.doc.path, content, true));
+        if (!saved) throw new Error(`${relPath} changed in ${cloudLabel(where)} while moving.`);
+      }
+    },
+    remove: async (relDir: string) => {
+      await withCloud(() => store.deletePath(location.workingDirectory, relDir, true));
+      purgePathPrefix(
+        `${cloudWorkspaceRoot(location.provider, location.workingDirectory)}/${relDir}`,
+        "cloud",
+      );
+    },
+  };
+};
+
 let webviewReady = false;
 let inFlightSaves = 0;
 let activeClosePrompts = 0;
@@ -824,6 +878,26 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           "local",
         );
         return { mainFile };
+      },
+      moveTodoList: async ({ kind, provider, name, toKind, toProvider }) => {
+        const clean = name.trim();
+        if (!isValidTodoSegment(clean)) throw new Error("Todo list name must be a plain name.");
+        const now = await loadState();
+        const from = await todoTreeStore(now.settings, kind, provider);
+        const to = await todoTreeStore(now.settings, toKind, toProvider);
+        if (from.where === to.where) {
+          throw new Error(`Todo list "${clean}" is already in ${from.where}.`);
+        }
+        const relDir = `${TODOS_DIR}/${clean}`;
+        if (await to.has(relDir)) {
+          throw new Error(`Todo list "${clean}" already exists in ${to.where}.`);
+        }
+        const files = await from.read(relDir);
+        if (files.size === 0) throw new Error(`Todo list "${clean}" has no files to move.`);
+        // Copy everything first; the source is only deleted once every file landed.
+        await to.write(files);
+        await from.remove(relDir);
+        return { mainFile: todoListMainRelPath(clean), moved: files.size };
       },
       renameTodoTask: async ({ kind, provider, listName, oldName, newName }) => {
         const cleanList = listName.trim();

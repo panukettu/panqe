@@ -394,6 +394,21 @@ export type AppRPC = {
         params: { kind: Workspace; provider?: CloudProvider; oldName: string; newName: string };
         response: { mainFile: string };
       };
+      /**
+       * Move a todo list folder (`todos/<name>/`: tasks and files) to another
+       * workspace (local, r2, or gdrive): copy every file, then delete the source.
+       * Refuses when the target already has a list of that name.
+       */
+      moveTodoList: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          name: string;
+          toKind: Workspace;
+          toProvider?: CloudProvider;
+        };
+        response: { mainFile: string; moved: number };
+      };
       /** Rename a todo task folder and its primary `<task>.md` file. */
       renameTodoTask: {
         params: {

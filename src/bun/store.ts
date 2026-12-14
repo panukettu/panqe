@@ -1015,3 +1015,37 @@ export const deleteLocalTodoPath = async (
     });
   }
 };
+
+/**
+ * Every file under a workspace-relative folder (e.g. `todos/<list>`), read as
+ * text and keyed by workspace-relative path. Dot-files are skipped. Empty when
+ * the folder is missing.
+ */
+export const readLocalTree = async (
+  workingDirectory: string,
+  home: string,
+  relDir: string,
+): Promise<Map<string, string>> => {
+  const dir = localRelativePath(workingDirectory, home, relDir);
+  const out = new Map<string, string>();
+  if (!existsSync(dir)) return out;
+  for await (const rel of new Bun.Glob("**/*").scan({ cwd: dir, onlyFiles: true })) {
+    const relPath = `${relDir}/${rel.split("\\").join("/")}`;
+    if (!isValidRelativePath(relPath)) continue;
+    out.set(relPath, await Bun.file(join(dir, rel)).text());
+  }
+  return out;
+};
+
+/** Write workspace-relative files, creating missing folders. */
+export const writeLocalFiles = async (
+  workingDirectory: string,
+  home: string,
+  files: ReadonlyMap<string, string>,
+): Promise<void> => {
+  for (const [relPath, content] of files) {
+    const full = localRelativePath(workingDirectory, home, relPath);
+    await mkdir(dirname(full), { recursive: true });
+    await Bun.write(full, content);
+  }
+};

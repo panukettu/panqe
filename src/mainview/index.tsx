@@ -1637,6 +1637,53 @@ function App() {
     }
   };
 
+  /** Move a todo list (all tasks and files) to local, r2, or gdrive, then open it there. */
+  const handleMoveTodoList = async (
+    list: TodoList,
+    toKind: Workspace,
+    toProvider?: CloudProvider,
+  ) => {
+    if (closingRef.current) return;
+    const target = workspaceRef.current;
+    const provider = activeTodoProvider();
+    const dest = toKind === "cloud" ? cloudShortLabel(toProvider) : "local";
+    const listRel = `${TODOS_DIR}/${list.name}`;
+    try {
+      if (!(await saver.saveAll())) {
+        setError("save pending changes before moving this todo list.");
+        return;
+      }
+      flash(`moving todo list "${list.name}" to ${dest}…`);
+      const { mainFile, moved } = await withCloudOp(true, () =>
+        rpc.request.moveTodoList(
+          {
+            kind: target,
+            ...(provider && { provider }),
+            name: list.name,
+            toKind,
+            ...(toProvider && { toProvider }),
+          },
+          { maxRequestTime: Infinity },
+        ),
+      );
+      forgetTodoPrefix(listRel);
+      setTodoLists((prev) => {
+        const next = prev.filter((l) => l.name !== list.name);
+        todoListsRef.current = next;
+        return next;
+      });
+      const wsKey = workspaceKey(target, provider);
+      if (lastTodoRelPathRef.current.get(wsKey)?.startsWith(`${listRel}/`)) {
+        lastTodoRelPathRef.current.delete(wsKey);
+      }
+      await switchTo(toKind, undefined, toProvider, mainFile);
+      flash(`moved todo list "${list.name}" to ${dest} (${moved} file${moved === 1 ? "" : "s"})`);
+    } catch (err) {
+      setError(errorMessage(err));
+      editor.current?.focus();
+    }
+  };
+
   const handleRenameTodoTask = async (newName: string) => {
     if (closingRef.current) return;
     const list = activeTodoListRef.current;
@@ -3259,6 +3306,29 @@ function App() {
                       } satisfies PaletteCommand,
                     ]
                   : []),
+                ...(
+                  [
+                    ["local", undefined],
+                    ["cloud", "r2"],
+                    ["cloud", "gdrive"],
+                  ] as const
+                )
+                  .filter(
+                    ([kind, prov]) =>
+                      kind !== workspace || (kind === "cloud" && prov !== cloudProvider),
+                  )
+                  .map(
+                    ([kind, prov]) =>
+                      ({
+                        id: `todos:move-list-${prov ?? kind}`,
+                        label: `todos: move list to ${prov ?? kind}`,
+                        keywords: "transfer copy todo list workspace cloud local r2 gdrive drive",
+                        run: () => {
+                          closePalette();
+                          void handleMoveTodoList(activeTodoList, kind, prov);
+                        },
+                      }) satisfies PaletteCommand,
+                  ),
                 {
                   id: "todos:delete-list",
                   label: "todos: delete list",

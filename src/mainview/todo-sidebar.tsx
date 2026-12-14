@@ -32,7 +32,7 @@ type TodoSidebarProps = {
   activeConfigName?: string;
   dirtyFileNames: ReadonlySet<string>;
   // Shortcut labels
-  toggleShortcut?: string;
+  exitShortcut?: string;
   sidebarShortcut?: string;
   explorerShortcut?: string;
   openTodosShortcut?: string;
@@ -91,7 +91,7 @@ export function TodoSidebar({
   activeFileName,
   activeConfigName,
   dirtyFileNames,
-  toggleShortcut,
+  exitShortcut,
   sidebarShortcut,
   explorerShortcut,
   openTodosShortcut,
@@ -190,7 +190,7 @@ export function TodoSidebar({
   const switcherTitle = openTodosShortcut
     ? `switch or create todo list (${openTodosShortcut})`
     : "switch or create todo list";
-  const exitTitle = toggleShortcut ? `back to scratch (${toggleShortcut})` : "back to scratch file";
+  const exitTitle = exitShortcut ? `back to scratch (${exitShortcut})` : "back to scratch file";
   const closeTitle =
     tab === "files" && explorerShortcut
       ? `hide sidebar (${explorerShortcut})`

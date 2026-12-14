@@ -1411,7 +1411,6 @@ const MENU_ACTION_MAP: Record<MenuAction, true> = {
   "open-snips": true,
   "open-todos": true,
   "toggle-todos": true,
-  "toggle-todo-sidebar": true,
   "toggle-explorer": true,
   "toggle-cloud": true,
   "toggle-preview": true,
@@ -1464,8 +1463,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
       submenu: [
         menuItem("switch file…", "open-palette", kb["file.switch"]),
         menuItem("toggle files explorer", "toggle-explorer", kb["view.toggleExplorer"]),
-        menuItem("toggle todos / scratch", "toggle-todos", kb["todos.toggle"]),
-        menuItem("toggle todos sidebar", "toggle-todo-sidebar", kb["view.toggleTodos"]),
+        menuItem("toggle todos", "toggle-todos", kb["view.toggleTodos"]),
         menuItem("todos…", "open-todos", kb["todos.open"]),
         menuItem("command palette…", "open-commands", kb["palette.commands"]),
         menuItem("go to symbol…", "open-symbols", kb["palette.symbols"]),

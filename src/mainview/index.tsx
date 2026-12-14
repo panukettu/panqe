@@ -1135,31 +1135,51 @@ function App() {
     ensureSidebarData(tab);
   };
 
-  const toggleTodoSidebar = () => {
+  /**
+   * view.toggleTodos: in a todo file with the todos sidebar open, close both
+   * and return to scratch; otherwise open the todos sidebar and the last todo
+   * file (or the selected/first list, or the todo switcher when there is none).
+   */
+  const toggleTodos = async () => {
     if (closingRef.current) return;
     closePalette();
     closeThemes(true);
-    if (isConfigKind(kindRef.current)) {
-      void returnToWorkspace().then(() => {
-        if (isConfigKind(kindRef.current)) return;
-        sidebarUserToggledRef.current = true;
-        setSidebarTab("todos");
-        sidebarTabRef.current = "todos";
-        setTodoSidebarOpen(true);
-        ensureSidebarData("todos");
-      });
-      return;
-    }
-    if (todoSidebarOpenRef.current && sidebarTabRef.current === "todos") {
+    const inTodo =
+      !isConfigKind(kindRef.current) &&
+      !!parseTodoContext(shownPath.current, workspaceRootRef.current);
+    if (inTodo && todoSidebarOpenRef.current && sidebarTabRef.current === "todos") {
       sidebarUserToggledRef.current = false;
       setTodoSidebarOpen(false);
+      exitTodoView();
       return;
     }
     sidebarUserToggledRef.current = true;
     setSidebarTab("todos");
     sidebarTabRef.current = "todos";
     setTodoSidebarOpen(true);
-    ensureSidebarData("todos");
+    if (inTodo) {
+      ensureSidebarData("todos");
+      return;
+    }
+    const target = workspaceRef.current;
+    const provider = activeTodoProvider();
+    const wsKey = workspaceKey(target, provider);
+    const lists =
+      todoLoadedKeyRef.current === workspaceCacheKey(target, provider, workspaceRootRef.current)
+        ? todoListsRef.current
+        : await refreshTodos(target, provider);
+    const lastRel = lastTodoRelPathRef.current.get(wsKey);
+    const lastListName = lastRel?.split("/")[1];
+    if (lastRel && lastListName && lists.some((l) => l.name === lastListName)) {
+      await switchTo(target, undefined, provider, lastRel);
+      return;
+    }
+    const preferred = lists.find((l) => l.name === selectedSidebarListRef.current) ?? lists[0];
+    if (preferred) {
+      await switchTo(target, undefined, provider, preferred.mainFile);
+      return;
+    }
+    openPalette("todos");
   };
 
   const toggleExplorerSidebar = () => {
@@ -1948,41 +1968,6 @@ function App() {
   };
 
   /** Toggle cleanly between the active workspace's todos and scratch file (Cmd+Shift+T). */
-  const toggleTodosScratch = async () => {
-    if (closingRef.current) return;
-    closePalette();
-    closeThemes(true);
-    const target = workspaceRef.current;
-    const provider = activeTodoProvider();
-    const wsKey = workspaceKey(target, provider);
-    const inConfigNow = isConfigKind(kindRef.current);
-    const currentTodoCtx = !inConfigNow
-      ? parseTodoContext(shownPath.current, workspaceRootRef.current)
-      : undefined;
-
-    if (currentTodoCtx) {
-      exitTodoView();
-      return;
-    }
-
-    const lists =
-      todoLoadedKeyRef.current === wsKey
-        ? todoListsRef.current
-        : await refreshTodos(target, provider);
-    const lastRel = lastTodoRelPathRef.current.get(wsKey);
-    const lastListName = lastRel?.split("/")[1];
-    if (lastRel && lastListName && lists.some((l) => l.name === lastListName)) {
-      await switchTo(target, undefined, provider, lastRel);
-      return;
-    }
-    const preferred = lists.find((l) => l.name === selectedSidebarListRef.current) ?? lists[0];
-    if (preferred) {
-      await switchTo(target, undefined, provider, preferred.mainFile);
-      return;
-    }
-    openPalette("todos");
-  };
-
   /** The run shortcut: run the shown file's text, or a Markdown fenced TS/JS block at cursor. */
   const runShown = () => {
     if (closingRef.current) return;
@@ -2382,10 +2367,7 @@ function App() {
         openPalette("todos");
         break;
       case "toggle-todos":
-        void toggleTodosScratch();
-        break;
-      case "toggle-todo-sidebar":
-        toggleTodoSidebar();
+        void toggleTodos();
         break;
       case "toggle-explorer":
         toggleExplorerSidebar();
@@ -2580,7 +2562,6 @@ function App() {
       if (matchesKeybinding(kb["palette.commands"], e)) return hit(() => openPalette("commands"));
       if (matchesKeybinding(kb["palette.symbols"], e)) return hit(() => openPalette("symbols"));
       if (matchesKeybinding(kb["todos.open"], e)) return hit(() => openPalette("todos"));
-      if (matchesKeybinding(kb["todos.toggle"], e)) return hit(() => void toggleTodosScratch());
       if (matchesKeybinding(kb["todos.createList"], e)) {
         return hit(() => openPalette("create-todo-list"));
       }
@@ -2651,7 +2632,7 @@ function App() {
         }
       }
       if (matchesKeybinding(kb["view.toggleTodos"], e)) {
-        return hit(() => toggleTodoSidebar());
+        return hit(() => void toggleTodos());
       }
       if (matchesKeybinding(kb["view.toggleExplorer"], e)) {
         return hit(() => toggleExplorerSidebar());
@@ -3161,29 +3142,13 @@ function App() {
             },
           },
           {
-            id: "todos:toggle",
-            label: "todos: toggle todos / scratch",
-            keywords: "todo switch back scratch list",
-            shortcut: kbBadge("todos.toggle"),
-            current: !!activeTodoList,
-            currentLabel: activeTodoList ? "todos" : undefined,
-            run: () => {
-              closePalette();
-              void toggleTodosScratch();
-            },
-          },
-          {
             id: "view:toggle-todos",
-            label: "view: toggle todos sidebar",
-            keywords: "todo list checklist panel sidebar",
+            label: "view: toggle todos",
+            keywords: "todo list checklist panel sidebar scratch switch back",
             shortcut: kbBadge("view.toggleTodos"),
-            current: todoSidebarOpen && sidebarTab === "todos",
+            current: !!activeTodoList && todoSidebarOpen && sidebarTab === "todos",
             currentLabel: "open",
-            run: () => {
-              closePalette();
-              toggleTodoSidebar();
-              editor.current?.focus();
-            },
+            run: () => void toggleTodos(),
           },
           {
             id: "view:toggle-explorer",
@@ -3774,7 +3739,7 @@ function App() {
           activeFileName={currentDocName}
           activeConfigName={inConfig && shownFilePath ? fileName(shownFilePath) : undefined}
           dirtyFileNames={dirtyNames}
-          toggleShortcut={kbBadge("todos.toggle")}
+          exitShortcut={kbBadge("file.close")}
           sidebarShortcut={kbBadge("view.toggleTodos")}
           explorerShortcut={kbBadge("view.toggleExplorer")}
           openTodosShortcut={kbBadge("todos.open")}
@@ -3941,7 +3906,7 @@ function App() {
                 : `${shownFilePath}${kbBadge("view.toggleExplorer") ? ` — toggle files (${kbBadge("view.toggleExplorer")})` : ""}`
             }
             onClick={() => {
-              if (todoContext) toggleTodoSidebar();
+              if (todoContext) void toggleTodos();
               else toggleExplorerSidebar();
               editor.current?.focus();
             }}

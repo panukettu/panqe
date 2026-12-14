@@ -138,7 +138,7 @@
     "view.toggleTodos": {
       "type": "string",
       "default": "Opt+B",
-      "description": "Toggle the Todos tab in the left sidebar."
+      "description": "Open the todos sidebar and your last todo list, or (when already there) close both and return to the scratch file."
     },
     "view.toggleWordWrap": {
       "type": "string",
@@ -359,11 +359,6 @@
       "type": "string",
       "default": "",
       "description": "Remove duplicate lines from selection (or entire document) (supports chords)."
-    },
-    "todos.toggle": {
-      "type": "string",
-      "default": "Cmd+Shift+T",
-      "description": "Toggle between your active todo list and scratch file."
     },
     "todos.open": {
       "type": "string",

@@ -298,7 +298,6 @@ export type MenuAction =
   | "open-snips"
   | "open-todos"
   | "toggle-todos"
-  | "toggle-todo-sidebar"
   | "toggle-explorer"
   | "toggle-cloud"
   | "toggle-preview"

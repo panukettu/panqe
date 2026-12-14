@@ -70,7 +70,6 @@
   "edit.sortLines": "Opt+Shift+S",
   "edit.sortLinesDesc": "",
   "edit.deduplicateLines": "",
-  "todos.toggle": "Cmd+Shift+T",
   "todos.open": "Opt+T",
   "todos.newTask": "Opt+Shift+T",
   "todos.toggleDone": "Opt+D",

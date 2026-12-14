@@ -140,6 +140,16 @@
       "default": "Opt+B",
       "description": "Open the todos sidebar and your last todo list, or (when already there) close both and return to the scratch file."
     },
+    "nav.next": {
+      "type": "string",
+      "default": "Opt+J",
+      "description": "Open the next item: in a todo list the todo below (list overview, then tasks in order), elsewhere the file below in the files explorer."
+    },
+    "nav.previous": {
+      "type": "string",
+      "default": "Opt+K",
+      "description": "Open the previous item: in a todo list the todo above, elsewhere the file above in the files explorer."
+    },
     "view.toggleWordWrap": {
       "type": "string",
       "default": "Opt+Z",

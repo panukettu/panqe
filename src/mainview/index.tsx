@@ -350,6 +350,8 @@ function App() {
   const sidebarTabRef = useRef<SidebarTab>("todos");
   sidebarTabRef.current = sidebarTab;
   const [explorerFiles, setExplorerFiles] = useState<string[]>([]);
+  const explorerFilesRef = useRef(explorerFiles);
+  explorerFilesRef.current = explorerFiles;
   const [explorerLoading, setExplorerLoading] = useState(false);
   const explorerLoadedKeyRef = useRef<string | undefined>(undefined);
   const explorerSeqRef = useRef(0);
@@ -1097,6 +1099,37 @@ function App() {
 
   const openTodoRelPath = (relPath: string) => {
     void switchTo(workspaceRef.current, undefined, activeTodoProvider(), relPath);
+  };
+
+  /**
+   * nav.next / nav.previous: in a todo list, open the item below or above
+   * (the list overview, then its tasks in order); elsewhere, the file below or
+   * above in the files explorer. Stops at either end.
+   */
+  const navigate = async (step: 1 | -1) => {
+    if (closingRef.current || isConfigKind(kindRef.current)) return;
+    closePalette();
+    closeThemes(true);
+    const ctx = parseTodoContext(shownPath.current, workspaceRootRef.current);
+    if (ctx) {
+      const list = todoListsRef.current.find((l) => l.name === ctx.listName);
+      if (!list) return;
+      const items = [list.mainFile, ...list.tasks.map((t) => t.mainFile)];
+      const index = ctx.taskName ? 1 + list.tasks.findIndex((t) => t.name === ctx.taskName) : 0;
+      const next = items[index + step];
+      if (next) openTodoRelPath(next);
+      return;
+    }
+    const target = workspaceRef.current;
+    const provider = activeTodoProvider();
+    const files =
+      explorerLoadedKeyRef.current === workspaceCacheKey(target, provider, workspaceRootRef.current)
+        ? explorerFilesRef.current
+        : await refreshExplorerFiles(target, provider);
+    const current = shownPath.current ? fileName(shownPath.current) : undefined;
+    const index = current ? files.indexOf(current) : -1;
+    const next = index === -1 ? files[0] : files[index + step];
+    if (next && next !== current) openWorkspaceFile(next);
   };
 
   const openWorkspaceFile = (filename: string) => {
@@ -2685,6 +2718,8 @@ function App() {
       if (matchesKeybinding(kb["view.zoomOut"], e)) return hit(() => applyZoom(-1));
       if (matchesKeybinding(kb["view.zoomReset"], e)) return hit(() => applyZoom("reset"));
       if (paletteModeRef.current !== null || themeOpenRef.current) return;
+      if (matchesKeybinding(kb["nav.next"], e)) return hit(() => void navigate(1));
+      if (matchesKeybinding(kb["nav.previous"], e)) return hit(() => void navigate(-1));
       // Cmd+1..Cmd+9 switch directly to task #1..#9 when a todo list is open.
       if (
         activeTodoListRef.current &&
@@ -3149,6 +3184,20 @@ function App() {
             current: !!activeTodoList && todoSidebarOpen && sidebarTab === "todos",
             currentLabel: "open",
             run: () => void toggleTodos(),
+          },
+          {
+            id: "nav:next",
+            label: "nav: open next file or todo",
+            keywords: "below down navigate task",
+            shortcut: kbBadge("nav.next"),
+            run: () => void navigate(1),
+          },
+          {
+            id: "nav:previous",
+            label: "nav: open previous file or todo",
+            keywords: "above up navigate task",
+            shortcut: kbBadge("nav.previous"),
+            run: () => void navigate(-1),
           },
           {
             id: "view:toggle-explorer",

@@ -1229,6 +1229,13 @@ function App() {
     sidebarTabRef.current = "files";
     setTodoSidebarOpen(true);
     ensureSidebarData("files");
+    // Files and todos are separate views: leave a todo file for the scratch file.
+    if (
+      !isConfigKind(kindRef.current) &&
+      parseTodoContext(shownPath.current, workspaceRootRef.current)
+    ) {
+      exitTodoView();
+    }
   };
 
   const handleOpenSubtask = async (task: TodoTask, line: number) => {

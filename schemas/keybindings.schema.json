@@ -133,7 +133,7 @@
     "view.toggleExplorer": {
       "type": "string",
       "default": "Cmd+Shift+E",
-      "description": "Toggle the Files explorer tab in the left sidebar."
+      "description": "Toggle the Files explorer tab in the left sidebar; opening it from a todo file returns to the scratch file."
     },
     "view.toggleTodos": {
       "type": "string",

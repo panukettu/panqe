@@ -112,6 +112,7 @@ import {
   writeLocalFiles,
 } from "./store";
 import { loadWindowFrame, saveWindowFrame } from "./window-state";
+import { watchTodos } from "./todo-watch";
 import { createAppUpdater } from "./updater";
 
 const home = Utils.paths.home;
@@ -350,6 +351,37 @@ const languageServer = createLanguageServer({
   },
 });
 process.on("exit", () => languageServer.stop());
+
+/** The local workspace's todos/, watched for changes from other programs. */
+let todoWatch: { root: string; stop: () => void } | undefined;
+const applyTodoWatch = (settings: Settings) => {
+  const root = resolve(expandHome(settings.local.workingDirectory, home));
+  if (todoWatch?.root === root) return;
+  todoWatch?.stop();
+  todoWatch = { root, ...watchTodos(root, (relPaths) => void sendTodoChanges(root, relPaths)) };
+};
+process.on("exit", () => todoWatch?.stop());
+
+/** Tell the window about changed todo files: their new text, or that they're gone. */
+const sendTodoChanges = async (root: string, relPaths: string[]) => {
+  if (!webviewReady) return;
+  const removed: string[] = [];
+  const updated: { path: string; content: string }[] = [];
+  for (const rel of relPaths) {
+    const full = join(root, rel);
+    const info = await stat(full).catch(() => undefined);
+    if (!info) {
+      removed.push(full);
+      purgePathPrefix(full, "local");
+    } else if (info.isFile() && /\.mdx?$/i.test(rel)) {
+      const content = await Bun.file(full)
+        .text()
+        .catch(() => undefined);
+      if (content !== undefined) updated.push({ path: full, content });
+    }
+  }
+  rpc.send.workspaceChanged({ kind: "local", root, removed, updated });
+};
 /** settings.editor.languageServer; off, the server is stopped and the webview's traffic dropped. */
 let languageServerOn = true;
 const applyLanguageServer = (settings: Settings) => {
@@ -1206,6 +1238,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         applyWindowOptions(now.settings);
         appUpdater.setAutoUpdate(now.settings.autoUpdate);
         applyLanguageServer(now.settings);
+        applyTodoWatch(now.settings);
         if (appUpdater.state().phase === "ready") rpc.send.update(appUpdater.state());
         let opened: Opened;
         if (kind === "settings") {
@@ -1302,6 +1335,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             applyWindowOptions(state.settings);
             appUpdater.setAutoUpdate(state.settings.autoUpdate);
             applyLanguageServer(state.settings);
+            applyTodoWatch(state.settings);
             rpc.send.settings(state);
             // Adding or removing `cloud` shows or hides the cloud button.
             await sendCloud();
@@ -1828,7 +1862,7 @@ const handleCli = async (request: CliRequest): Promise<CliResponse> => {
     const { error } = await rpc.request.cli(action, { maxRequestTime: 120_000 });
     if (error) throw new Error(error);
   };
-  const changed = async (removed: string[], updated?: { path: string; content: string }) =>
+  const changed = async (removed: string[], updated?: { path: string; content: string }[]) =>
     rpc.send.workspaceChanged({
       ...target,
       root: await cliFullPath(settings, target, ""),
@@ -1961,7 +1995,7 @@ const handleCli = async (request: CliRequest): Promise<CliResponse> => {
       await changed(
         [full],
         listMainPath && listMainContent !== undefined
-          ? { path: listMainPath, content: listMainContent }
+          ? [{ path: listMainPath, content: listMainContent }]
           : undefined,
       );
       return { ok: true, output: `removed ${found.list}/${found.task}` };

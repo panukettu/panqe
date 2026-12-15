@@ -1318,13 +1318,14 @@ function App() {
       if (lastScratch && removed(`${root}/${lastScratch}`))
         lastScratchFileRef.current.delete(wsKey);
     }
-    if (change.updated) {
-      const { path, content } = change.updated;
+    for (const { path, content } of change.updated ?? []) {
+      // panqe's own save, or no news.
+      if (saver.isSaved(path, content)) continue;
       if (saver.isDirty(path)) {
         setError(
           `${fileName(path)} changed on disk since your unsaved edits began. ⌘S overwrites it with your text.`,
         );
-      } else {
+      } else if (path !== shownPath.current || editor.current?.text() !== content) {
         syncListMainBuffer(path, content);
       }
     }

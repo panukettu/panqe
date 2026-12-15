@@ -209,6 +209,8 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
       report(true);
     },
     /** Update saved baseline for a clean background file modified by the main process. */
+    /** Whether `content` is what was last saved (or loaded) for `path`. */
+    isSaved: (path: string, content: string) => files.get(path)?.saved === content,
     syncDisk: (path: string, diskContent: string) => {
       const file = files.get(path);
       if (!file || isDirty(path)) return;

@@ -324,15 +324,15 @@ export type CliAction =
   /** Save these files if they have unsaved edits (before the command changes them). */
   | { action: "flush"; paths: string[] };
 
-/** Files changed outside the window (the `panqe` command): `removed` are full paths (and everything under them). */
+/** Files changed outside the window (the `panqe` command, other programs): `removed` are full paths (and everything under them). */
 export type WorkspaceChange = {
   kind: Workspace;
   provider?: CloudProvider;
   /** Full path of that workspace's root. */
   root: string;
   removed: string[];
-  /** A file whose content changed meanwhile (a todo list's `<list>.md`). */
-  updated?: { path: string; content: string };
+  /** Files whose content changed meanwhile (e.g. a todo list's `<list>.md`). */
+  updated?: { path: string; content: string }[];
 };
 
 export type RunnableBlockInput = {

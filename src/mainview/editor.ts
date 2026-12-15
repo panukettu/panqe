@@ -685,7 +685,8 @@ export type EditorEvents = {
   jumpStatus?: (status: JumpStatus | null) => void;
   openLink?: (url: string) => void;
   /** Language server support for a file (src/mainview/lsp.ts); none when absent. */
-  languageServer?: (path: string, kind?: DocKind) => Extension;
+  /** `text`: the file's text, for a Markdown file's JS/TS fences. */
+  languageServer?: (path: string, kind: DocKind | undefined, text: () => string) => Extension;
 };
 
 const redrawHoveredLink = StateEffect.define<null>();
@@ -1089,8 +1090,8 @@ export const createEditor = async (
   const placeholderSlot = new Compartment();
   const keymapSlot = new Compartment();
   const lspSlot = new Compartment();
-  const lspExt = (filePath: string, kind?: DocKind): Extension =>
-    on.languageServer?.(filePath, kind) ?? [];
+  const lspExt = (filePath: string, kind: DocKind | undefined, text: () => string): Extension =>
+    on.languageServer?.(filePath, kind, text) ?? [];
 
   const runFormatJson = () => {
     const result = formatJsonInView(view, options.insertSpaces ? options.tabSize : "\t");
@@ -1269,7 +1270,7 @@ export const createEditor = async (
   ): Extension => (lang === "json" ? jsonSchemaExtension(filePath, kind, schemaRegistry) : []);
 
   /** The extensions for a file's state, from the current settings. */
-  const extensionsFor = (filePath: string, kind?: DocKind): Extension => {
+  const extensionsFor = (filePath: string, kind: DocKind | undefined, text: string): Extension => {
     const lang = languageForPath(filePath);
     return [
       base,
@@ -1280,7 +1281,7 @@ export const createEditor = async (
       themeSlot.of(currentThemeExt),
       optionSlot.of(optionExtensions(options)),
       lockSlot.of(lockExtension(locked)),
-      lspSlot.of(lspExt(filePath, kind)),
+      lspSlot.of(lspExt(filePath, kind, () => text)),
     ];
   };
 
@@ -1311,7 +1312,10 @@ export const createEditor = async (
 
   const view = new EditorView({
     parent: el,
-    state: EditorState.create({ doc: doc.content, extensions: extensionsFor(doc.path, doc.kind) }),
+    state: EditorState.create({
+      doc: doc.content,
+      extensions: extensionsFor(doc.path, doc.kind, doc.content),
+    }),
   });
   applyEditorStyle(view.dom, options);
   // Only the app check's build has it (electrobun.config.ts defines this).
@@ -1326,7 +1330,7 @@ export const createEditor = async (
         [themeSlot, currentThemeExt],
         [optionSlot, optionExtensions(options)],
         [lockSlot, lockExtension(locked)],
-        [lspSlot, lspExt(filePath, kind)],
+        [lspSlot, lspExt(filePath, kind, () => state.doc.toString())],
       ] as const
     )
       .filter(([slot, extension]) => slot.get(state) !== extension)
@@ -1364,7 +1368,10 @@ export const createEditor = async (
     view.setState(
       state
         ? withSettings(state, nextPath, nextKind)
-        : EditorState.create({ doc: content, extensions: extensionsFor(nextPath, nextKind) }),
+        : EditorState.create({
+            doc: content,
+            extensions: extensionsFor(nextPath, nextKind, content),
+          }),
     );
     // setState keeps the scroller where the previous file had it.
     view.dispatch({ effects: scroll ?? EditorView.scrollIntoView(0, { y: "start" }) });
@@ -1409,7 +1416,7 @@ export const createEditor = async (
         effects.push(schemaSlot.reconfigure(schemaExt(newPath, newLang, docKind)));
       }
       // The language server knows files by path.
-      effects.push(lspSlot.reconfigure(lspExt(newPath, docKind)));
+      effects.push(lspSlot.reconfigure(lspExt(newPath, docKind, () => view.state.doc.toString())));
       view.dispatch({ effects });
       return;
     }
@@ -1553,7 +1560,9 @@ export const createEditor = async (
         });
     },
     refreshLanguageServer: () => {
-      view.dispatch({ effects: lspSlot.reconfigure(lspExt(path, docKind)) });
+      view.dispatch({
+        effects: lspSlot.reconfigure(lspExt(path, docKind, () => view.state.doc.toString())),
+      });
     },
     dispose: () => {
       view.destroy();

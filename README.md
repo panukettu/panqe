@@ -132,7 +132,7 @@ panqe todos rm <index>   # remove the task numbered by `todos ls`
 
 ## TypeScript language server
 
-In `.ts`, `.tsx`, `.js` and `.jsx` files (local and cloud), hovering a name shows its inferred type and docs. Completions come from the language server, and signature help appears while typing call arguments. The server is TypeScript 7's native `tsc --lsp`, which ships inside the app (`Contents/Resources/app/typescript`). It starts the first time such a file is opened, in about 10 ms. Local files resolve their own `tsconfig.json` and `node_modules`. `PANQE_LSP_LOG=1` logs the server traffic to stdout.
+In `.ts`, `.tsx`, `.js` and `.jsx` files (local and cloud), and in a Markdown file's `ts`/`tsx`/`js`/`jsx` fences, hovering a name shows its inferred type and docs. Completions come from the language server, and signature help appears while typing call arguments. The server sees a Markdown file as one TypeScript file (`.<name>.md.panqe.ts`, or `.tsx` when a fence is JSX), which isn't written to disk. Prose is blanked out, so the code keeps its lines and columns. Each fence gets its own scope, as it runs on its own. Fences with `import`/`export` share the top level, so their imports resolve from the Markdown file's folder. The server is TypeScript 7's native `tsc --lsp`, which ships inside the app (`Contents/Resources/app/typescript`). It starts the first time such a file is opened, in about 10 ms. Local files resolve their own `tsconfig.json` and `node_modules`. `PANQE_LSP_LOG=1` logs the server traffic to stdout.
 
 ## Scratchbook & prompt templating
 

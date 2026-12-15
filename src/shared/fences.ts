@@ -165,3 +165,42 @@ export const resolveRunnableTarget = (
   const fence = fences[idx]!;
   return { code: fence.code, ext: fence.ext, lang: fence.lang, fenceIndex: idx };
 };
+
+/** Language server view of a Markdown file's JS/TS fences (see `maskFences`). */
+export type MaskedFences = {
+  /** The Markdown with everything but fence code blanked out: same lines and columns. */
+  text: string;
+  /** "tsx" when a fence needs JSX, else "ts". */
+  ext: "ts" | "tsx";
+};
+
+const IMPORTS_OR_EXPORTS = /^[ \t]*(import|export)[\s{*]/m;
+
+/**
+ * The Markdown `text` as one TypeScript file for a language server: fence code
+ * stays at its line and column, all else becomes spaces, so positions in the
+ * editor are positions in this file. A fence without imports or exports gets
+ * its own block scope (`{` and `}` in place of its fence lines), as it runs on
+ * its own; `export {}` at the end keeps the file a module. Undefined without
+ * JS/TS fences.
+ */
+export const maskFences = (text: string): MaskedFences | undefined => {
+  const fences = findRunnableFences(text);
+  if (!fences.length) return undefined;
+  const chars = text.replace(/[^\n]/g, " ").split("");
+  let unclosedBlock = false;
+  for (const fence of fences) {
+    const bodyStart = Math.min(text.indexOf("\n", fence.from) + 1 || text.length, text.length);
+    const bodyEnd = bodyStart + fence.code.length;
+    for (let i = bodyStart; i < bodyEnd; i++) chars[i] = text[i]!;
+    if (IMPORTS_OR_EXPORTS.test(fence.code)) continue;
+    chars[fence.from] = "{";
+    // The closing fence line follows the body; an unclosed fence runs to the end.
+    if (bodyEnd < text.length) chars[bodyEnd] = "}";
+    else unclosedBlock = true;
+  }
+  return {
+    text: `${chars.join("")}${unclosedBlock ? "\n}" : ""}\nexport {};\n`,
+    ext: fences.some((fence) => fence.ext === "tsx" || fence.ext === "jsx") ? "tsx" : "ts",
+  };
+};

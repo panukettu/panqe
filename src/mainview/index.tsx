@@ -74,7 +74,7 @@ import {
   onWorkspaceChanged,
   rpc,
 } from "./rpc";
-import { languageServerFor, onLanguageServerReset } from "./lsp";
+import { languageServerFor, onLanguageServerChange } from "./lsp";
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
 import { type SidebarTab, TodoSidebar } from "./todo-sidebar";
@@ -2952,7 +2952,7 @@ function App() {
         }
       }
     });
-    const stopLspReset = onLanguageServerReset(() => editor.current?.refreshLanguageServer());
+    const stopLspReset = onLanguageServerChange(() => editor.current?.refreshLanguageServer());
     const stopCli = onCli(runCliAction);
     const stopWorkspaceChanged = onWorkspaceChanged(applyWorkspaceChange);
     const stopCloudChanged = onCloudChanged((change) => {

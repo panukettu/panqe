@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createFrameReader, createLanguageServer, findTsServer, frame } from "../src/bun/lsp";
+import { maskFences } from "../src/shared/fences";
 
 describe("LSP framing", () => {
   test("splits frames across chunk boundaries, multibyte text included", () => {
@@ -56,57 +57,101 @@ const serverWith = (
   return server;
 };
 
+describe("Markdown fences for the language server", () => {
+  test("keeps fence code at its line and column and blanks the rest", () => {
+    const md = "# T\n\n```ts\nconst a = 1;\n```\ntext\n  ```js\nimport x from 'y';\n  ```\n";
+    const masked = maskFences(md)!;
+    expect(masked.ext).toBe("ts");
+    expect(masked.text.split("\n")).toEqual([
+      "   ",
+      "",
+      "{    ",
+      "const a = 1;",
+      "}  ",
+      "    ",
+      "       ",
+      "import x from 'y';",
+      "     ",
+      "",
+      "export {};",
+      "",
+    ]);
+    expect(maskFences("# no code\n```py\nx = 1\n```\n")).toBeUndefined();
+  });
+
+  test("closes an unclosed fence's block and picks tsx for JSX", () => {
+    const masked = maskFences("```tsx\nconst e = <b />;\n")!;
+    expect(masked.ext).toBe("tsx");
+    expect(masked.text).toBe("{     \nconst e = <b />;\n\n}\nexport {};\n");
+  });
+});
+
+/** A started server and a way to wait for the reply to a request id. */
+const session = async () => {
+  const inbox: { id?: number; result?: unknown }[] = [];
+  const server = serverWith((m) => inbox.push(JSON.parse(m) as { id?: number }));
+  let nextId = 1;
+  const request = async (method: string, params: unknown) => {
+    const id = nextId++;
+    server.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    for (let i = 0; i < 300; i++) {
+      const found = inbox.find((m) => m.id === id && "result" in m);
+      if (found) return found.result;
+      await Bun.sleep(10);
+    }
+    throw new Error(`no reply to ${method}`);
+  };
+  const notify = (method: string, params: unknown) =>
+    server.send(JSON.stringify({ jsonrpc: "2.0", method, params }));
+  await request("initialize", { processId: null, rootUri: null, capabilities: {} });
+  notify("initialized", {});
+  const open = (uri: string, languageId: string, text: string) =>
+    notify("textDocument/didOpen", { textDocument: { uri, languageId, version: 1, text } });
+  const hover = async (uri: string, line: number, character: number) =>
+    (
+      (await request("textDocument/hover", {
+        textDocument: { uri },
+        position: { line, character },
+      })) as { contents: { value: string } } | null
+    )?.contents.value ?? "";
+  return { open, hover, stop: () => server.stop() };
+};
+
 describe.skipIf(!binary)("TypeScript language server", () => {
   test("answers a hover with the inferred type", async () => {
-    const inbox: { id?: number; result?: unknown }[] = [];
-    const server = serverWith((m) => inbox.push(JSON.parse(m) as { id?: number }));
-    const reply = async (id: number) => {
-      for (let i = 0; i < 200; i++) {
-        const found = inbox.find((m) => m.id === id && "result" in m);
-        if (found) return found.result;
-        await Bun.sleep(10);
-      }
-      throw new Error(`no reply to ${id}`);
-    };
+    const { open, hover, stop } = await session();
     try {
-      server.send(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: { processId: null, rootUri: null, capabilities: {} },
-        }),
-      );
-      await reply(1);
-      server.send(JSON.stringify({ jsonrpc: "2.0", method: "initialized", params: {} }));
       const uri = "file:///cloud/r2/panqe/scratch.ts";
-      server.send(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          method: "textDocument/didOpen",
-          params: {
-            textDocument: {
-              uri,
-              languageId: "typescript",
-              version: 1,
-              text: "const xs = [1, 2].map((n) => ({ n, s: String(n) }));\n",
-            },
-          },
-        }),
-      );
-      server.send(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "textDocument/hover",
-          params: { textDocument: { uri }, position: { line: 0, character: 7 } },
-        }),
-      );
-      const hover = (await reply(2)) as { contents: { value: string } };
-      expect(hover.contents.value).toContain("const xs: {");
-      expect(hover.contents.value).toContain("s: string;");
+      open(uri, "typescript", "const xs = [1, 2].map((n) => ({ n, s: String(n) }));\n");
+      const value = await hover(uri, 0, 7);
+      expect(value).toContain("const xs: {");
+      expect(value).toContain("s: string;");
     } finally {
-      server.stop();
+      stop();
+    }
+  });
+
+  test("hovers in Markdown fences: each fence has its own scope", async () => {
+    const { open, hover, stop } = await session();
+    try {
+      const md = [
+        "# Notes",
+        "```ts",
+        "const x = [1, 2].map(String);",
+        "```",
+        "Some prose with const words.",
+        "```ts",
+        "const x = { n: 1 };",
+        "x;",
+        "```",
+      ].join("\n");
+      const uri = "file:///tmp/panqe-notes/.notes.md.panqe.ts";
+      open(uri, "typescript", maskFences(md)!.text);
+      expect(await hover(uri, 2, 6)).toContain("const x: string[]");
+      expect(await hover(uri, 7, 0)).toContain("const x: {");
+      expect(await hover(uri, 4, 16)).toBe("");
+    } finally {
+      stop();
     }
   });
 

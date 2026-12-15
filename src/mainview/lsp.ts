@@ -237,6 +237,21 @@ export const onLanguageServerChange = (listener: () => void) => {
   return () => void changeListeners.delete(listener);
 };
 
+let enabled = true;
+
+/** settings.editor.languageServer: off detaches every editor and drops the client. */
+export const setLanguageServerEnabled = (next: boolean) => {
+  if (next === enabled) return;
+  enabled = next;
+  // Editors re-pick their extension (none while off) before the client goes.
+  notifyChange();
+  if (!next) {
+    client?.disconnect();
+    client = undefined;
+    extensions.clear();
+  }
+};
+
 /** "ts" or "tsx" for a Markdown file with JS/TS fences, else undefined. */
 const fenceLanguage = (text: string) => maskFences(text)?.ext;
 
@@ -263,7 +278,7 @@ export const languageServerFor = (
   kind: DocKind | undefined,
   text: () => string,
 ): Extension => {
-  if (kind !== "local" && kind !== "cloud") return [];
+  if (!enabled || (kind !== "local" && kind !== "cloud")) return [];
   const lang = languageForPath(path);
   if (lang === "markdown") {
     const ext = fenceLanguage(text());

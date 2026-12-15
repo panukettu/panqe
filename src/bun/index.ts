@@ -350,6 +350,12 @@ const languageServer = createLanguageServer({
   },
 });
 process.on("exit", () => languageServer.stop());
+/** settings.editor.languageServer; off, the server is stopped and the webview's traffic dropped. */
+let languageServerOn = true;
+const applyLanguageServer = (settings: Settings) => {
+  languageServerOn = settings.editor.languageServer;
+  if (!languageServerOn) languageServer.stop();
+};
 
 /** The browser sign-in in progress; a second click on the cloud starts over. */
 let signingIn: AbortController | undefined;
@@ -1199,6 +1205,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         applyFrameRate(now.settings.fullFrameRate);
         applyWindowOptions(now.settings);
         appUpdater.setAutoUpdate(now.settings.autoUpdate);
+        applyLanguageServer(now.settings);
         if (appUpdater.state().phase === "ready") rpc.send.update(appUpdater.state());
         let opened: Opened;
         if (kind === "settings") {
@@ -1294,6 +1301,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             applyFrameRate(state.settings.fullFrameRate);
             applyWindowOptions(state.settings);
             appUpdater.setAutoUpdate(state.settings.autoUpdate);
+            applyLanguageServer(state.settings);
             rpc.send.settings(state);
             // Adding or removing `cloud` shows or hides the cloud button.
             await sendCloud();
@@ -1436,6 +1444,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         hideWindow();
       },
       lspSend: ({ message: text }) => {
+        if (!languageServerOn) return;
         if (logLsp) console.log(`lsp -> ${text.slice(0, 300)}`);
         try {
           languageServer.send(text);

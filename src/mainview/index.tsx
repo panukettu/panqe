@@ -74,7 +74,7 @@ import {
   onWorkspaceChanged,
   rpc,
 } from "./rpc";
-import { languageServerFor, onLanguageServerChange } from "./lsp";
+import { languageServerFor, onLanguageServerChange, setLanguageServerEnabled } from "./lsp";
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
 import { type SidebarTab, TodoSidebar } from "./todo-sidebar";
@@ -688,6 +688,7 @@ function App() {
       setWorkspaceRoot(nextRoot);
     }
     settingsRef.current = settings;
+    setLanguageServerEnabled(settings.editor.languageServer);
     document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
     document.documentElement.style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
     keybindingsRef.current = nextKb;
@@ -2900,6 +2901,7 @@ function App() {
         explorerLoadedKeyRef.current = undefined;
       }
       settingsRef.current = settings;
+      setLanguageServerEnabled(settings.editor.languageServer);
       document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
       document.documentElement.style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
       setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);

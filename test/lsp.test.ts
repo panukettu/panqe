@@ -190,4 +190,36 @@ describe.skipIf(!binary)("TypeScript language server", () => {
     await waitFor(() => inbox.some((m) => m.includes('"id":4')));
     server.stop();
   });
+  test("stopped (turned off), it stays down until a new client initializes", async () => {
+    const inbox: string[] = [];
+    const exits: string[] = [];
+    const server = serverWith(
+      (m) => inbox.push(m),
+      (reason) => exits.push(reason),
+    );
+    const waitFor = async (check: () => boolean) => {
+      for (let i = 0; i < 300 && !check(); i++) await Bun.sleep(10);
+      expect(check()).toBe(true);
+    };
+    const init = (id: number) =>
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "initialize",
+        params: { processId: null, rootUri: null, capabilities: {} },
+      });
+    server.send(init(1));
+    await waitFor(() => inbox.some((m) => m.includes('"id":1')));
+    server.stop();
+    inbox.length = 0;
+    server.send(
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "textDocument/hover", params: {} }),
+    );
+    await Bun.sleep(100);
+    expect(inbox).toEqual([]);
+    expect(exits).toEqual([]);
+    server.send(init(3));
+    await waitFor(() => inbox.some((m) => m.includes('"id":3')));
+    server.stop();
+  });
 });

@@ -41,6 +41,7 @@
     "scrollPastEnd": false,
     "closeBrackets": true,
     "autocomplete": true,
+    "languageServer": true,
     "jumpMode": "auto",
     "scrollbarSize": 8
   },

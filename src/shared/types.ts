@@ -64,6 +64,8 @@ export type EditorOptions = {
   closeBrackets: boolean;
   /** Suggest completions (keywords, names in the file) while typing. */
   autocomplete: boolean;
+  /** TypeScript's language server for JS/TS files and Markdown fences: hover types, completions, signature help. */
+  languageServer: boolean;
   /** How jump motion searches: "full" (whole file), "directional" (forward/back in viewport), or "auto" (viewport first, full-file fallback). */
   jumpMode: JumpMode;
   /** Pixels; 0 hides the scrollbars. */

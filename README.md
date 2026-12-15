@@ -132,7 +132,7 @@ panqe todos rm <index>   # remove the task numbered by `todos ls`
 
 ## TypeScript language server
 
-In `.ts`, `.tsx`, `.js` and `.jsx` files (local and cloud), and in a Markdown file's `ts`/`tsx`/`js`/`jsx` fences, hovering a name shows its inferred type and docs. Completions come from the language server, and signature help appears while typing call arguments. The server sees a Markdown file as one TypeScript file (`.<name>.md.panqe.ts`, or `.tsx` when a fence is JSX), which isn't written to disk. Prose is blanked out, so the code keeps its lines and columns. Each fence gets its own scope, as it runs on its own. Fences with `import`/`export` share the top level, so their imports resolve from the Markdown file's folder. The server is TypeScript 7's native `tsc --lsp`, which ships inside the app (`Contents/Resources/app/typescript`). It starts the first time such a file is opened, in about 10 ms. Local files resolve their own `tsconfig.json` and `node_modules`. `PANQE_LSP_LOG=1` logs the server traffic to stdout.
+In `.ts`, `.tsx`, `.js` and `.jsx` files (local and cloud), and in a Markdown file's `ts`/`tsx`/`js`/`jsx` fences, hovering a name shows its inferred type and docs. Completions come from the language server, and signature help appears while typing call arguments. The server sees a Markdown file as one TypeScript file (`.<name>.md.panqe.ts`, or `.tsx` when a fence is JSX), which isn't written to disk. Prose is blanked out, so the code keeps its lines and columns. Each fence gets its own scope, as it runs on its own. Fences with `import`/`export` share the top level, so their imports resolve from the Markdown file's folder. The server is TypeScript 7's native `tsc --lsp`, which ships inside the app (`Contents/Resources/app/typescript`). It starts the first time such a file is opened, in about 10 ms. Local files resolve their own `tsconfig.json` and `node_modules`. `PANQE_LSP_LOG=1` logs the server traffic to stdout. `"editor": { "languageServer": false }` in settings.json turns it off and stops the server.
 
 ## Scratchbook & prompt templating
 
@@ -184,30 +184,31 @@ Electrobun API docs: <https://framework.blackboard.sh/electrobun/apis/> (not Ele
 
 settings.json's `editor` section; any other key is an error. Defaults are in `src/shared/default-settings.json`.
 
-| Key                   | Default                               |                                                              |
-| --------------------- | ------------------------------------- | ------------------------------------------------------------ |
-| `fontFamily`          | `"Erisevka, ui-monospace, monospace"` | CSS font-family list                                         |
-| `fontSize`            | `13`                                  | pixels                                                       |
-| `fontWeight`          | `400`                                 | 1–1000 (bundled Erisevka has 350, 400, 450, 600 and 700)     |
-| `lineHeight`          | `23`                                  | pixels per line                                              |
-| `letterSpacing`       | `0`                                   | pixels between characters                                    |
-| `fontLigatures`       | `true`                                | the font's programming ligatures                             |
-| `fontSmoothing`       | `"auto"`                              | `"auto"` (CoreText smoothing) or `"antialiased"` (grayscale) |
-| `lineNumbers`         | `true`                                |                                                              |
-| `wordWrap`            | `true`                                | wrap long lines at the window edge                           |
-| `tabSize`             | `2`                                   | columns per tab and indent level, 1–16                       |
-| `insertSpaces`        | `true`                                | indent with spaces, or tabs when `false`                     |
-| `padding`             | `{ "top": 6, "bottom": 30 }`          | pixels above the first line and below the last               |
-| `highlightActiveLine` | `true`                                | shade the cursor's line                                      |
-| `cursorStyle`         | `"underline"`                         | `"line"`, `"underline"` or `"block"`                         |
-| `cursorWidth`         | `2`                                   | pixels: the line's width or the underline's thickness        |
-| `cursorBlinkRate`     | `1200`                                | milliseconds per blink; `0` doesn't blink                    |
-| `smoothCaret`         | `true`                                | glide the cursor (80 ms) instead of jumping                  |
-| `scrollPastEnd`       | `false`                               | let the last line scroll to the top                          |
-| `closeBrackets`       | `true`                                | type the closing bracket or quote too                        |
-| `autocomplete`        | `true`                                | suggest keywords and names from the file                     |
-| `jumpMode`            | `"auto"`                              | jump motion scope: `"auto"`, `"full"` or `"directional"`     |
-| `scrollbarSize`       | `8`                                   | pixels; `0` hides scrollbars                                 |
+| Key                   | Default                               |                                                                             |
+| --------------------- | ------------------------------------- | --------------------------------------------------------------------------- |
+| `fontFamily`          | `"Erisevka, ui-monospace, monospace"` | CSS font-family list                                                        |
+| `fontSize`            | `13`                                  | pixels                                                                      |
+| `fontWeight`          | `400`                                 | 1–1000 (bundled Erisevka has 350, 400, 450, 600 and 700)                    |
+| `lineHeight`          | `23`                                  | pixels per line                                                             |
+| `letterSpacing`       | `0`                                   | pixels between characters                                                   |
+| `fontLigatures`       | `true`                                | the font's programming ligatures                                            |
+| `fontSmoothing`       | `"auto"`                              | `"auto"` (CoreText smoothing) or `"antialiased"` (grayscale)                |
+| `lineNumbers`         | `true`                                |                                                                             |
+| `wordWrap`            | `true`                                | wrap long lines at the window edge                                          |
+| `tabSize`             | `2`                                   | columns per tab and indent level, 1–16                                      |
+| `insertSpaces`        | `true`                                | indent with spaces, or tabs when `false`                                    |
+| `padding`             | `{ "top": 6, "bottom": 30 }`          | pixels above the first line and below the last                              |
+| `highlightActiveLine` | `true`                                | shade the cursor's line                                                     |
+| `cursorStyle`         | `"underline"`                         | `"line"`, `"underline"` or `"block"`                                        |
+| `cursorWidth`         | `2`                                   | pixels: the line's width or the underline's thickness                       |
+| `cursorBlinkRate`     | `1200`                                | milliseconds per blink; `0` doesn't blink                                   |
+| `smoothCaret`         | `true`                                | glide the cursor (80 ms) instead of jumping                                 |
+| `scrollPastEnd`       | `false`                               | let the last line scroll to the top                                         |
+| `closeBrackets`       | `true`                                | type the closing bracket or quote too                                       |
+| `autocomplete`        | `true`                                | suggest keywords and names from the file                                    |
+| `languageServer`      | `true`                                | TypeScript hovers, completions and signature help; `false` stops the server |
+| `jumpMode`            | `"auto"`                              | jump motion scope: `"auto"`, `"full"` or `"directional"`                    |
+| `scrollbarSize`       | `8`                                   | pixels; `0` hides scrollbars                                                |
 
 ### Formatter options (`formatter`)
 

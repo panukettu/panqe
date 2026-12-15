@@ -145,9 +145,11 @@ export const createLanguageServer = (opts: {
       proc.stdin.write(frame(message));
       void proc.stdin.flush();
     },
+    /** Stop the server; only a new client's `initialize` starts it again. */
     stop: () => {
       const proc = child;
       child = undefined;
+      needsInitialize = true;
       proc?.kill();
     },
   };

@@ -17,19 +17,19 @@ export type CliRequest = Common &
   (
     | { cmd: "show" }
     | { cmd: "open"; path: string }
-    | { cmd: "todos" }
+    | { cmd: "tasks" }
     | { cmd: "ls"; path?: string }
     | { cmd: "rm"; path: string; recursive: boolean }
     | { cmd: "mkdir"; path: string }
-    | { cmd: "todos-ls" }
-    | { cmd: "todos-rm"; index: number }
+    | { cmd: "tasks-ls" }
+    | { cmd: "tasks-rm"; index: number }
   );
 
 export type CliResponse = { ok: true; output?: string } | { ok: false; error: string };
 
 /** Commands that bring the window forward; the rest work in the background. */
 export const isWindowCommand = (request: CliRequest) =>
-  request.cmd === "show" || request.cmd === "open" || request.cmd === "todos";
+  request.cmd === "show" || request.cmd === "open" || request.cmd === "tasks";
 
 export const USAGE = `usage: panqe [-p <provider>] [-o <file> | -t]
        panqe [-p <provider>] <command>
@@ -38,7 +38,7 @@ options:
   -o, --open <file>       open <file> in panqe, creating it if missing. Paths are
                           relative to the workspace; ./ and absolute paths must be
                           inside the local workspace.
-  -t, --todos             open panqe in the todos view
+  -t, --tasks             open panqe in the tasks view
   -p, --provider <name>   switch the current workspace: local, r2 or gdrive
   -h, --help              show this help
 
@@ -46,8 +46,8 @@ commands:
   ls [dir]                list files and folders in the current workspace
   rm [-r] <path>          remove a file (-r: a folder and everything in it)
   mkdir <dir>             create a folder
-  todos ls                list todo lists and their numbered tasks
-  todos rm <index>        remove the task numbered <index> by \`todos ls\`
+  tasks ls                list task lists and their numbered tasks
+  tasks rm <index>        remove the task numbered <index> by \`tasks ls\`
 
 Without a command, panqe opens (or comes to the front).`;
 
@@ -64,7 +64,7 @@ const PROVIDERS: Record<string, CliProvider> = {
 export const parseArgs = (argv: readonly string[], cwd: string): CliRequest | "help" => {
   let provider: CliProvider | undefined;
   let open: string | undefined;
-  let todos = false;
+  let tasks = false;
   let recursive = false;
   const positional: string[] = [];
   const value = (flag: string, i: number, inline: string | undefined) => {
@@ -101,8 +101,8 @@ export const parseArgs = (argv: readonly string[], cwd: string): CliRequest | "h
         if (inline === undefined) i++;
         break;
       case "-t":
-      case "--todos":
-        todos = true;
+      case "--tasks":
+        tasks = true;
         break;
       case "-r":
       case "-R":
@@ -115,16 +115,16 @@ export const parseArgs = (argv: readonly string[], cwd: string): CliRequest | "h
     }
   }
   const common = provider ? { provider, cwd } : { cwd };
-  if (open !== undefined && todos) throw new UsageError("use either --open or --todos");
+  if (open !== undefined && tasks) throw new UsageError("use either --open or --tasks");
   const [command, ...rest] = positional;
   if (command === undefined) {
     if (recursive) throw new UsageError("-r only goes with rm");
     if (open !== undefined) return { ...common, cmd: "open", path: open };
-    if (todos) return { ...common, cmd: "todos" };
+    if (tasks) return { ...common, cmd: "tasks" };
     return { ...common, cmd: "show" };
   }
-  if (open !== undefined || todos) {
-    throw new UsageError(`--open and --todos don't go with the ${command} command`);
+  if (open !== undefined || tasks) {
+    throw new UsageError(`--open and --tasks don't go with the ${command} command`);
   }
   if (recursive && command !== "rm") throw new UsageError("-r only goes with rm");
   const args = (count: number, usage: string) => {
@@ -142,17 +142,17 @@ export const parseArgs = (argv: readonly string[], cwd: string): CliRequest | "h
       return { ...common, cmd: "rm", path: args(1, "rm [-r] <path>")[0]!, recursive };
     case "mkdir":
       return { ...common, cmd: "mkdir", path: args(1, "mkdir <dir>")[0]! };
-    case "todos": {
+    case "tasks": {
       const [sub, ...subRest] = rest;
-      if (sub === "ls" && subRest.length === 0) return { ...common, cmd: "todos-ls" };
+      if (sub === "ls" && subRest.length === 0) return { ...common, cmd: "tasks-ls" };
       if (sub === "rm" && subRest.length === 1) {
         const index = Number(subRest[0]);
         if (!Number.isInteger(index) || index < 1) {
-          throw new UsageError(`"${subRest[0]}" isn't a task number from \`panqe todos ls\``);
+          throw new UsageError(`"${subRest[0]}" isn't a task number from \`panqe tasks ls\``);
         }
-        return { ...common, cmd: "todos-rm", index };
+        return { ...common, cmd: "tasks-rm", index };
       }
-      throw new UsageError("usage: panqe todos ls | panqe todos rm <index>");
+      throw new UsageError("usage: panqe tasks ls | panqe tasks rm <index>");
     }
     default:
       throw new UsageError(`unknown command "${command}"\n\n${USAGE}`);

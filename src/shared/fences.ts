@@ -35,9 +35,9 @@ const FENCE_EXTENSIONS: Record<string, string> = {
   jsx: "jsx",
 };
 
-const fenceExtension = (info: string): { lang: string; ext: string } | undefined => {
+export const fenceExtension = (info: string): { lang: string; ext: string } | undefined => {
   const lang = info.trim().split(/[\s{]/, 1)[0]?.toLowerCase() ?? "";
-  const ext = FENCE_EXTENSIONS[lang];
+  const ext = Object.hasOwn(FENCE_EXTENSIONS, lang) ? FENCE_EXTENSIONS[lang] : undefined;
   return ext ? { lang, ext } : undefined;
 };
 

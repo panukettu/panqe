@@ -16,24 +16,24 @@ import { FORMATTER_LANGUAGES } from "../shared/languages";
 import { isPlainObject, mergeDeep, type PlainObject } from "../shared/objects";
 import { THEME_IDS } from "../shared/themes";
 import {
-  addSubtodoInMarkdown,
-  addTodoCheckboxInMarkdown,
+  addSubtaskInMarkdown,
+  addTaskCheckboxInMarkdown,
   isValidRelativePath,
-  isValidTodoSegment,
-  parseTaskSubtodos,
-  parseTodoChecklist,
-  parseTodoTree,
-  removeTodoCheckboxInMarkdown,
-  renameTodoCheckboxInMarkdown,
-  todoFileRelPath,
-  todoListMainRelPath,
-  TODOS_DIR,
-  todoTaskMainRelPath,
-  toggleSubtodoLineInMarkdown,
-  toggleTodoCheckboxInMarkdown,
-  type TodoList,
-  type TodoSubItem,
-} from "../shared/todos";
+  isValidTaskSegment,
+  parseTaskSubtasks,
+  parseTaskChecklist,
+  parseTaskTree,
+  removeTaskCheckboxInMarkdown,
+  renameTaskCheckboxInMarkdown,
+  taskFileRelPath,
+  taskListMainRelPath,
+  TASKS_DIR,
+  taskMainRelPath,
+  toggleSubtaskLineInMarkdown,
+  toggleTaskCheckboxInMarkdown,
+  type TaskList,
+  type Subtask,
+} from "../shared/tasks";
 import type {
   CloudLocation,
   DirEntry,
@@ -621,7 +621,7 @@ export const renameLocalFile = async (oldPath: string, newFilename: string): Pro
   };
 };
 
-/** Resolve a validated workspace-relative path (e.g. `todos/sprint-a/task/task.md`) inside local workingDirectory. */
+/** Resolve a validated workspace-relative path (e.g. `tasks/sprint-a/task/task.md`) inside local workingDirectory. */
 export const localRelativePath = (
   workingDirectory: string,
   home: string,
@@ -640,23 +640,23 @@ export const localRelativePath = (
   return full;
 };
 
-const requireTodoSegment = (value: string, label: string): string => {
+const requireTaskSegment = (value: string, label: string): string => {
   const trimmed = value.trim();
-  if (!isValidTodoSegment(trimmed)) {
+  if (!isValidTaskSegment(trimmed)) {
     throw new Error(`${label} must be a plain name (no slashes or leading dot).`);
   }
   return trimmed;
 };
 
-/** Walk `<workingDirectory>/todos/` up to task depth and return structured TodoLists. */
-export const listLocalTodos = async (
+/** Walk `<workingDirectory>/tasks/` up to task depth and return structured TaskLists. */
+export const listLocalTasks = async (
   workingDirectory: string,
   home: string,
-): Promise<TodoList[]> => {
-  const todosRoot = join(expandHome(workingDirectory, home), TODOS_DIR);
+): Promise<TaskList[]> => {
+  const tasksRoot = join(expandHome(workingDirectory, home), TASKS_DIR);
   let listEntries;
   try {
-    listEntries = await readdir(todosRoot, { withFileTypes: true });
+    listEntries = await readdir(tasksRoot, { withFileTypes: true });
   } catch {
     return [];
   }
@@ -666,10 +666,10 @@ export const listLocalTodos = async (
   const taskDirs: { list: string; task: string }[] = [];
 
   for (const listEntry of listEntries) {
-    if (!isValidTodoSegment(listEntry.name) || !listEntry.isDirectory()) continue;
+    if (!isValidTaskSegment(listEntry.name) || !listEntry.isDirectory()) continue;
     const listName = listEntry.name;
     listDirs.push(listName);
-    const listDir = join(todosRoot, listName);
+    const listDir = join(tasksRoot, listName);
     let children;
     try {
       children = await readdir(listDir, { withFileTypes: true });
@@ -677,9 +677,9 @@ export const listLocalTodos = async (
       continue;
     }
     for (const child of children) {
-      if (!isValidTodoSegment(child.name)) continue;
+      if (!isValidTaskSegment(child.name)) continue;
       if (child.isFile()) {
-        relPaths.push(`${TODOS_DIR}/${listName}/${child.name}`);
+        relPaths.push(`${TASKS_DIR}/${listName}/${child.name}`);
       } else if (child.isDirectory()) {
         const taskName = child.name;
         taskDirs.push({ list: listName, task: taskName });
@@ -690,25 +690,25 @@ export const listLocalTodos = async (
           continue;
         }
         for (const f of taskFiles) {
-          if (isValidTodoSegment(f.name) && f.isFile()) {
-            relPaths.push(`${TODOS_DIR}/${listName}/${taskName}/${f.name}`);
+          if (isValidTaskSegment(f.name) && f.isFile()) {
+            relPaths.push(`${TASKS_DIR}/${listName}/${taskName}/${f.name}`);
           }
         }
       }
     }
   }
 
-  const prelim = parseTodoTree(relPaths, listDirs, taskDirs);
+  const prelim = parseTaskTree(relPaths, listDirs, taskDirs);
   const doneByList = new Map<string, Map<string, boolean>>();
-  const subtasksByTask = new Map<string, TodoSubItem[]>();
+  const subtasksByTask = new Map<string, Subtask[]>();
   const localBase = expandHome(workingDirectory, home);
 
   await Promise.all([
     ...listDirs.map(async (listName) => {
-      const mainPath = join(todosRoot, listName, `${listName}.md`);
+      const mainPath = join(tasksRoot, listName, `${listName}.md`);
       try {
         const text = await Bun.file(mainPath).text();
-        doneByList.set(listName, parseTodoChecklist(text));
+        doneByList.set(listName, parseTaskChecklist(text));
       } catch {
         // Missing list overview markdown: tasks default to undone.
       }
@@ -719,7 +719,7 @@ export const listLocalTodos = async (
         const fullPath = join(localBase, task.mainFile);
         try {
           const text = await Bun.file(fullPath).text();
-          subtasksByTask.set(task.mainFile, parseTaskSubtodos(text));
+          subtasksByTask.set(task.mainFile, parseTaskSubtasks(text));
         } catch {
           // Ignore unreadable task markdown.
         }
@@ -727,65 +727,65 @@ export const listLocalTodos = async (
     ),
   ]);
 
-  return parseTodoTree(relPaths, listDirs, taskDirs, doneByList, subtasksByTask);
+  return parseTaskTree(relPaths, listDirs, taskDirs, doneByList, subtasksByTask);
 };
 
-export const createLocalTodoList = async (
+export const createLocalTaskList = async (
   workingDirectory: string,
   home: string,
   name: string,
 ): Promise<string> => {
-  const clean = requireTodoSegment(name, "Todo list name");
-  const listDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${clean}`);
-  if (existsSync(listDir)) throw new Error(`Todo list "${clean}" already exists.`);
-  const relPath = todoListMainRelPath(clean);
+  const clean = requireTaskSegment(name, "Task list name");
+  const listDir = localRelativePath(workingDirectory, home, `${TASKS_DIR}/${clean}`);
+  if (existsSync(listDir)) throw new Error(`Task list "${clean}" already exists.`);
+  const relPath = taskListMainRelPath(clean);
   const mainFile = localRelativePath(workingDirectory, home, relPath);
   await mkdir(listDir, { recursive: true });
   await Bun.write(mainFile, `# ${clean}\n`);
   return relPath;
 };
 
-export const createLocalTodoTask = async (
+export const createLocalTask = async (
   workingDirectory: string,
   home: string,
   listName: string,
   taskName: string,
 ): Promise<string> => {
-  const cleanList = requireTodoSegment(listName, "Todo list name");
-  const cleanTask = requireTodoSegment(taskName, "Task name");
+  const cleanList = requireTaskSegment(listName, "Task list name");
+  const cleanTask = requireTaskSegment(taskName, "Task name");
   const taskDir = localRelativePath(
     workingDirectory,
     home,
-    `${TODOS_DIR}/${cleanList}/${cleanTask}`,
+    `${TASKS_DIR}/${cleanList}/${cleanTask}`,
   );
   if (existsSync(taskDir)) throw new Error(`Task "${cleanTask}" already exists in "${cleanList}".`);
-  const relPath = todoTaskMainRelPath(cleanList, cleanTask);
+  const relPath = taskMainRelPath(cleanList, cleanTask);
   const mainFile = localRelativePath(workingDirectory, home, relPath);
   await mkdir(taskDir, { recursive: true });
   await Bun.write(mainFile, `# ${cleanTask}\n`);
   // Sync `- [ ] <cleanTask>` into `<list>.md`.
-  const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
+  const listMain = localRelativePath(workingDirectory, home, taskListMainRelPath(cleanList));
   await serializePath(listMain, async () => {
     const currentListMd = await Bun.file(listMain)
       .text()
       .catch(() => `# ${cleanList}\n`);
-    const updatedListMd = addTodoCheckboxInMarkdown(currentListMd, cleanTask);
+    const updatedListMd = addTaskCheckboxInMarkdown(currentListMd, cleanTask);
     if (updatedListMd !== currentListMd) await Bun.write(listMain, updatedListMd);
   });
   return relPath;
 };
 
-export const createLocalTodoFile = async (
+export const createLocalTaskFile = async (
   workingDirectory: string,
   home: string,
   listName: string,
   filename: string,
   taskName?: string,
 ): Promise<string> => {
-  const cleanList = requireTodoSegment(listName, "Todo list name");
-  const cleanTask = taskName ? requireTodoSegment(taskName, "Task name") : undefined;
-  const cleanFile = requireTodoSegment(filename, "Filename");
-  const relPath = todoFileRelPath(cleanList, cleanFile, cleanTask);
+  const cleanList = requireTaskSegment(listName, "Task list name");
+  const cleanTask = taskName ? requireTaskSegment(taskName, "Task name") : undefined;
+  const cleanFile = requireTaskSegment(filename, "Filename");
+  const relPath = taskFileRelPath(cleanList, cleanFile, cleanTask);
   const full = localRelativePath(workingDirectory, home, relPath);
   if (await Bun.file(full).exists()) throw new Error(`"${cleanFile}" already exists here.`);
   await mkdir(dirname(full), { recursive: true });
@@ -793,20 +793,20 @@ export const createLocalTodoFile = async (
   return relPath;
 };
 
-export const renameLocalTodoList = async (
+export const renameLocalTaskList = async (
   workingDirectory: string,
   home: string,
   oldName: string,
   newName: string,
 ): Promise<string> => {
-  const cleanOld = requireTodoSegment(oldName, "Todo list name");
-  const cleanNew = requireTodoSegment(newName, "Todo list name");
-  const oldDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanOld}`);
-  const newDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanNew}`);
-  if (oldDir === newDir) return todoListMainRelPath(cleanNew);
-  if (!existsSync(oldDir)) throw new Error(`Todo list "${cleanOld}" does not exist.`);
+  const cleanOld = requireTaskSegment(oldName, "Task list name");
+  const cleanNew = requireTaskSegment(newName, "Task list name");
+  const oldDir = localRelativePath(workingDirectory, home, `${TASKS_DIR}/${cleanOld}`);
+  const newDir = localRelativePath(workingDirectory, home, `${TASKS_DIR}/${cleanNew}`);
+  if (oldDir === newDir) return taskListMainRelPath(cleanNew);
+  if (!existsSync(oldDir)) throw new Error(`Task list "${cleanOld}" does not exist.`);
   if (existsSync(newDir) && !(await isSameFsEntry(oldDir, newDir))) {
-    throw new Error(`Todo list "${cleanNew}" already exists.`);
+    throw new Error(`Task list "${cleanNew}" already exists.`);
   }
   await rename(oldDir, newDir);
   const oldMain = join(newDir, `${cleanOld}.md`);
@@ -817,22 +817,22 @@ export const renameLocalTodoList = async (
   ) {
     await rename(oldMain, newMain);
   }
-  return todoListMainRelPath(cleanNew);
+  return taskListMainRelPath(cleanNew);
 };
 
-export const renameLocalTodoTask = async (
+export const renameLocalTask = async (
   workingDirectory: string,
   home: string,
   listName: string,
   oldName: string,
   newName: string,
 ): Promise<string> => {
-  const cleanList = requireTodoSegment(listName, "Todo list name");
-  const cleanOld = requireTodoSegment(oldName, "Task name");
-  const cleanNew = requireTodoSegment(newName, "Task name");
-  const oldDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanList}/${cleanOld}`);
-  const newDir = localRelativePath(workingDirectory, home, `${TODOS_DIR}/${cleanList}/${cleanNew}`);
-  if (oldDir === newDir) return todoTaskMainRelPath(cleanList, cleanNew);
+  const cleanList = requireTaskSegment(listName, "Task list name");
+  const cleanOld = requireTaskSegment(oldName, "Task name");
+  const cleanNew = requireTaskSegment(newName, "Task name");
+  const oldDir = localRelativePath(workingDirectory, home, `${TASKS_DIR}/${cleanList}/${cleanOld}`);
+  const newDir = localRelativePath(workingDirectory, home, `${TASKS_DIR}/${cleanList}/${cleanNew}`);
+  if (oldDir === newDir) return taskMainRelPath(cleanList, cleanNew);
   if (!existsSync(oldDir)) throw new Error(`Task "${cleanOld}" does not exist.`);
   if (existsSync(newDir) && !(await isSameFsEntry(oldDir, newDir))) {
     throw new Error(`Task "${cleanNew}" already exists in "${cleanList}".`);
@@ -846,56 +846,56 @@ export const renameLocalTodoTask = async (
   ) {
     await rename(oldMain, newMain);
   }
-  const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
+  const listMain = localRelativePath(workingDirectory, home, taskListMainRelPath(cleanList));
   await serializePath(listMain, async () => {
     if (await Bun.file(listMain).exists()) {
       const currentListMd = await Bun.file(listMain).text();
-      const updated = renameTodoCheckboxInMarkdown(currentListMd, cleanOld, cleanNew);
+      const updated = renameTaskCheckboxInMarkdown(currentListMd, cleanOld, cleanNew);
       if (updated !== currentListMd) await Bun.write(listMain, updated);
     }
   });
-  return todoTaskMainRelPath(cleanList, cleanNew);
+  return taskMainRelPath(cleanList, cleanNew);
 };
 
-export const toggleLocalTodoDone = async (
+export const toggleLocalTaskDone = async (
   workingDirectory: string,
   home: string,
   listName: string,
   taskName: string,
   explicitDone?: boolean,
 ): Promise<{ done: boolean; mainFilePath: string; content: string }> => {
-  const cleanList = requireTodoSegment(listName, "Todo list name");
-  const cleanTask = requireTodoSegment(taskName, "Task name");
-  const mainFilePath = localRelativePath(workingDirectory, home, todoListMainRelPath(cleanList));
+  const cleanList = requireTaskSegment(listName, "Task list name");
+  const cleanTask = requireTaskSegment(taskName, "Task name");
+  const mainFilePath = localRelativePath(workingDirectory, home, taskListMainRelPath(cleanList));
   return serializePath(mainFilePath, async () => {
     await mkdir(dirname(mainFilePath), { recursive: true });
     const current = await Bun.file(mainFilePath)
       .text()
       .catch(() => `# ${cleanList}\n`);
-    const { content, done } = toggleTodoCheckboxInMarkdown(current, cleanTask, explicitDone);
+    const { content, done } = toggleTaskCheckboxInMarkdown(current, cleanTask, explicitDone);
     await Bun.write(mainFilePath, content);
     return { done, mainFilePath, content };
   });
 };
 
-export const toggleLocalTodoSubtask = async (
+export const toggleLocalSubtask = async (
   workingDirectory: string,
   home: string,
   relPath: string,
   line: number,
   explicitDone?: boolean,
-): Promise<{ done: boolean; path: string; content: string; subtasks: TodoSubItem[] }> => {
+): Promise<{ done: boolean; path: string; content: string; subtasks: Subtask[] }> => {
   const trimmed = relPath.trim();
-  if (!trimmed.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(trimmed)) {
-    throw new Error(`Refusing to edit outside ${TODOS_DIR}/: ${relPath}`);
+  if (!trimmed.startsWith(`${TASKS_DIR}/`) || !isValidRelativePath(trimmed)) {
+    throw new Error(`Refusing to edit outside ${TASKS_DIR}/: ${relPath}`);
   }
   if (!/\.mdx?$/i.test(trimmed)) {
-    throw new Error(`Sub-todos are only supported in Markdown files: ${trimmed}`);
+    throw new Error(`Sub-tasks are only supported in Markdown files: ${trimmed}`);
   }
   const filePath = localRelativePath(workingDirectory, home, trimmed);
   return serializePath(filePath, async () => {
     const current = await Bun.file(filePath).text();
-    const toggled = toggleSubtodoLineInMarkdown(current, line, explicitDone);
+    const toggled = toggleSubtaskLineInMarkdown(current, line, explicitDone);
     if (!toggled) {
       throw new Error(`No checkbox found at line ${line} in ${trimmed}.`);
     }
@@ -904,23 +904,23 @@ export const toggleLocalTodoSubtask = async (
       done: toggled.done,
       path: filePath,
       content: toggled.content,
-      subtasks: parseTaskSubtodos(toggled.content),
+      subtasks: parseTaskSubtasks(toggled.content),
     };
   });
 };
 
-export const addLocalTodoSubtask = async (
+export const addLocalSubtask = async (
   workingDirectory: string,
   home: string,
   relPath: string,
   text: string,
-): Promise<{ line: number; path: string; content: string; subtasks: TodoSubItem[] }> => {
+): Promise<{ line: number; path: string; content: string; subtasks: Subtask[] }> => {
   const trimmed = relPath.trim();
-  if (!trimmed.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(trimmed)) {
-    throw new Error(`Refusing to edit outside ${TODOS_DIR}/: ${relPath}`);
+  if (!trimmed.startsWith(`${TASKS_DIR}/`) || !isValidRelativePath(trimmed)) {
+    throw new Error(`Refusing to edit outside ${TASKS_DIR}/: ${relPath}`);
   }
   if (!/\.mdx?$/i.test(trimmed)) {
-    throw new Error(`Sub-todos are only supported in Markdown files: ${trimmed}`);
+    throw new Error(`Sub-tasks are only supported in Markdown files: ${trimmed}`);
   }
   const filePath = localRelativePath(workingDirectory, home, trimmed);
   return serializePath(filePath, async () => {
@@ -928,36 +928,36 @@ export const addLocalTodoSubtask = async (
     const current = await Bun.file(filePath)
       .text()
       .catch(() => "");
-    const added = addSubtodoInMarkdown(current, text);
+    const added = addSubtaskInMarkdown(current, text);
     await Bun.write(filePath, added.content);
     return {
       line: added.line,
       path: filePath,
       content: added.content,
-      subtasks: parseTaskSubtodos(added.content),
+      subtasks: parseTaskSubtasks(added.content),
     };
   });
 };
 
-export const deleteLocalTodoPath = async (
+export const deleteLocalTaskPath = async (
   workingDirectory: string,
   home: string,
   relPath: string,
   recursive: boolean,
 ): Promise<void> => {
   const trimmed = relPath.trim();
-  if (!trimmed.startsWith(`${TODOS_DIR}/`) || !isValidRelativePath(trimmed)) {
-    throw new Error(`Refusing to delete outside ${TODOS_DIR}/: ${relPath}`);
+  if (!trimmed.startsWith(`${TASKS_DIR}/`) || !isValidRelativePath(trimmed)) {
+    throw new Error(`Refusing to delete outside ${TASKS_DIR}/: ${relPath}`);
   }
   const target = localRelativePath(workingDirectory, home, trimmed);
   await rm(target, { recursive, force: false });
   const parts = trimmed.split("/");
-  if (recursive && parts.length === 3 && parts[0] === TODOS_DIR) {
-    const listMain = localRelativePath(workingDirectory, home, todoListMainRelPath(parts[1]!));
+  if (recursive && parts.length === 3 && parts[0] === TASKS_DIR) {
+    const listMain = localRelativePath(workingDirectory, home, taskListMainRelPath(parts[1]!));
     await serializePath(listMain, async () => {
       if (await Bun.file(listMain).exists()) {
         const current = await Bun.file(listMain).text();
-        const updated = removeTodoCheckboxInMarkdown(current, parts[2]!);
+        const updated = removeTaskCheckboxInMarkdown(current, parts[2]!);
         if (updated !== current) await Bun.write(listMain, updated);
       }
     });
@@ -965,7 +965,7 @@ export const deleteLocalTodoPath = async (
 };
 
 /**
- * Every file under a workspace-relative folder (e.g. `todos/<list>`), read as
+ * Every file under a workspace-relative folder (e.g. `tasks/<list>`), read as
  * text and keyed by workspace-relative path. Dot-files are skipped. Empty when
  * the folder is missing.
  */

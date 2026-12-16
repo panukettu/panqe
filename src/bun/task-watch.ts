@@ -1,14 +1,14 @@
 import { watch, type FSWatcher } from "node:fs";
 import { sep } from "node:path";
-import { TODOS_DIR } from "../shared/todos";
+import { TASKS_DIR } from "../shared/tasks";
 
 /**
- * Watch a local workspace for changes under `todos/` made outside panqe (other
+ * Watch a local workspace for changes under `tasks/` made outside panqe (other
  * editors, scripts), batched: `onChange` gets the changed workspace-relative
  * paths once things settle for `delayMs`. The whole workspace is watched, so a
- * `todos/` folder created later is seen too.
+ * `tasks/` folder created later is seen too.
  */
-export const watchTodos = (
+export const watchTasks = (
   root: string,
   onChange: (relPaths: string[]) => void,
   delayMs = 150,
@@ -25,7 +25,7 @@ export const watchTodos = (
     watcher = watch(root, { recursive: true }, (_event, name) => {
       if (!name) return;
       const rel = name.toString().split(sep).join("/");
-      if (rel !== TODOS_DIR && !rel.startsWith(`${TODOS_DIR}/`)) return;
+      if (rel !== TASKS_DIR && !rel.startsWith(`${TASKS_DIR}/`)) return;
       pending.add(rel);
       clearTimeout(timer);
       timer = setTimeout(flush, delayMs);

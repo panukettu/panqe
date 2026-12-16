@@ -66,7 +66,7 @@ export const onLspMessage = lspMessage.on;
 export const onLspExit = lspExit.on;
 
 let cliHandler: ((action: CliAction) => Promise<{ error?: string }>) | undefined;
-/** Carry out `panqe` commands (open a file, the todos view, a workspace). */
+/** Carry out `panqe` commands (open a file, the tasks view, a workspace). */
 export const onCli = (handler: (action: CliAction) => Promise<{ error?: string }>) => {
   cliHandler = handler;
   return () => {

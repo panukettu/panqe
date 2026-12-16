@@ -79,9 +79,9 @@ describe("toggleCheckboxInState", () => {
     expect(step3.state.doc.toString()).toBe("- [ ] one\n\n- [ ] two");
 
     // Mixed checked/unchecked checks all remaining unchecked items first.
-    const mixed = "- [x] done\n- [ ] todo";
+    const mixed = "- [x] done\n- [ ] task";
     const checkedAll = runToggle(mixed, EditorSelection.range(0, mixed.length));
-    expect(checkedAll.state.doc.toString()).toBe("- [x] done\n- [x] todo");
+    expect(checkedAll.state.doc.toString()).toBe("- [x] done\n- [x] task");
   });
 
   test("respects readOnly", () => {

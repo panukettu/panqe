@@ -3,7 +3,7 @@ import type { Keybindings, KeybindingsState } from "./keybindings";
 import type { FormatterLanguage } from "./languages";
 import type { SnipsLayerSource, SnipsMap, SnipsState } from "./snips";
 import type { THEME_IDS } from "./themes";
-import type { TodoList, TodoSubItem } from "./todos";
+import type { TaskList, Subtask } from "./tasks";
 
 export type {
   FormatterLanguage,
@@ -12,7 +12,7 @@ export type {
   SnipsLayerSource,
   SnipsMap,
   SnipsState,
-  TodoList,
+  TaskList,
 };
 
 export type ThemeId = (typeof THEME_IDS)[number];
@@ -154,7 +154,7 @@ export type Settings = {
   autoSaveDelay: number;
   /** Editor and app colours: one of the overload themes. */
   theme: ThemeId;
-  /** Base font size in pixels for UI chrome (palette, todo sidebar, output panel, status indicators). */
+  /** Base font size in pixels for UI chrome (palette, task sidebar, output panel, status indicators). */
   uiFontSize: number;
   /**
    * Run a .ts, .mts, .js, .mjs, .tsx or .jsx file after each save of it,
@@ -298,8 +298,8 @@ export type MenuAction =
   | "open-themes"
   | "open-keybindings"
   | "open-snips"
-  | "open-todos"
-  | "toggle-todos"
+  | "open-tasks"
+  | "toggle-tasks"
   | "toggle-explorer"
   | "toggle-cloud"
   | "toggle-preview"
@@ -320,7 +320,7 @@ export type MenuAction =
 export type CliAction =
   | { action: "workspace"; kind: Workspace; provider?: CloudProvider }
   | { action: "open"; kind: Workspace; provider?: CloudProvider; relativePath: string }
-  | { action: "todos"; kind: Workspace; provider?: CloudProvider }
+  | { action: "tasks"; kind: Workspace; provider?: CloudProvider }
   /** Save these files if they have unsaved edits (before the command changes them). */
   | { action: "flush"; paths: string[] };
 
@@ -331,7 +331,7 @@ export type WorkspaceChange = {
   /** Full path of that workspace's root. */
   root: string;
   removed: string[];
-  /** Files whose content changed meanwhile (e.g. a todo list's `<list>.md`). */
+  /** Files whose content changed meanwhile (e.g. a task list's `<list>.md`). */
   updated?: { path: string; content: string }[];
 };
 
@@ -359,7 +359,7 @@ export type AppRPC = {
           kind: Exclude<DocKind, "snips">;
           keep?: boolean;
           filename?: string;
-          /** Optional workspace-relative path (e.g. `todos/sprint-a/do-task-a/do-task-a.md`). */
+          /** Optional workspace-relative path (e.g. `tasks/sprint-a/do-task-a/do-task-a.md`). */
           relativePath?: string;
           provider?: CloudProvider;
         };
@@ -370,23 +370,23 @@ export type AppRPC = {
         params: { kind: Workspace; provider?: CloudProvider };
         response: { files: string[] };
       };
-      /** List all todo lists, tasks, and sibling files under `<workspace>/todos/`. */
-      listTodos: {
+      /** List all task lists, tasks, and sibling files under `<workspace>/tasks/`. */
+      listTasks: {
         params: { kind: Workspace; provider?: CloudProvider };
-        response: { lists: TodoList[] };
+        response: { lists: TaskList[] };
       };
-      /** Create a new todo list (`todos/<name>/<name>.md`) and return its relative path. */
-      createTodoList: {
+      /** Create a new task list (`tasks/<name>/<name>.md`) and return its relative path. */
+      createTaskList: {
         params: { kind: Workspace; provider?: CloudProvider; name: string };
         response: { relativePath: string };
       };
-      /** Create a new task inside a todo list (`todos/<list>/<task>/<task>.md`). */
-      createTodoTask: {
+      /** Create a new task inside a task list (`tasks/<list>/<task>/<task>.md`). */
+      createTask: {
         params: { kind: Workspace; provider?: CloudProvider; listName: string; taskName: string };
         response: { relativePath: string; listMainPath?: string; listMainContent?: string };
       };
-      /** Create a sibling file inside a todo list or task folder. */
-      createTodoFile: {
+      /** Create a sibling file inside a task list or task folder. */
+      createTaskFile: {
         params: {
           kind: Workspace;
           provider?: CloudProvider;
@@ -396,17 +396,17 @@ export type AppRPC = {
         };
         response: { relativePath: string };
       };
-      /** Rename a todo list folder and its primary `<list>.md` file. */
-      renameTodoList: {
+      /** Rename a task list folder and its primary `<list>.md` file. */
+      renameTaskList: {
         params: { kind: Workspace; provider?: CloudProvider; oldName: string; newName: string };
         response: { mainFile: string };
       };
       /**
-       * Move a todo list folder (`todos/<name>/`: tasks and files) to another
+       * Move a task list folder (`tasks/<name>/`: tasks and files) to another
        * workspace (local, r2, or gdrive): copy every file, then delete the source.
        * Refuses when the target already has a list of that name.
        */
-      moveTodoList: {
+      moveTaskList: {
         params: {
           kind: Workspace;
           provider?: CloudProvider;
@@ -416,8 +416,8 @@ export type AppRPC = {
         };
         response: { mainFile: string; moved: number };
       };
-      /** Rename a todo task folder and its primary `<task>.md` file. */
-      renameTodoTask: {
+      /** Rename a task folder and its primary `<task>.md` file. */
+      renameTask: {
         params: {
           kind: Workspace;
           provider?: CloudProvider;
@@ -427,8 +427,8 @@ export type AppRPC = {
         };
         response: { mainFile: string };
       };
-      /** Delete a todo list, task, or file under `todos/` (with native confirmation). */
-      deleteTodoPath: {
+      /** Delete a task list, task, or file under `tasks/` (with native confirmation). */
+      deleteTaskPath: {
         params: {
           kind: Workspace;
           provider?: CloudProvider;
@@ -439,7 +439,7 @@ export type AppRPC = {
         response: { deleted: boolean; listMainPath?: string; listMainContent?: string };
       };
       /** Toggle (or set) a task's `- [ ]` / `- [x]` checkbox inside `<list>.md`. */
-      toggleTodoDone: {
+      toggleTaskDone: {
         params: {
           kind: Workspace;
           provider?: CloudProvider;
@@ -449,8 +449,8 @@ export type AppRPC = {
         };
         response: { done: boolean; mainFilePath: string; content: string };
       };
-      /** Toggle (or set) a sub-todo checkbox at 1-based `line` inside a task's `<task>.md`. */
-      toggleTodoSubtask: {
+      /** Toggle (or set) a sub-task checkbox at 1-based `line` inside a task's `<task>.md`. */
+      toggleSubtask: {
         params: {
           kind: Workspace;
           provider?: CloudProvider;
@@ -458,17 +458,17 @@ export type AppRPC = {
           line: number;
           done?: boolean;
         };
-        response: { done: boolean; path: string; content: string; subtasks: TodoSubItem[] };
+        response: { done: boolean; path: string; content: string; subtasks: Subtask[] };
       };
-      /** Append a `- [ ] <text>` sub-todo to a task's `<task>.md`. */
-      addTodoSubtask: {
+      /** Append a `- [ ] <text>` sub-task to a task's `<task>.md`. */
+      addSubtask: {
         params: {
           kind: Workspace;
           provider?: CloudProvider;
           relativePath: string;
           text: string;
         };
-        response: { line: number; path: string; content: string; subtasks: TodoSubItem[] };
+        response: { line: number; path: string; content: string; subtasks: Subtask[] };
       };
       /** Rename the currently open local or cloud file to `newFilename` in the same folder. */
       renameFile: {
@@ -656,7 +656,7 @@ export type Drive = {
   rename?: (file: CloudFile, newName: string) => Promise<CloudFile>;
   /** Recursively list relative paths under `<workingDirectory>/<subDir>/`. */
   listTree?: (workingDirectory: string, subDir: string) => Promise<string[]>;
-  /** Read multiple workspace-relative files in parallel (used to fast-load todo `<list>.md` checkboxes). */
+  /** Read multiple workspace-relative files in parallel (used to fast-load task `<list>.md` checkboxes). */
   readMany?: (workingDirectory: string, relPaths: string[]) => Promise<Map<string, string>>;
   /** Rename a folder/prefix under `workingDirectory`, optionally renaming its primary file. */
   renamePrefix?: (

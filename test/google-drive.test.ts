@@ -123,9 +123,9 @@ describe("google drive", () => {
           files: [{ id: "p", name: "panqe", mimeType: "application/vnd.google-apps.folder" }],
         });
       }
-      if (q.includes("name = 'todos'")) {
+      if (q.includes("name = 'tasks'")) {
         return Response.json({
-          files: [{ id: "td", name: "todos", mimeType: "application/vnd.google-apps.folder" }],
+          files: [{ id: "td", name: "tasks", mimeType: "application/vnd.google-apps.folder" }],
         });
       }
       if (q.includes("name = 'sprint'")) {
@@ -151,9 +151,9 @@ describe("google drive", () => {
     };
     const drive = createDrive({ get: async () => "tok", invalidate: () => {} }, fetcher);
     expect(await drive.list?.("panqe")).toEqual(["page1.md", "page2.md"]);
-    const batch = await drive.readMany?.("panqe", ["todos/sprint/sprint.md", "todos/gone/gone.md"]);
-    expect(batch?.get("todos/sprint/sprint.md")).toBe("- [x] t1\n");
-    expect(batch?.has("todos/gone/gone.md")).toBe(false);
+    const batch = await drive.readMany?.("panqe", ["tasks/sprint/sprint.md", "tasks/gone/gone.md"]);
+    expect(batch?.get("tasks/sprint/sprint.md")).toBe("- [x] t1\n");
+    expect(batch?.has("tasks/gone/gone.md")).toBe(false);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
     await expect(
       drive.rename?.(

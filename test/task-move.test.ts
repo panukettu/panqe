@@ -3,9 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createLocalTodoFile,
-  createLocalTodoList,
-  createLocalTodoTask,
+  createLocalTaskFile,
+  createLocalTaskList,
+  createLocalTask,
   listLocalDir,
   makeLocalDir,
   readLocalTree,
@@ -13,7 +13,7 @@ import {
   writeLocalFiles,
 } from "../src/bun/store";
 
-describe("local todo tree copy", () => {
+describe("local task tree copy", () => {
   let src: string;
   let dst: string;
   beforeEach(async () => {
@@ -26,26 +26,26 @@ describe("local todo tree copy", () => {
   });
 
   test("reads every file of a list and writes it into another workspace", async () => {
-    await createLocalTodoList(src, "/home", "sprint");
-    await createLocalTodoTask(src, "/home", "sprint", "task-a");
-    await createLocalTodoFile(src, "/home", "sprint", "notes.json", "task-a");
-    await createLocalTodoList(src, "/home", "sprint-2");
-    await Bun.write(join(src, "todos/sprint/.DS_Store"), "x");
+    await createLocalTaskList(src, "/home", "sprint");
+    await createLocalTask(src, "/home", "sprint", "task-a");
+    await createLocalTaskFile(src, "/home", "sprint", "notes.json", "task-a");
+    await createLocalTaskList(src, "/home", "sprint-2");
+    await Bun.write(join(src, "tasks/sprint/.DS_Store"), "x");
 
-    const files = await readLocalTree(src, "/home", "todos/sprint");
+    const files = await readLocalTree(src, "/home", "tasks/sprint");
     expect([...files.keys()].sort()).toEqual([
-      "todos/sprint/sprint.md",
-      "todos/sprint/task-a/notes.json",
-      "todos/sprint/task-a/task-a.md",
+      "tasks/sprint/sprint.md",
+      "tasks/sprint/task-a/notes.json",
+      "tasks/sprint/task-a/task-a.md",
     ]);
-    expect(files.get("todos/sprint/sprint.md")).toContain("- [ ] task-a");
+    expect(files.get("tasks/sprint/sprint.md")).toContain("- [ ] task-a");
 
     await writeLocalFiles(dst, "/home", files);
-    expect(await readLocalTree(dst, "/home", "todos/sprint")).toEqual(files);
+    expect(await readLocalTree(dst, "/home", "tasks/sprint")).toEqual(files);
   });
 
   test("a missing folder reads as empty", async () => {
-    expect((await readLocalTree(src, "/home", "todos/nope")).size).toBe(0);
+    expect((await readLocalTree(src, "/home", "tasks/nope")).size).toBe(0);
   });
 
   test("refuses paths outside the workspace", async () => {

@@ -10,14 +10,14 @@ describe("close-action resolution", () => {
     expect(isConfigDocKind("cloud")).toBe(false);
   });
 
-  test("closes overlays, output panel, and markdown preview before config, todos, or hiding", () => {
+  test("closes overlays, output panel, and markdown preview before config, tasks, or hiding", () => {
     expect(
       resolveCloseAction({
         overlayOpen: true,
         outputOpen: true,
         previewVisible: true,
         kind: "snips",
-        inTodo: true,
+        inTask: true,
       }),
     ).toBe("close-overlay");
 
@@ -27,7 +27,7 @@ describe("close-action resolution", () => {
         outputOpen: true,
         previewVisible: true,
         kind: "local",
-        inTodo: false,
+        inTask: false,
       }),
     ).toBe("close-output");
 
@@ -37,12 +37,12 @@ describe("close-action resolution", () => {
         outputOpen: false,
         previewVisible: true,
         kind: "local",
-        inTodo: false,
+        inTask: false,
       }),
     ).toBe("close-preview");
   });
 
-  test("returns to scratch from settings, keybindings, snips, and todos; hides window from scratch", () => {
+  test("returns to scratch from settings, keybindings, snips, and tasks; hides window from scratch", () => {
     for (const kind of ["settings", "keybindings", "snips"] as const) {
       expect(
         resolveCloseAction({
@@ -50,7 +50,7 @@ describe("close-action resolution", () => {
           outputOpen: false,
           previewVisible: false,
           kind,
-          inTodo: false,
+          inTask: false,
         }),
       ).toBe("return-from-config");
     }
@@ -61,9 +61,9 @@ describe("close-action resolution", () => {
         outputOpen: false,
         previewVisible: false,
         kind: "local",
-        inTodo: true,
+        inTask: true,
       }),
-    ).toBe("exit-todo");
+    ).toBe("exit-task");
 
     expect(
       resolveCloseAction({
@@ -71,7 +71,7 @@ describe("close-action resolution", () => {
         outputOpen: false,
         previewVisible: false,
         kind: "local",
-        inTodo: false,
+        inTask: false,
       }),
     ).toBe("hide-window");
 
@@ -81,7 +81,7 @@ describe("close-action resolution", () => {
         outputOpen: false,
         previewVisible: false,
         kind: "cloud",
-        inTodo: false,
+        inTask: false,
       }),
     ).toBe("hide-window");
   });

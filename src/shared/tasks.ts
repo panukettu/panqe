@@ -1,41 +1,53 @@
 import { isValidFilename } from "./cloud";
 
-export const TODOS_DIR = "todos";
+export const TASKS_DIR = "tasks";
+/** Where task lists lived before 0.9. */
+export const LEGACY_TASKS_DIR = "todos";
 
-export type TodoSubItem = {
+/** Move `todos/` to `tasks/` when only `todos/` exists. True when moved. */
+export const moveLegacyTaskFolder = async (tree: {
+  has: (relDir: string) => Promise<boolean>;
+  rename: (oldRelDir: string, newRelDir: string) => Promise<void>;
+}): Promise<boolean> => {
+  if (!(await tree.has(LEGACY_TASKS_DIR)) || (await tree.has(TASKS_DIR))) return false;
+  await tree.rename(LEGACY_TASKS_DIR, TASKS_DIR);
+  return true;
+};
+
+export type Subtask = {
   /** 1-based line number inside the task's primary markdown file. */
   line: number;
   /** Checkbox label text. */
   text: string;
-  /** Whether the sub-todo is checked (`- [x]` / `- [X]`). */
+  /** Whether the sub-task is checked (`- [x]` / `- [X]`). */
   done: boolean;
   /** Visual nesting depth (0 = top-level, 1..3 = indented). */
   indent: number;
 };
 
-export type TodoTask = {
+export type Task = {
   name: string;
   /** Whether the task is checked off (`- [x]`) in the list's `<list>.md` file. */
   done: boolean;
-  /** Workspace-relative path to the task's primary note file, e.g. `todos/sprint-a/task-1/task-1.md`. */
+  /** Workspace-relative path to the task's primary note file, e.g. `tasks/sprint-a/task-1/task-1.md`. */
   mainFile: string;
   /** Workspace-relative paths of all files in this task folder (primary file first). */
   files: string[];
-  /** Sub-todos parsed from `- [ ]` / `- [x]` checkboxes inside the task's primary markdown file. */
-  subtasks: TodoSubItem[];
+  /** Sub-tasks parsed from `- [ ]` / `- [x]` checkboxes inside the task's primary markdown file. */
+  subtasks: Subtask[];
 };
 
-export type TodoList = {
+export type TaskList = {
   name: string;
-  /** Workspace-relative path to the list's primary note file, e.g. `todos/sprint-a/sprint-a.md`. */
+  /** Workspace-relative path to the list's primary note file, e.g. `tasks/sprint-a/sprint-a.md`. */
   mainFile: string;
   /** Workspace-relative paths of sibling files directly inside the list folder (primary file first). */
   files: string[];
-  /** Task folders inside this todo list, sorted naturally. */
-  tasks: TodoTask[];
+  /** Task folders inside this task list, sorted naturally. */
+  tasks: Task[];
 };
 
-export type TodoContext = {
+export type TaskContext = {
   listName: string;
   taskName?: string;
   relPath: string;
@@ -45,8 +57,8 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 export const naturalCompare = (a: string, b: string) =>
   collator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 
-/** Safe single folder/file segment for todo names (no slashes, hidden dotfiles, "." or ".."). */
-export const isValidTodoSegment = (name: string): boolean => {
+/** Safe single folder/file segment for task names (no slashes, hidden dotfiles, "." or ".."). */
+export const isValidTaskSegment = (name: string): boolean => {
   const trimmed = name.trim();
   return isValidFilename(trimmed) && !trimmed.startsWith(".");
 };
@@ -61,16 +73,16 @@ export const isValidRelativePath = (relPath: string): boolean => {
   );
 };
 
-export const todoListMainRelPath = (listName: string): string =>
-  `${TODOS_DIR}/${listName}/${listName}.md`;
+export const taskListMainRelPath = (listName: string): string =>
+  `${TASKS_DIR}/${listName}/${listName}.md`;
 
-export const todoTaskMainRelPath = (listName: string, taskName: string): string =>
-  `${TODOS_DIR}/${listName}/${taskName}/${taskName}.md`;
+export const taskMainRelPath = (listName: string, taskName: string): string =>
+  `${TASKS_DIR}/${listName}/${taskName}/${taskName}.md`;
 
-export const todoFileRelPath = (listName: string, filename: string, taskName?: string): string =>
+export const taskFileRelPath = (listName: string, filename: string, taskName?: string): string =>
   taskName
-    ? `${TODOS_DIR}/${listName}/${taskName}/${filename}`
-    : `${TODOS_DIR}/${listName}/${filename}`;
+    ? `${TASKS_DIR}/${listName}/${taskName}/${filename}`
+    : `${TASKS_DIR}/${listName}/${filename}`;
 
 export const sortScopedFiles = (files: readonly string[], mainFile: string): string[] => {
   const unique = [...new Set(files)];
@@ -83,15 +95,15 @@ export const sortScopedFiles = (files: readonly string[], mainFile: string): str
 };
 
 /**
- * Build structured `TodoList[]` from workspace-relative file paths under `todos/`.
+ * Build structured `TaskList[]` from workspace-relative file paths under `tasks/`.
  * Supports:
- *   - `todos/<list>/<file>` (list-level files, including `<list>.md`)
- *   - `todos/<list>/<task>/<file>` (task-level files, including `<task>.md`)
+ *   - `tasks/<list>/<file>` (list-level files, including `<list>.md`)
+ *   - `tasks/<list>/<task>/<file>` (task-level files, including `<task>.md`)
  * Also accepts optional `listDirs` and `taskDirs` (`<list>/<task>`) so empty
  * folders (e.g. a task whose files were deleted) remain visible.
  */
 const CHECKBOX_LINE_RE = /^([ \t]*[-*+][ \t]+\[)([ xX])(\][ \t]+)(.+?)\s*$/;
-const SUBTODO_LINE_RE = /^([ \t]*)((?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t]+)(.+?)([ \t]*)$/;
+const SUBTASK_LINE_RE = /^([ \t]*)((?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t]+)(.+?)([ \t]*)$/;
 const FENCE_OPEN_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 
 const measureIndent = (raw: string): number => {
@@ -117,10 +129,10 @@ const isFenceClose = (line: string, char: string, minLen: number): boolean => {
 
 /**
  * Parse Markdown task checkboxes (`- [ ] ...`, `- [x] ...`, `1. [ ] ...`) inside a
- * task's `<task>.md` into sub-todos for the sidebar, ignoring fenced code blocks.
+ * task's `<task>.md` into sub-tasks for the sidebar, ignoring fenced code blocks.
  */
-export const parseTaskSubtodos = (markdown: string): TodoSubItem[] => {
-  const items: TodoSubItem[] = [];
+export const parseTaskSubtasks = (markdown: string): Subtask[] => {
+  const items: Subtask[] = [];
   const lines = markdown.split(/\r?\n/);
   let fenceChar: string | null = null;
   let fenceLen = 0;
@@ -140,7 +152,7 @@ export const parseTaskSubtodos = (markdown: string): TodoSubItem[] => {
       fenceLen = open.len;
       continue;
     }
-    const match = SUBTODO_LINE_RE.exec(line);
+    const match = SUBTASK_LINE_RE.exec(line);
     if (!match) continue;
     const label = match[5]!.trim();
     if (!label) continue;
@@ -154,8 +166,86 @@ export const parseTaskSubtodos = (markdown: string): TodoSubItem[] => {
   return items;
 };
 
+const indentWidth = (line: string): number => {
+  let width = 0;
+  for (const ch of line) {
+    if (ch === " ") width += 1;
+    else if (ch === "\t") width += 2;
+    else break;
+  }
+  return width;
+};
+
+/**
+ * Parent checkboxes to flip after the checkboxes on `changedLines` (1-based) changed: a
+ * checkbox with nested checkboxes is done exactly when all of them are, applied upwards.
+ * A nested checkbox's parent is the closest less-indented line above it, when that is a
+ * checkbox; fenced code is skipped. `mark` is the column of the `x`/space to replace.
+ */
+export const checkboxParentChanges = (
+  markdown: string,
+  changedLines: readonly number[],
+): { line: number; done: boolean; mark: number }[] => {
+  const lines = markdown.split(/\r?\n/);
+  type Box = { done: boolean; mark: number; parent?: number; children: number[] };
+  const boxes = new Map<number, Box>();
+  const stack: { idx: number; indent: number; box: boolean }[] = [];
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (fenceChar) {
+      if (isFenceClose(line, fenceChar, fenceLen)) fenceChar = null;
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      fenceChar = open.char;
+      fenceLen = open.len;
+      continue;
+    }
+    if (!line.trim()) continue;
+    const indent = indentWidth(line);
+    while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
+    const match = SUBTASK_LINE_RE.exec(line);
+    const top = stack.at(-1);
+    if (match && match[5]!.trim()) {
+      const parent = top?.box ? top.idx : undefined;
+      boxes.set(i, {
+        done: match[3]!.toLowerCase() === "x",
+        mark: match[1]!.length + match[2]!.length,
+        parent,
+        children: [],
+      });
+      if (parent !== undefined) boxes.get(parent)!.children.push(i);
+    }
+    stack.push({ idx: i, indent, box: boxes.has(i) });
+  }
+
+  const flips = new Map<number, boolean>();
+  for (const changed of changedLines) {
+    let parent = boxes.get(changed - 1)?.parent;
+    while (parent !== undefined) {
+      const box = boxes.get(parent)!;
+      const done = box.children.every((child) => boxes.get(child)!.done);
+      if (done === box.done) break;
+      box.done = done;
+      flips.set(parent, done);
+      parent = box.parent;
+    }
+  }
+  return [...flips].map(([idx, done]) => ({ line: idx + 1, done, mark: boxes.get(idx)!.mark }));
+};
+
+const setCheckboxDone = (line: string, done: boolean): string => {
+  const match = SUBTASK_LINE_RE.exec(line);
+  return match
+    ? `${match[1]}${match[2]}${done ? "x" : " "}${match[4]}${match[5]}${match[6]}`
+    : line;
+};
+
 /** Toggle (or explicitly set) the checkbox at 1-based `lineNumber` inside `<task>.md`. */
-export const toggleSubtodoLineInMarkdown = (
+export const toggleSubtaskLineInMarkdown = (
   markdown: string,
   lineNumber: number,
   explicitDone?: boolean,
@@ -189,24 +279,27 @@ export const toggleSubtodoLineInMarkdown = (
     }
   }
 
-  const match = SUBTODO_LINE_RE.exec(lines[idx]!);
+  const match = SUBTASK_LINE_RE.exec(lines[idx]!);
   if (!match) return undefined;
   const currentDone = match[3]!.toLowerCase() === "x";
   const nextDone = explicitDone ?? !currentDone;
   lines[idx] = `${match[1]}${match[2]}${nextDone ? "x" : " "}${match[4]}${match[5]}${match[6]}`;
+  for (const flip of checkboxParentChanges(lines.join("\n"), [lineNumber])) {
+    lines[flip.line - 1] = setCheckboxDone(lines[flip.line - 1]!, flip.done);
+  }
   return {
     content: `${lines.join(eol)}${hasTrailingNl ? eol : ""}`,
     done: nextDone,
   };
 };
 
-/** Append `- [ ] <text>` after the last sub-todo checkbox (or at EOF) in `<task>.md`. */
-export const addSubtodoInMarkdown = (
+/** Append `- [ ] <text>` after the last sub-task checkbox (or at EOF) in `<task>.md`. */
+export const addSubtaskInMarkdown = (
   markdown: string,
   text: string,
 ): { content: string; line: number } => {
   const clean = text.replace(/[\r\n]+/g, " ").trim();
-  if (!clean) throw new Error("Sub-todo text cannot be empty.");
+  if (!clean) throw new Error("Sub-task text cannot be empty.");
   const entry = `- [ ] ${clean}`;
   if (!markdown.trim()) return { content: `${entry}\n`, line: 1 };
 
@@ -236,7 +329,7 @@ export const addSubtodoInMarkdown = (
       unclosedFenceStart = i;
       continue;
     }
-    if (SUBTODO_LINE_RE.test(line)) lastCheckbox = i;
+    if (SUBTASK_LINE_RE.test(line)) lastCheckbox = i;
   }
 
   let insertIndex: number;
@@ -244,7 +337,7 @@ export const addSubtodoInMarkdown = (
     insertIndex = lastCheckbox + 1;
     lines.splice(insertIndex, 0, entry);
   } else if (unclosedFenceStart !== -1) {
-    // Insert outside an unclosed trailing code fence so the new sub-todo stays parseable.
+    // Insert outside an unclosed trailing code fence so the new sub-task stays parseable.
     insertIndex = unclosedFenceStart;
     lines.splice(insertIndex, 0, entry);
   } else {
@@ -268,7 +361,7 @@ const extractChecklistTaskName = (rawLabel: string): string => {
 };
 
 /** Parse `- [ ] task` / `- [x] task` lines from `<list>.md` into a `taskName -> done` map. */
-export const parseTodoChecklist = (markdown: string): Map<string, boolean> => {
+export const parseTaskChecklist = (markdown: string): Map<string, boolean> => {
   const result = new Map<string, boolean>();
   for (const line of markdown.split(/\r?\n/)) {
     const match = CHECKBOX_LINE_RE.exec(line);
@@ -329,7 +422,7 @@ const insertChecklistLine = (markdown: string, entry: string): string => {
  * Toggle (or explicitly set) the `- [ ]` / `- [x]` checkbox for `taskName` inside `<list>.md`.
  * Appends a new checkbox item if none exists yet.
  */
-export const toggleTodoCheckboxInMarkdown = (
+export const toggleTaskCheckboxInMarkdown = (
   markdown: string,
   taskName: string,
   explicitDone?: boolean,
@@ -353,7 +446,7 @@ export const toggleTodoCheckboxInMarkdown = (
 };
 
 /** Ensure `- [ ] <taskName>` exists in `<list>.md` when a new task is created. */
-export const addTodoCheckboxInMarkdown = (markdown: string, taskName: string): string => {
+export const addTaskCheckboxInMarkdown = (markdown: string, taskName: string): string => {
   const lines = markdown.split(/\r?\n/);
   if (findChecklistLineIndex(lines, taskName) !== -1) return markdown;
   return insertChecklistLine(markdown, `- [ ] ${taskName}`);
@@ -362,7 +455,7 @@ export const addTodoCheckboxInMarkdown = (markdown: string, taskName: string): s
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Rename a task's checkbox entry inside `<list>.md` while preserving its `[ ]` / `[x]` status. */
-export const renameTodoCheckboxInMarkdown = (
+export const renameTaskCheckboxInMarkdown = (
   markdown: string,
   oldName: string,
   newName: string,
@@ -380,7 +473,7 @@ export const renameTodoCheckboxInMarkdown = (
 };
 
 /** Remove a task's checkbox line from `<list>.md` when the task is deleted. */
-export const removeTodoCheckboxInMarkdown = (markdown: string, taskName: string): string => {
+export const removeTaskCheckboxInMarkdown = (markdown: string, taskName: string): string => {
   const hasTrailingNl = markdown.endsWith("\n");
   const body = hasTrailingNl ? markdown.slice(0, -1) : markdown;
   if (!body) return markdown;
@@ -391,13 +484,13 @@ export const removeTodoCheckboxInMarkdown = (markdown: string, taskName: string)
   return lines.length ? `${lines.join("\n")}${hasTrailingNl ? "\n" : ""}` : "";
 };
 
-export const parseTodoTree = (
+export const parseTaskTree = (
   relPaths: readonly string[],
   listDirs: readonly string[] = [],
   taskDirs: readonly { list: string; task: string }[] = [],
   doneByList?: ReadonlyMap<string, ReadonlyMap<string, boolean>>,
-  subtasksByTask?: ReadonlyMap<string, TodoSubItem[]>,
-): TodoList[] => {
+  subtasksByTask?: ReadonlyMap<string, Subtask[]>,
+): TaskList[] => {
   const lists = new Map<
     string,
     {
@@ -416,10 +509,10 @@ export const parseTodoTree = (
   };
 
   for (const name of listDirs) {
-    if (isValidTodoSegment(name)) ensureList(name);
+    if (isValidTaskSegment(name)) ensureList(name);
   }
   for (const { list, task } of taskDirs) {
-    if (!isValidTodoSegment(list) || !isValidTodoSegment(task)) continue;
+    if (!isValidTaskSegment(list) || !isValidTaskSegment(task)) continue;
     const entry = ensureList(list);
     if (!entry.tasks.has(task)) entry.tasks.set(task, new Set());
   }
@@ -427,9 +520,9 @@ export const parseTodoTree = (
   for (const raw of relPaths) {
     const normalized = raw.replace(/^\/+/, "");
     const parts = normalized.split("/").filter(Boolean);
-    if (parts[0] !== TODOS_DIR) continue;
+    if (parts[0] !== TASKS_DIR) continue;
     if (parts.length < 3 || parts.length > 4) continue;
-    if (parts.some((p) => !isValidTodoSegment(p))) continue;
+    if (parts.some((p) => !isValidTaskSegment(p))) continue;
 
     const listName = parts[1]!;
     const entry = ensureList(listName);
@@ -446,14 +539,14 @@ export const parseTodoTree = (
     }
   }
 
-  const result: TodoList[] = [];
+  const result: TaskList[] = [];
   for (const [listName, entry] of lists) {
-    const mainFile = todoListMainRelPath(listName);
+    const mainFile = taskListMainRelPath(listName);
     const listFiles = sortScopedFiles([...entry.files], mainFile);
-    const tasks: TodoTask[] = [];
+    const tasks: Task[] = [];
     const doneMap = doneByList?.get(listName);
     for (const [taskName, taskFiles] of entry.tasks) {
-      const taskMain = todoTaskMainRelPath(listName, taskName);
+      const taskMain = taskMainRelPath(listName, taskName);
       const sortedTaskFiles = sortScopedFiles([...taskFiles], taskMain);
       const resolvedMain = sortedTaskFiles.includes(taskMain)
         ? taskMain
@@ -481,16 +574,16 @@ export const parseTodoTree = (
 };
 
 /**
- * Determine whether `docPath` is inside `<workspaceRoot>/todos/<list>/...` and return its
+ * Determine whether `docPath` is inside `<workspaceRoot>/tasks/<list>/...` and return its
  * active list, optional task, and workspace-relative path.
  */
-export const parseTodoContext = (
+export const parseTaskContext = (
   docPath: string | undefined,
   workspaceRoot: string | undefined,
-): TodoContext | undefined => {
+): TaskContext | undefined => {
   if (!docPath || !workspaceRoot) return undefined;
   const root = workspaceRoot.replace(/\/+$/, "");
-  const prefix = `${root}/${TODOS_DIR}/`;
+  const prefix = `${root}/${TASKS_DIR}/`;
   if (!docPath.startsWith(prefix)) return undefined;
   const tail = docPath.slice(prefix.length);
   const parts = tail.split("/").filter(Boolean);
@@ -500,22 +593,22 @@ export const parseTodoContext = (
   return {
     listName,
     ...(taskName && { taskName }),
-    relPath: `${TODOS_DIR}/${tail}`,
+    relPath: `${TASKS_DIR}/${tail}`,
   };
 };
 
-/** Tasks numbered from 1 across lists, in listing order: the numbers `panqe todos ls` prints. */
-export const numberedTasks = (lists: readonly TodoList[]) =>
+/** Tasks numbered from 1 across lists, in listing order: the numbers `panqe tasks ls` prints. */
+export const numberedTasks = (lists: readonly TaskList[]) =>
   lists.flatMap((list) =>
     list.tasks.map((task) => ({ list: list.name, task: task.name, done: task.done })),
   );
 
-/** The task `panqe todos rm <index>` names, if any. */
-export const todoAtIndex = (lists: readonly TodoList[], index: number) =>
+/** The task `panqe tasks rm <index>` names, if any. */
+export const taskAtIndex = (lists: readonly TaskList[], index: number) =>
   Number.isInteger(index) && index >= 1 ? numberedTasks(lists)[index - 1] : undefined;
 
-/** `panqe todos ls` output: each list, then its tasks with their numbers and checkboxes. */
-export const formatTodoListing = (lists: readonly TodoList[]): string => {
+/** `panqe tasks ls` output: each list, then its tasks with their numbers and checkboxes. */
+export const formatTaskListing = (lists: readonly TaskList[]): string => {
   const width = String(numberedTasks(lists).length).length;
   let n = 0;
   const lines: string[] = [];

@@ -10,7 +10,7 @@ import {
   SHIM_MARKER,
   startCliServer,
 } from "../src/bun/cli-server";
-import { formatTodoListing, todoAtIndex, type TodoList } from "../src/shared/todos";
+import { formatTaskListing, taskAtIndex, type TaskList } from "../src/shared/tasks";
 
 const cwd = "/work";
 const parse = (...argv: string[]) => parseArgs(argv, cwd);
@@ -23,7 +23,7 @@ describe("panqe arguments", () => {
     expect(parse("-p", "LOCAL")).toEqual({ cmd: "show", provider: "local", cwd });
   });
 
-  test("-o opens a file and -t the todos view, with or without a provider", () => {
+  test("-o opens a file and -t the tasks view, with or without a provider", () => {
     expect(parse("-o", "notes/a.md")).toEqual({ cmd: "open", path: "notes/a.md", cwd });
     expect(parse("--open=./x.ts", "-p", "gdrive")).toEqual({
       cmd: "open",
@@ -31,23 +31,23 @@ describe("panqe arguments", () => {
       provider: "gdrive",
       cwd,
     });
-    expect(parse("-t")).toEqual({ cmd: "todos", cwd });
-    expect(parse("-p", "r2", "--todos")).toEqual({ cmd: "todos", provider: "r2", cwd });
+    expect(parse("-t")).toEqual({ cmd: "tasks", cwd });
+    expect(parse("-p", "r2", "--tasks")).toEqual({ cmd: "tasks", provider: "r2", cwd });
   });
 
   test("commands", () => {
     expect(parse("ls")).toEqual({ cmd: "ls", cwd });
-    expect(parse("-p", "r2", "ls", "todos")).toEqual({
+    expect(parse("-p", "r2", "ls", "tasks")).toEqual({
       cmd: "ls",
-      path: "todos",
+      path: "tasks",
       provider: "r2",
       cwd,
     });
     expect(parse("rm", "a.md")).toEqual({ cmd: "rm", path: "a.md", recursive: false, cwd });
     expect(parse("rm", "-r", "dir")).toEqual({ cmd: "rm", path: "dir", recursive: true, cwd });
     expect(parse("mkdir", "notes")).toEqual({ cmd: "mkdir", path: "notes", cwd });
-    expect(parse("todos", "ls")).toEqual({ cmd: "todos-ls", cwd });
-    expect(parse("todos", "rm", "3")).toEqual({ cmd: "todos-rm", index: 3, cwd });
+    expect(parse("tasks", "ls")).toEqual({ cmd: "tasks-ls", cwd });
+    expect(parse("tasks", "rm", "3")).toEqual({ cmd: "tasks-rm", index: 3, cwd });
     expect(parse("rm", "--", "-odd")).toEqual({ cmd: "rm", path: "-odd", recursive: false, cwd });
     expect(parse("-h")).toBe("help");
     expect(parse("ls", "--help")).toBe("help");
@@ -65,11 +65,11 @@ describe("panqe arguments", () => {
       ["ls", "a", "b"],
       ["rm"],
       ["mkdir"],
-      ["todos"],
-      ["todos", "rm"],
-      ["todos", "rm", "0"],
-      ["todos", "rm", "x"],
-      ["todos", "rm", "1.5"],
+      ["tasks"],
+      ["tasks", "rm"],
+      ["tasks", "rm", "0"],
+      ["tasks", "rm", "x"],
+      ["tasks", "rm", "1.5"],
       ["frobnicate"],
       ["--weird"],
     ];
@@ -77,7 +77,7 @@ describe("panqe arguments", () => {
   });
 });
 
-describe("todos listing", () => {
+describe("tasks listing", () => {
   const task = (name: string, done = false) => ({
     name,
     done,
@@ -85,7 +85,7 @@ describe("todos listing", () => {
     files: [],
     subtasks: [],
   });
-  const lists: TodoList[] = [
+  const lists: TaskList[] = [
     { name: "sprint", mainFile: "", files: [], tasks: [task("a"), task("b", true)] },
     { name: "empty", mainFile: "", files: [], tasks: [] },
     {
@@ -97,7 +97,7 @@ describe("todos listing", () => {
   ];
 
   test("numbers tasks across lists", () => {
-    const out = formatTodoListing(lists).split("\n");
+    const out = formatTaskListing(lists).split("\n");
     expect(out[0]).toBe("sprint (1/2)");
     expect(out[1]).toBe("   1  [ ] a");
     expect(out[2]).toBe("   2  [x] b");
@@ -107,12 +107,12 @@ describe("todos listing", () => {
     expect(out.at(-1)).toBe("  11  [ ] t9");
   });
 
-  test("todoAtIndex follows the same numbering", () => {
-    expect(todoAtIndex(lists, 1)).toEqual({ list: "sprint", task: "a", done: false });
-    expect(todoAtIndex(lists, 3)).toEqual({ list: "home", task: "t1", done: false });
-    expect(todoAtIndex(lists, 11)?.task).toBe("t9");
-    expect(todoAtIndex(lists, 12)).toBeUndefined();
-    expect(todoAtIndex(lists, 0)).toBeUndefined();
+  test("taskAtIndex follows the same numbering", () => {
+    expect(taskAtIndex(lists, 1)).toEqual({ list: "sprint", task: "a", done: false });
+    expect(taskAtIndex(lists, 3)).toEqual({ list: "home", task: "t1", done: false });
+    expect(taskAtIndex(lists, 11)?.task).toBe("t9");
+    expect(taskAtIndex(lists, 12)).toBeUndefined();
+    expect(taskAtIndex(lists, 0)).toBeUndefined();
   });
 });
 

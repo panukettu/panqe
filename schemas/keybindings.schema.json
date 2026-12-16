@@ -58,7 +58,7 @@
     "file.close": {
       "type": "string",
       "default": "Cmd+W",
-      "description": "Close open overlays, output panel, or Markdown preview; close settings, keybindings, snips, or todo view and return to scratch; or hide the window when already on scratch (prompting if unsaved)."
+      "description": "Close open overlays, output panel, or Markdown preview; close settings, keybindings, snips, or task view and return to scratch; or hide the window when already on scratch (prompting if unsaved)."
     },
     "file.switch": {
       "type": "string",
@@ -133,22 +133,22 @@
     "view.toggleExplorer": {
       "type": "string",
       "default": "Cmd+Shift+E",
-      "description": "Toggle the Files explorer tab in the left sidebar; opening it from a todo file returns to the scratch file."
+      "description": "Toggle the Files explorer tab in the left sidebar; opening it from a task file returns to the scratch file."
     },
-    "view.toggleTodos": {
+    "view.toggleTasks": {
       "type": "string",
       "default": "Opt+B",
-      "description": "Open the todos sidebar and your last todo list, or (when already there) close both and return to the scratch file."
+      "description": "Open the tasks sidebar and your last task list, or (when already there) close both and return to the scratch file."
     },
     "nav.next": {
       "type": "string",
       "default": "Opt+J",
-      "description": "Open the next item: in a todo list the todo below (list overview, then tasks in order), elsewhere the file below in the files explorer."
+      "description": "Open the next item: in a task list the task below (list overview, then tasks in order), elsewhere the file below in the files explorer."
     },
     "nav.previous": {
       "type": "string",
       "default": "Opt+K",
-      "description": "Open the previous item: in a todo list the todo above, elsewhere the file above in the files explorer."
+      "description": "Open the previous item: in a task list the task above, elsewhere the file above in the files explorer."
     },
     "view.toggleWordWrap": {
       "type": "string",
@@ -370,60 +370,60 @@
       "default": "",
       "description": "Remove duplicate lines from selection (or entire document) (supports chords)."
     },
-    "todos.open": {
+    "tasks.open": {
       "type": "string",
       "default": "Opt+T",
-      "description": "Open the Todos switcher (browse or create todo lists)."
+      "description": "Open the Tasks switcher (browse or create task lists)."
     },
-    "todos.newTask": {
+    "tasks.newTask": {
       "type": "string",
       "default": "Opt+Shift+T",
-      "description": "Create a new task inside the currently open todo list."
+      "description": "Create a new task inside the currently open task list."
     },
-    "todos.toggleDone": {
+    "tasks.toggleDone": {
       "type": "string",
       "default": "Opt+D",
-      "description": "Toggle done/undone for the active todo task, or toggle Markdown checkboxes on the current/selected lines in scratch and Markdown files."
+      "description": "Toggle done/undone for the active task, or toggle Markdown checkboxes on the current/selected lines in scratch and Markdown files."
     },
-    "todos.createList": {
+    "tasks.createList": {
       "type": "string",
       "default": "",
-      "description": "Prompt to create a new todo list."
+      "description": "Prompt to create a new task list."
     },
-    "todos.createFile": {
+    "tasks.createFile": {
       "type": "string",
       "default": "",
-      "description": "Prompt to create a sibling file inside the active todo list or task."
+      "description": "Prompt to create a sibling file inside the active task list or task."
     },
-    "todos.overview": {
+    "tasks.overview": {
       "type": "string",
       "default": "",
-      "description": "Open the active todo list's overview file."
+      "description": "Open the active task list's overview file."
     },
-    "todos.renameList": {
+    "tasks.renameList": {
       "type": "string",
       "default": "",
-      "description": "Prompt to rename the active todo list."
+      "description": "Prompt to rename the active task list."
     },
-    "todos.renameTask": {
+    "tasks.renameTask": {
       "type": "string",
       "default": "",
-      "description": "Prompt to rename the active todo task."
+      "description": "Prompt to rename the active task."
     },
-    "todos.deleteTask": {
+    "tasks.deleteTask": {
       "type": "string",
       "default": "",
-      "description": "Delete the active todo task."
+      "description": "Delete the active task."
     },
-    "todos.deleteFile": {
+    "tasks.deleteFile": {
       "type": "string",
       "default": "",
-      "description": "Delete the current sibling file inside a todo list or task."
+      "description": "Delete the current sibling file inside a task list or task."
     },
-    "todos.deleteList": {
+    "tasks.deleteList": {
       "type": "string",
       "default": "",
-      "description": "Delete the active todo list."
+      "description": "Delete the active task list."
     },
     "snips.open": {
       "type": "string",

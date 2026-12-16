@@ -5,7 +5,7 @@ export type CloseAction =
   | "close-output"
   | "close-preview"
   | "return-from-config"
-  | "exit-todo"
+  | "exit-task"
   | "hide-window";
 
 export const isConfigDocKind = (kind: DocKind): kind is Exclude<DocKind, Workspace> =>
@@ -17,12 +17,12 @@ export const resolveCloseAction = (state: {
   outputOpen: boolean;
   previewVisible: boolean;
   kind: DocKind;
-  inTodo: boolean;
+  inTask: boolean;
 }): CloseAction => {
   if (state.overlayOpen) return "close-overlay";
   if (state.outputOpen) return "close-output";
   if (state.previewVisible) return "close-preview";
   if (isConfigDocKind(state.kind)) return "return-from-config";
-  if (state.inTodo) return "exit-todo";
+  if (state.inTask) return "exit-task";
   return "hide-window";
 };

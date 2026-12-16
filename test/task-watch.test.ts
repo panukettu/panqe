@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { watchTodos } from "../src/bun/todo-watch";
+import { watchTasks } from "../src/bun/task-watch";
 
-describe("todo watcher", () => {
+describe("task watcher", () => {
   let root: string;
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "panqe-watch-"));
@@ -20,25 +20,25 @@ describe("todo watcher", () => {
       return batches[count - 1]!;
     })();
 
-  test("reports todo changes in one batch, also in a todos folder made later; ignores others", async () => {
+  test("reports task changes in one batch, also in a tasks folder made later; ignores others", async () => {
     const batches: string[][] = [];
-    const watcher = watchTodos(root, (rels) => batches.push(rels), 50);
+    const watcher = watchTasks(root, (rels) => batches.push(rels), 50);
     try {
       await Bun.sleep(50);
       await writeFile(join(root, "notes.md"), "x");
-      await mkdir(join(root, "todos/sprint"), { recursive: true });
-      await writeFile(join(root, "todos/sprint/sprint.md"), "- [x] a\n");
+      await mkdir(join(root, "tasks/sprint"), { recursive: true });
+      await writeFile(join(root, "tasks/sprint/sprint.md"), "- [x] a\n");
       const first = await next(batches, 1);
-      expect(first).toContain("todos/sprint/sprint.md");
-      expect(first.every((rel) => rel === "todos" || rel.startsWith("todos/"))).toBe(true);
-      await writeFile(join(root, "todos/sprint/sprint.md"), "- [ ] a\n");
-      expect(await next(batches, 2)).toContain("todos/sprint/sprint.md");
+      expect(first).toContain("tasks/sprint/sprint.md");
+      expect(first.every((rel) => rel === "tasks" || rel.startsWith("tasks/"))).toBe(true);
+      await writeFile(join(root, "tasks/sprint/sprint.md"), "- [ ] a\n");
+      expect(await next(batches, 2)).toContain("tasks/sprint/sprint.md");
     } finally {
       watcher.stop();
     }
   });
 
   test("a missing workspace is no error", () => {
-    expect(() => watchTodos(join(root, "missing"), () => {}).stop()).not.toThrow();
+    expect(() => watchTasks(join(root, "missing"), () => {}).stop()).not.toThrow();
   });
 });

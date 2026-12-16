@@ -1,25 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { cloudShortLabel, fileName, isValidFilename } from "../shared/cloud";
-import {
-  isValidTodoSegment,
-  type TodoList,
-  type TodoSubItem,
-  type TodoTask,
-} from "../shared/todos";
+import { isValidTaskSegment, type TaskList, type Subtask, type Task } from "../shared/tasks";
 import type { CloudProvider, Workspace } from "../shared/types";
 
-export type SidebarTab = "todos" | "files";
+export type SidebarTab = "tasks" | "files";
 
-type TodoSidebarProps = {
+type TaskSidebarProps = {
   tab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
-  // Todos state
-  list?: TodoList;
-  lists: readonly TodoList[];
+  // Tasks state
+  list?: TaskList;
+  lists: readonly TaskList[];
   loading?: boolean;
-  inTodoView?: boolean;
+  inTaskView?: boolean;
   showShortcuts?: boolean;
-  activeTask?: TodoTask;
+  activeTask?: Task;
   activeRelPath?: string;
   activeLine?: number;
   dirtyRelPaths: ReadonlySet<string>;
@@ -35,23 +30,23 @@ type TodoSidebarProps = {
   exitShortcut?: string;
   sidebarShortcut?: string;
   explorerShortcut?: string;
-  openTodosShortcut?: string;
+  openTasksShortcut?: string;
   toggleDoneShortcut?: string;
-  // Todo handlers
+  // Task handlers
   onSelectList: (listName: string) => void;
   onCreateList: (listName: string) => void;
-  onOpenTodoSwitcher: () => void;
-  onToggleTaskDone: (list: TodoList, task: TodoTask) => void;
-  onToggleSubtask: (list: TodoList, task: TodoTask, sub: TodoSubItem) => void;
-  onOpenSubtask: (task: TodoTask, line: number) => void;
-  onQuickAddSubtask: (list: TodoList, task: TodoTask, text: string) => void;
+  onOpenTaskSwitcher: () => void;
+  onToggleTaskDone: (list: TaskList, task: Task) => void;
+  onToggleSubtask: (list: TaskList, task: Task, sub: Subtask) => void;
+  onOpenSubtask: (task: Task, line: number) => void;
+  onQuickAddSubtask: (list: TaskList, task: Task, text: string) => void;
   onOpenRelPath: (relPath: string) => void;
-  onQuickAddTask: (list: TodoList, taskName: string) => void;
-  onDeleteTask: (list: TodoList, task: TodoTask) => void;
-  onNewTaskFile: (list: TodoList, task: TodoTask) => void;
-  onNewListFile: (list: TodoList) => void;
-  onDeleteFile: (list: TodoList, relPath: string) => void;
-  onExitTodo: () => void;
+  onQuickAddTask: (list: TaskList, taskName: string) => void;
+  onDeleteTask: (list: TaskList, task: Task) => void;
+  onNewTaskFile: (list: TaskList, task: Task) => void;
+  onNewListFile: (list: TaskList) => void;
+  onDeleteFile: (list: TaskList, relPath: string) => void;
+  onExitTask: () => void;
   // Files explorer handlers
   onOpenFile: (filename: string) => void;
   onCreateFile: (filename: string) => void;
@@ -69,16 +64,16 @@ const todayIsoDate = (): string => {
 };
 
 /**
- * Unified left sidebar with `Todos` (checklist + live sub-todos from `<task>.md`)
+ * Unified left sidebar with `Tasks` (checklist + live sub-tasks from `<task>.md`)
  * and `Files` (lightweight workspace file explorer) tabs.
  */
-export function TodoSidebar({
+export function TaskSidebar({
   tab,
   onSelectTab,
   list,
   lists,
   loading = false,
-  inTodoView = false,
+  inTaskView = false,
   showShortcuts = false,
   activeTask,
   activeRelPath,
@@ -94,11 +89,11 @@ export function TodoSidebar({
   exitShortcut,
   sidebarShortcut,
   explorerShortcut,
-  openTodosShortcut,
+  openTasksShortcut,
   toggleDoneShortcut,
   onSelectList,
   onCreateList,
-  onOpenTodoSwitcher,
+  onOpenTaskSwitcher,
   onToggleTaskDone,
   onToggleSubtask,
   onOpenSubtask,
@@ -109,13 +104,13 @@ export function TodoSidebar({
   onNewTaskFile,
   onNewListFile,
   onDeleteFile,
-  onExitTodo,
+  onExitTask,
   onOpenFile,
   onCreateFile,
   onRenameCurrentFile,
   onFileError,
   onClose,
-}: TodoSidebarProps) {
+}: TaskSidebarProps) {
   const [newTaskName, setNewTaskName] = useState("");
   const [newListName, setNewListName] = useState("");
   const [newFileName, setNewFileName] = useState("");
@@ -139,7 +134,7 @@ export function TodoSidebar({
     e.preventDefault();
     if (!list) return;
     const trimmed = newTaskName.trim();
-    if (!trimmed || !isValidTodoSegment(trimmed)) return;
+    if (!trimmed || !isValidTaskSegment(trimmed)) return;
     setNewTaskName("");
     onQuickAddTask(list, trimmed);
   };
@@ -147,7 +142,7 @@ export function TodoSidebar({
   const submitNewList = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newListName.trim();
-    if (!trimmed || !isValidTodoSegment(trimmed)) return;
+    if (!trimmed || !isValidTaskSegment(trimmed)) return;
     setNewListName("");
     onCreateList(trimmed);
   };
@@ -164,7 +159,7 @@ export function TodoSidebar({
     onCreateFile(trimmed);
   };
 
-  const submitNewSubtask = (e: React.FormEvent, targetList: TodoList, task: TodoTask) => {
+  const submitNewSubtask = (e: React.FormEvent, targetList: TaskList, task: Task) => {
     e.preventDefault();
     const trimmed = newSubtaskText.trim();
     if (!trimmed) return;
@@ -172,11 +167,11 @@ export function TodoSidebar({
     onQuickAddSubtask(targetList, task, trimmed);
   };
 
-  const isTaskExpanded = (taskKey: string, task: TodoTask, isActive: boolean): boolean => {
+  const isTaskExpanded = (taskKey: string, task: Task, isActive: boolean): boolean => {
     if (addingSubtaskFor === taskKey) return true;
     const override = collapsedOverrides[taskKey];
     if (override !== undefined) return !override;
-    // Smart default: keep active task and incomplete tasks with sub-todos/files visible; fold done tasks.
+    // Smart default: keep active task and incomplete tasks with sub-tasks/files visible; fold done tasks.
     if (isActive) return true;
     if (task.done) return false;
     return task.subtasks.length > 0 || task.files.length > 1;
@@ -187,9 +182,9 @@ export function TodoSidebar({
   };
 
   const workspaceLabel = workspace === "cloud" ? cloudShortLabel(cloudProvider ?? "r2") : "local";
-  const switcherTitle = openTodosShortcut
-    ? `switch or create todo list (${openTodosShortcut})`
-    : "switch or create todo list";
+  const switcherTitle = openTasksShortcut
+    ? `switch or create task list (${openTasksShortcut})`
+    : "switch or create task list";
   const exitTitle = exitShortcut ? `back to scratch (${exitShortcut})` : "back to scratch file";
   const closeTitle =
     tab === "files" && explorerShortcut
@@ -201,24 +196,24 @@ export function TodoSidebar({
 
   return (
     <aside
-      className="todo-sidebar"
+      className="task-sidebar"
       aria-label={
-        tab === "files" ? "workspace files" : list ? `checklist for ${list.name}` : "todo checklist"
+        tab === "files" ? "workspace files" : list ? `checklist for ${list.name}` : "task checklist"
       }
     >
-      <header className="todo-sidebar-header">
+      <header className="task-sidebar-header">
         <div className="sidebar-tabs" role="tablist" aria-label="sidebar view">
           <button
             type="button"
             role="tab"
-            aria-selected={tab === "todos"}
-            className={tab === "todos" ? "sidebar-tab active" : "sidebar-tab"}
-            title={sidebarShortcut ? `todos (${sidebarShortcut})` : "todos"}
-            onClick={() => onSelectTab("todos")}
+            aria-selected={tab === "tasks"}
+            className={tab === "tasks" ? "sidebar-tab active" : "sidebar-tab"}
+            title={sidebarShortcut ? `tasks (${sidebarShortcut})` : "tasks"}
+            onClick={() => onSelectTab("tasks")}
           >
-            <span>todos</span>
+            <span>tasks</span>
             {list && totalCount > 0 && (
-              <span className={allDone ? "todo-progress done" : "todo-progress"}>
+              <span className={allDone ? "task-progress done" : "task-progress"}>
                 {doneCount}/{totalCount}
               </span>
             )}
@@ -234,25 +229,25 @@ export function TodoSidebar({
             <span>files</span>
           </button>
         </div>
-        {(tab === "todos" ? loading : filesLoading) && (
-          <span className="todo-sidebar-loading" aria-live="polite">
+        {(tab === "tasks" ? loading : filesLoading) && (
+          <span className="task-sidebar-loading" aria-live="polite">
             …
           </span>
         )}
-        {tab === "todos" && inTodoView && (
+        {tab === "tasks" && inTaskView && (
           <button
             type="button"
-            className="todo-icon-action"
+            className="task-icon-action"
             title={exitTitle}
             aria-label="back to scratch file"
-            onClick={onExitTodo}
+            onClick={onExitTask}
           >
             ↩
           </button>
         )}
         <button
           type="button"
-          className="todo-icon-action"
+          className="task-icon-action"
           title={closeTitle}
           aria-label="hide sidebar"
           onClick={onClose}
@@ -261,10 +256,10 @@ export function TodoSidebar({
         </button>
       </header>
 
-      {tab === "todos" ? (
+      {tab === "tasks" ? (
         <>
           {(hasMultipleLists || list) && (
-            <div className="todo-sidebar-lists" role="tablist" aria-label="todo lists">
+            <div className="task-sidebar-lists" role="tablist" aria-label="task lists">
               {lists.map((item) => {
                 const selected = item.name === list?.name;
                 return (
@@ -274,7 +269,7 @@ export function TodoSidebar({
                     role="tab"
                     aria-selected={selected}
                     className={
-                      selected ? "todo-sidebar-list-pill active" : "todo-sidebar-list-pill"
+                      selected ? "task-sidebar-list-pill active" : "task-sidebar-list-pill"
                     }
                     title={selected ? `open ${fileName(item.mainFile)}` : `switch to ${item.name}`}
                     onClick={() =>
@@ -288,8 +283,8 @@ export function TodoSidebar({
               {!hasTodayList && (
                 <button
                   type="button"
-                  className="todo-sidebar-list-pill today"
-                  title={`create today's todo list (${todayName})`}
+                  className="task-sidebar-list-pill today"
+                  title={`create today's task list (${todayName})`}
                   onClick={() => onCreateList(todayName)}
                 >
                   + today
@@ -297,35 +292,35 @@ export function TodoSidebar({
               )}
               <button
                 type="button"
-                className="todo-icon-action"
+                className="task-icon-action"
                 title={switcherTitle}
-                aria-label="switch or create todo list"
-                onClick={onOpenTodoSwitcher}
+                aria-label="switch or create task list"
+                onClick={onOpenTaskSwitcher}
               >
                 +
               </button>
             </div>
           )}
 
-          <div className="todo-sidebar-body">
+          <div className="task-sidebar-body">
             {!list ? (
               <>
-                <p className="todo-checklist-empty">
-                  {loading ? "loading todos…" : "no todo lists yet — create one below"}
+                <p className="task-checklist-empty">
+                  {loading ? "loading tasks…" : "no task lists yet — create one below"}
                 </p>
                 {!loading && (
                   <button
                     type="button"
-                    className="todo-today-btn"
+                    className="task-today-btn"
                     onClick={() => onCreateList(todayName)}
                   >
                     + start today ({todayName})
                   </button>
                 )}
-                <form className="todo-quick-add" onSubmit={submitNewList}>
+                <form className="task-quick-add" onSubmit={submitNewList}>
                   <input
                     type="text"
-                    className="todo-quick-input"
+                    className="task-quick-input"
                     value={newListName}
                     placeholder={`+ new list (e.g. ${todayName})…`}
                     spellCheck={false}
@@ -342,9 +337,9 @@ export function TodoSidebar({
               </>
             ) : (
               <>
-                <ul className="todo-checklist">
+                <ul className="task-checklist">
                   {list.tasks.length === 0 && (
-                    <li className="todo-checklist-empty">no tasks yet — add one below</li>
+                    <li className="task-checklist-empty">no tasks yet — add one below</li>
                   )}
                   {list.tasks.map((task, idx) => {
                     const taskKey = `${list.name}/${task.name}`;
@@ -367,18 +362,18 @@ export function TodoSidebar({
                         className={
                           active
                             ? task.done
-                              ? "todo-check-item active done"
-                              : "todo-check-item active"
+                              ? "task-check-item active done"
+                              : "task-check-item active"
                             : task.done
-                              ? "todo-check-item done"
-                              : "todo-check-item"
+                              ? "task-check-item done"
+                              : "task-check-item"
                         }
                       >
-                        <div className="todo-check-row">
+                        <div className="task-check-row">
                           {hasDetails ? (
                             <button
                               type="button"
-                              className="todo-expand-btn"
+                              className="task-expand-btn"
                               aria-expanded={expanded}
                               aria-label={
                                 expanded ? `collapse ${task.name}` : `expand ${task.name}`
@@ -391,14 +386,14 @@ export function TodoSidebar({
                               {expanded ? "▾" : "▸"}
                             </button>
                           ) : (
-                            <span className="todo-expand-spacer" aria-hidden="true" />
+                            <span className="task-expand-spacer" aria-hidden="true" />
                           )}
                           <button
                             type="button"
                             role="checkbox"
                             aria-checked={task.done}
                             aria-label={`mark ${task.name} ${task.done ? "not done" : "done"}`}
-                            className={task.done ? "todo-checkbox checked" : "todo-checkbox"}
+                            className={task.done ? "task-checkbox checked" : "task-checkbox"}
                             title={
                               task.done
                                 ? `mark undone${doneTooltipSuffix}`
@@ -413,25 +408,25 @@ export function TodoSidebar({
                           </button>
                           <button
                             type="button"
-                            className="todo-check-label"
+                            className="task-check-label"
                             title={shortcutNum ? `${task.name} (⌘${shortcutNum})` : task.name}
                             onClick={() => onOpenRelPath(task.mainFile)}
                           >
                             {shortcutNum !== undefined && (
-                              <span className="todo-task-num">{shortcutNum}</span>
+                              <span className="task-num">{shortcutNum}</span>
                             )}
                             {taskMainDirty && (
-                              <span className="todo-tab-dirty" title="unsaved edits" />
+                              <span className="task-tab-dirty" title="unsaved edits" />
                             )}
-                            <span className="todo-check-name">{task.name}</span>
+                            <span className="task-check-name">{task.name}</span>
                             {subTotal > 0 && (
                               <span
                                 className={
                                   subDone === subTotal
-                                    ? "todo-sub-progress done"
-                                    : "todo-sub-progress"
+                                    ? "task-sub-progress done"
+                                    : "task-sub-progress"
                                 }
-                                title={`${subDone} of ${subTotal} sub-todos done`}
+                                title={`${subDone} of ${subTotal} sub-tasks done`}
                               >
                                 {subDone}/{subTotal}
                               </span>
@@ -440,9 +435,9 @@ export function TodoSidebar({
                           {/\.mdx?$/i.test(task.mainFile) && (
                             <button
                               type="button"
-                              className="todo-row-add"
-                              aria-label={`add sub-todo in ${task.name}`}
-                              title={`add sub-todo to ${task.name}`}
+                              className="task-row-add"
+                              aria-label={`add sub-task in ${task.name}`}
+                              title={`add sub-task to ${task.name}`}
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -456,7 +451,7 @@ export function TodoSidebar({
                           )}
                           <button
                             type="button"
-                            className="todo-row-add todo-row-file"
+                            className="task-row-add task-row-file"
                             aria-label={`add file in ${task.name}`}
                             title={`add file in ${task.name}/`}
                             onClick={(e) => {
@@ -468,7 +463,7 @@ export function TodoSidebar({
                           </button>
                           <button
                             type="button"
-                            className="todo-pill-del"
+                            className="task-pill-del"
                             aria-label={`delete task ${task.name}`}
                             title={`delete "${task.name}"`}
                             onClick={(e) => {
@@ -481,7 +476,7 @@ export function TodoSidebar({
                         </div>
 
                         {expanded && (subTotal > 0 || addingSubtaskFor === taskKey) && (
-                          <ul className="todo-subtasks" aria-label={`sub-todos for ${task.name}`}>
+                          <ul className="task-subtasks" aria-label={`sub-tasks for ${task.name}`}>
                             {task.subtasks.map((sub) => {
                               const onCursorLine =
                                 active &&
@@ -495,13 +490,13 @@ export function TodoSidebar({
                                   className={
                                     onCursorLine
                                       ? sub.done
-                                        ? "todo-subtask-row current done"
-                                        : "todo-subtask-row current"
+                                        ? "task-subtask-row current done"
+                                        : "task-subtask-row current"
                                       : isNextUp
-                                        ? "todo-subtask-row next"
+                                        ? "task-subtask-row next"
                                         : sub.done
-                                          ? "todo-subtask-row done"
-                                          : "todo-subtask-row"
+                                          ? "task-subtask-row done"
+                                          : "task-subtask-row"
                                   }
                                   style={
                                     sub.indent > 0
@@ -515,7 +510,7 @@ export function TodoSidebar({
                                     aria-checked={sub.done}
                                     aria-label={`mark "${sub.text}" ${sub.done ? "not done" : "done"}`}
                                     className={
-                                      sub.done ? "todo-sub-checkbox checked" : "todo-sub-checkbox"
+                                      sub.done ? "task-sub-checkbox checked" : "task-sub-checkbox"
                                     }
                                     onClick={(e) => {
                                       e.stopPropagation();
@@ -526,24 +521,24 @@ export function TodoSidebar({
                                   </button>
                                   <button
                                     type="button"
-                                    className="todo-subtask-label"
+                                    className="task-subtask-label"
                                     title={`${sub.text} (line ${sub.line})`}
                                     onClick={() => onOpenSubtask(task, sub.line)}
                                   >
-                                    <span className="todo-subtask-text">{sub.text}</span>
+                                    <span className="task-subtask-text">{sub.text}</span>
                                   </button>
                                 </li>
                               );
                             })}
                             {addingSubtaskFor === taskKey && (
-                              <li className="todo-subtask-add-row">
+                              <li className="task-subtask-add-row">
                                 <form onSubmit={(e) => submitNewSubtask(e, list, task)}>
                                   <input
                                     ref={subtaskInputRef}
                                     type="text"
-                                    className="todo-subtask-input"
+                                    className="task-subtask-input"
                                     value={newSubtaskText}
-                                    placeholder="+ sub-todo (Enter to add)…"
+                                    placeholder="+ sub-task (Enter to add)…"
                                     spellCheck={false}
                                     autoComplete="off"
                                     onChange={(e) => setNewSubtaskText(e.target.value)}
@@ -564,29 +559,29 @@ export function TodoSidebar({
                         )}
 
                         {expanded && extraFiles.length > 0 && (
-                          <ul className="todo-subfiles">
+                          <ul className="task-subfiles">
                             {extraFiles.map((relPath) => {
                               const fileActive = relPath === activeRelPath;
                               const dirty = dirtyRelPaths.has(relPath);
                               const name = fileName(relPath);
                               return (
-                                <li key={relPath} className="todo-file-row">
+                                <li key={relPath} className="task-file-row">
                                   <button
                                     type="button"
                                     className={
-                                      fileActive ? "todo-subfile-btn active" : "todo-subfile-btn"
+                                      fileActive ? "task-subfile-btn active" : "task-subfile-btn"
                                     }
                                     title={relPath}
                                     onClick={() => onOpenRelPath(relPath)}
                                   >
                                     {dirty && (
-                                      <span className="todo-tab-dirty" title="unsaved edits" />
+                                      <span className="task-tab-dirty" title="unsaved edits" />
                                     )}
-                                    <span className="todo-subfile-name">{name}</span>
+                                    <span className="task-subfile-name">{name}</span>
                                   </button>
                                   <button
                                     type="button"
-                                    className="todo-pill-del"
+                                    className="task-pill-del"
                                     aria-label={`delete ${name}`}
                                     title={`delete "${name}"`}
                                     onClick={(e) => {
@@ -606,10 +601,10 @@ export function TodoSidebar({
                   })}
                 </ul>
 
-                <form className="todo-quick-add" onSubmit={submitNewTask}>
+                <form className="task-quick-add" onSubmit={submitNewTask}>
                   <input
                     type="text"
-                    className="todo-quick-input"
+                    className="task-quick-input"
                     value={newTaskName}
                     placeholder="+ add task…"
                     spellCheck={false}
@@ -628,12 +623,12 @@ export function TodoSidebar({
           </div>
 
           {list && (
-            <div className="todo-sidebar-files">
-              <div className="todo-sidebar-section-header">
+            <div className="task-sidebar-files">
+              <div className="task-sidebar-section-header">
                 <span>list files</span>
                 <button
                   type="button"
-                  className="todo-icon-action"
+                  className="task-icon-action"
                   title={`add file in ${list.name}/`}
                   aria-label="add list file"
                   onClick={() => onNewListFile(list)}
@@ -641,27 +636,27 @@ export function TodoSidebar({
                   +
                 </button>
               </div>
-              <ul className="todo-list-files">
+              <ul className="task-list-files">
                 {list.files.map((relPath) => {
                   const active = relPath === activeRelPath;
                   const dirty = dirtyRelPaths.has(relPath);
                   const isPrimary = relPath === list.mainFile;
                   const name = fileName(relPath);
                   return (
-                    <li key={relPath} className="todo-file-row">
+                    <li key={relPath} className="task-file-row">
                       <button
                         type="button"
-                        className={active ? "todo-subfile-btn active" : "todo-subfile-btn"}
+                        className={active ? "task-subfile-btn active" : "task-subfile-btn"}
                         title={relPath}
                         onClick={() => onOpenRelPath(relPath)}
                       >
-                        {dirty && <span className="todo-tab-dirty" title="unsaved edits" />}
-                        <span className="todo-subfile-name">{name}</span>
+                        {dirty && <span className="task-tab-dirty" title="unsaved edits" />}
+                        <span className="task-subfile-name">{name}</span>
                       </button>
                       {!isPrimary && (
                         <button
                           type="button"
-                          className="todo-pill-del"
+                          className="task-pill-del"
                           aria-label={`delete ${name}`}
                           title={`delete "${name}"`}
                           onClick={(e) => {
@@ -680,7 +675,7 @@ export function TodoSidebar({
           )}
         </>
       ) : (
-        <div className="todo-sidebar-body">
+        <div className="task-sidebar-body">
           <div className="explorer-header-row">
             <span className="explorer-workspace-badge">{workspaceLabel}</span>
             <span className="explorer-count">{files.length}</span>
@@ -697,17 +692,17 @@ export function TodoSidebar({
             <button
               type="button"
               className="explorer-context-card clickable"
-              title={`editing ${activeRelPath} — switch to todos tab`}
-              onClick={() => onSelectTab("todos")}
+              title={`editing ${activeRelPath} — switch to tasks tab`}
+              onClick={() => onSelectTab("tasks")}
             >
-              <span className="explorer-context-kind">todo</span>
-              <span className="explorer-context-name">{activeRelPath.replace(/^todos\//, "")}</span>
+              <span className="explorer-context-kind">task</span>
+              <span className="explorer-context-name">{activeRelPath.replace(/^tasks\//, "")}</span>
             </button>
           )}
 
           <ul className="explorer-file-list" aria-label="workspace files">
             {files.length === 0 && !filesLoading && (
-              <li className="todo-checklist-empty">no files yet — create one below</li>
+              <li className="task-checklist-empty">no files yet — create one below</li>
             )}
             {files.map((name) => {
               const isActive = !activeRelPath && !activeConfigName && name === activeFileName;
@@ -723,13 +718,13 @@ export function TodoSidebar({
                     title={name}
                     onClick={() => onOpenFile(name)}
                   >
-                    {isDirty && <span className="todo-tab-dirty" title="unsaved edits" />}
+                    {isDirty && <span className="task-tab-dirty" title="unsaved edits" />}
                     <span className="explorer-file-name">{name}</span>
                   </button>
                   {isActive && (
                     <button
                       type="button"
-                      className="todo-row-add"
+                      className="task-row-add"
                       aria-label={`rename ${name}`}
                       title="rename current file"
                       onClick={(e) => {
@@ -748,18 +743,18 @@ export function TodoSidebar({
           {lists.length > 0 && (
             <button
               type="button"
-              className="explorer-todos-link"
-              onClick={() => onSelectTab("todos")}
+              className="explorer-tasks-link"
+              onClick={() => onSelectTab("tasks")}
             >
-              <span>todos/</span>
+              <span>tasks/</span>
               <span className="explorer-count">{lists.length}</span>
             </button>
           )}
 
-          <form className="todo-quick-add" onSubmit={submitNewFile}>
+          <form className="task-quick-add" onSubmit={submitNewFile}>
             <input
               type="text"
-              className="todo-quick-input"
+              className="task-quick-input"
               value={newFileName}
               placeholder="+ new file…"
               spellCheck={false}

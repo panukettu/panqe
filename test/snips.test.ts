@@ -38,7 +38,7 @@ describe("snips.json parsing and layer merging", () => {
           scopes: [".TS", "js"],
           text: "const ${1:name} = (${2:args}) => {\n  $0\n}",
         },
-        todo: {
+        task: {
           text: ["- [ ] $1", "$0"],
         },
         mdonly: {
@@ -53,7 +53,7 @@ describe("snips.json parsing and layer merging", () => {
       scopes: ["ts", "js"],
       text: "const ${1:name} = (${2:args}) => {\n  $0\n}",
     });
-    expect(parsed["todo"]).toEqual({
+    expect(parsed["task"]).toEqual({
       scopes: ["*"],
       text: "- [ ] $1\n$0",
     });

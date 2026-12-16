@@ -51,6 +51,7 @@ import {
   selectSelectionMatches,
 } from "@codemirror/search";
 import {
+  Annotation,
   Compartment,
   countColumn,
   EditorSelection,
@@ -60,6 +61,7 @@ import {
   StateField,
   type Extension,
   type StateCommand,
+  Transaction,
 } from "@codemirror/state";
 import {
   crosshairCursor,
@@ -105,6 +107,7 @@ import type {
 import { jsonSchemaExtension } from "./json-schema";
 import { jumpMotion, startJumpMotion, type JumpStatus } from "./jump-motion";
 import { jsonLanguage, shellLanguage, support } from "./languages";
+import { liveMarkdown, withCheckboxParents, type PreviewActions } from "./markdown-live-preview";
 import type { TextSource } from "./saver";
 import { snipsExtension } from "./snips";
 import { codemirrorTheme, type VSCodeTheme } from "./themes/codemirror";
@@ -622,6 +625,12 @@ const filterManagedKeymap = (bindings: readonly KeyBinding[]): KeyBinding[] =>
   bindings.filter((binding) => !MANAGED_CM_COMMANDS.has(binding.run));
 
 export type ScratchEditor = {
+  mountPreview: (
+    parent: HTMLElement,
+    full: boolean,
+    mdx: boolean,
+    actions: PreviewActions,
+  ) => () => void;
   /** Show another file; one it showed before keeps its unsaved text and undo history. */
   open: (path: string, content: string, kind?: DocKind) => void;
   /** Re-key the currently open document after a rename, preserving text, undo history, and scroll. */
@@ -660,7 +669,7 @@ export type ScratchEditor = {
   source: () => TextSource;
   /** Forget the other files' unsaved text and history, except these paths. */
   retain: (paths: Iterable<string>) => void;
-  /** Drop cached editor states matching `match` (e.g. deleted todo files/folders). */
+  /** Drop cached editor states matching `match` (e.g. deleted task files/folders). */
   forget: (match: (path: string) => boolean) => void;
   setLocked: (locked: boolean) => void;
   dispose: () => void;
@@ -840,7 +849,7 @@ export const toggleCheckboxInState: StateCommand = ({ state, dispatch }) => {
     });
   const edits = computeToggleCheckboxEdits(lines);
   if (edits.length === 0) return false;
-  const changes = state.changes(edits);
+  const changes = withCheckboxParents(state, edits, [...lineNumbers]);
   const selection = EditorSelection.create(
     state.selection.ranges.map((r) =>
       EditorSelection.range(changes.mapPos(r.anchor, 1), changes.mapPos(r.head, 1)),
@@ -1082,6 +1091,11 @@ export const createEditor = async (
   let currentThemeExt: Extension = loadedTheme.extension;
   applyUiColors(loadedTheme.uiColors);
 
+  const previewSlot = new Compartment();
+  let splitView: EditorView | undefined;
+  let closePreview: (() => void) | undefined;
+  let previewWasActive = false;
+  const activeView = () => (splitView && previewWasActive ? splitView : view);
   const themeSlot = new Compartment();
   const optionSlot = new Compartment();
   const lockSlot = new Compartment();
@@ -1157,10 +1171,14 @@ export const createEditor = async (
     );
 
     for (const cmd of EDITOR_COMMANDS) {
-      addBinding(kb[cmd.keybinding], cmd.run, {
-        scope: cmd.scope,
-        preventDefault: cmd.preventDefault,
-      });
+      addBinding(
+        kb[cmd.keybinding],
+        cmd.run === undo || cmd.run === redo ? () => cmd.run(view) : cmd.run,
+        {
+          scope: cmd.scope,
+          preventDefault: cmd.preventDefault,
+        },
+      );
     }
 
     addBinding(kb["edit.nextPlaceholder"], (v) => jumpToPlaceholder(v, true));
@@ -1227,9 +1245,6 @@ export const createEditor = async (
     baseEditorTheme,
     cmdLinkExtension(on.openLink),
     jumpMotion(() => options.jumpMode, on.jumpStatus),
-    history(),
-    versions,
-    versionHistory,
     highlightSpecialChars(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),
@@ -1251,9 +1266,23 @@ export const createEditor = async (
     keymap.of([
       ...filterManagedKeymap(defaultKeymap),
       ...filterManagedKeymap(searchKeymap),
-      ...filterManagedKeymap(historyKeymap),
+      ...filterManagedKeymap(historyKeymap).map((binding) => ({
+        ...binding,
+        run: () => binding.run!(view),
+      })),
       tabKeyBinding,
     ]),
+  ];
+
+  const modelExtensions = [
+    history(),
+    versions,
+    versionHistory,
+    EditorView.domEventHandlers({
+      focus() {
+        previewWasActive = false;
+      },
+    }),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) on.change(path, source());
       if (update.selectionSet || update.docChanged) emitSelection(update.state);
@@ -1274,6 +1303,8 @@ export const createEditor = async (
     const lang = languageForPath(filePath);
     return [
       base,
+      modelExtensions,
+      previewSlot.of([]),
       keymapSlot.of(currentKeymapExt),
       languageSlot.of(support(lang)),
       schemaSlot.of(schemaExt(filePath, lang, kind)),
@@ -1310,7 +1341,7 @@ export const createEditor = async (
   };
   const source = () => sourceFor(path);
 
-  const view = new EditorView({
+  const view: EditorView = new EditorView({
     parent: el,
     state: EditorState.create({
       doc: doc.content,
@@ -1351,6 +1382,7 @@ export const createEditor = async (
       }
       return;
     }
+    closePreview?.();
     states.set(path, view.state);
     scrolls.set(path, view.scrollSnapshot());
     let state = states.get(nextPath);
@@ -1432,10 +1464,115 @@ export const createEditor = async (
     }
   };
 
+  const mountPreview: ScratchEditor["mountPreview"] = (parent, full, mdx, actions) => {
+    closePreview?.();
+    const decorations = liveMarkdown(actions, mdx);
+    if (full) {
+      parent.append(view.dom);
+      view.dispatch({ effects: previewSlot.reconfigure(decorations) });
+      view.focus();
+    } else {
+      // Only the primary editor owns document history, save notifications and LSP.
+      // Keep local effects (search panels, hover, scroll) in the pane that issued them.
+      const fromSplit = Annotation.define<boolean>();
+      const pane = new EditorView({
+        parent,
+        doc: view.state.doc,
+        selection: view.state.selection,
+        extensions: [
+          base,
+          support("markdown"),
+          placeholderHighlight,
+          decorations,
+          keymapSlot.of(currentKeymapExt),
+          optionSlot.of(optionExtensions(options)),
+          lockSlot.of(lockExtension(locked)),
+          themeSlot.of(currentThemeExt),
+          EditorView.domEventHandlers({
+            focus() {
+              previewWasActive = true;
+            },
+            beforeinput(e) {
+              if (e.inputType !== "historyUndo" && e.inputType !== "historyRedo") return false;
+              e.preventDefault();
+              return (e.inputType === "historyUndo" ? undo : redo)(view);
+            },
+          }),
+        ],
+        dispatchTransactions(transactions, pane) {
+          pane.update(transactions);
+          for (const tr of transactions) {
+            if (!tr.docChanged && !tr.selection) continue;
+            const annotations: Annotation<unknown>[] = [fromSplit.of(true)];
+            const isolate = tr.annotation(isolateHistory);
+            if (isolate) annotations.push(isolateHistory.of(isolate));
+            if (tr.annotation(Transaction.addToHistory) === false)
+              annotations.push(Transaction.addToHistory.of(false));
+            view.dispatch({
+              changes: tr.changes,
+              selection: tr.selection,
+              filter: false,
+              userEvent: tr.annotation(Transaction.userEvent),
+              annotations,
+            });
+          }
+        },
+      });
+      const syncSplit = EditorView.updateListener.of((update) => {
+        for (const tr of update.transactions) {
+          if (tr.annotation(fromSplit)) continue;
+          const effects = [];
+          if (tr.reconfigured) {
+            for (const slot of [themeSlot, keymapSlot, optionSlot, lockSlot]) {
+              const extension = slot.get(tr.state);
+              if (extension && extension !== slot.get(pane.state))
+                effects.push(slot.reconfigure(extension));
+            }
+          }
+          if (tr.docChanged || tr.selection || effects.length) {
+            pane.update([
+              pane.state.update({
+                changes: tr.changes,
+                selection: tr.selection,
+                effects,
+                filter: false,
+                scrollIntoView: tr.scrollIntoView && previewWasActive,
+              }),
+            ]);
+          }
+        }
+      });
+      splitView = pane;
+      view.dispatch({ effects: previewSlot.reconfigure(syncSplit) });
+      applyEditorStyle(splitView.dom, options);
+      previewWasActive = true;
+      splitView.focus();
+    }
+    const pane = splitView ?? view;
+    pane.dispatch({ effects: EditorView.scrollIntoView(pane.state.selection.main.head) });
+    const close = () => {
+      if (closePreview !== close) return;
+      closePreview = undefined;
+      previewWasActive = false;
+      view.dispatch({ effects: previewSlot.reconfigure([]) });
+      if (full) {
+        el.append(view.dom);
+      } else {
+        splitView?.destroy();
+        splitView = undefined;
+      }
+      view.requestMeasure();
+      view.focus();
+    };
+    closePreview = close;
+    return close;
+  };
+
   view.focus();
   emitSelection(view.state);
 
   return {
+    mountPreview,
     open,
     rename,
     replace,
@@ -1453,9 +1590,9 @@ export const createEditor = async (
     sortLines: (direction = "asc") => sortLinesInView(view, direction),
     deduplicateLines: () => deduplicateLinesInView(view),
     startJump: (direction) => {
-      view.focus();
+      activeView().focus();
       emitSelection(view.state);
-      startJumpMotion(view, direction, options.jumpMode);
+      startJumpMotion(activeView(), direction, options.jumpMode);
     },
     replaceSelection: (text) => {
       const { from, to } = view.state.selection.main;
@@ -1467,24 +1604,26 @@ export const createEditor = async (
       });
     },
     gotoLine: (lineNumber) => {
+      const target = activeView();
       const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
       const line = view.state.doc.line(clamped);
-      view.dispatch({
+      target.dispatch({
         selection: { anchor: line.from },
         effects: EditorView.scrollIntoView(line.from, { y: "center" }),
         userEvent: "select",
       });
-      view.focus();
+      target.focus();
       emitSelection(view.state);
     },
     runCommand: (id) => {
       const cmd = EDITOR_COMMAND_MAP.get(id);
       if (!cmd) return false;
-      view.focus();
+      const target = cmd === undo || cmd === redo ? view : activeView();
+      activeView().focus();
       emitSelection(view.state);
-      return cmd(view);
+      return cmd(target);
     },
-    focus: () => view.focus(),
+    focus: () => activeView().focus(),
     source,
     retain: (paths) => {
       const keep = new Set(paths);
@@ -1519,6 +1658,7 @@ export const createEditor = async (
       if (fontChanged) await loadFonts(next);
       if (options !== next || !view.dom.isConnected) return;
       applyEditorStyle(view.dom, next);
+      if (splitView) applyEditorStyle(splitView.dom, next);
       const extension = optionExtensions(next);
       if (optionSlot.get(view.state) !== extension) {
         view.dispatch({ effects: optionSlot.reconfigure(extension) });
@@ -1565,6 +1705,7 @@ export const createEditor = async (
       });
     },
     dispose: () => {
+      closePreview?.();
       view.destroy();
       states.clear();
       scrolls.clear();

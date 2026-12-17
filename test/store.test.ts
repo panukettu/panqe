@@ -284,7 +284,7 @@ describe("settings file", () => {
     expect(state.settings).toEqual(DEFAULT_SETTINGS);
     expect(state.error).toContain("not valid JSON");
   });
-  test("is seeded with the app keys and an empty editor section, then left alone", async () => {
+  test("is seeded with the app keys and empty editor and preview sections, then left alone", async () => {
     const file = join(home, "deep/dir/settings.json");
     const local = { ...DEFAULT_SETTINGS.local, defaultFilename: "y.ts" };
     const doc = await openSettingsFile(file, { ...DEFAULT_SETTINGS, local });
@@ -298,6 +298,7 @@ describe("settings file", () => {
       uiFontSize: 12,
       fullFrameRate: true,
       editor: {},
+      markdownPreview: {},
     });
     await Bun.write(file, '{"editor": {"fontSize": 9}}');
     expect((await openSettingsFile(file, DEFAULT_SETTINGS)).content).toBe(

@@ -143,23 +143,50 @@ const validateCloud = (input: CloudLocation): CloudLocation => {
   };
 };
 
-/** The editor numbers in range; throws an Error naming the first that isn't. */
+const atLeast = (value: number, min: number, name: string) => {
+  if (!Number.isFinite(value) || value < min) throw new Error(`${name} must be ${min} or more.`);
+};
+
+const validateFontFamily = (family: string, name: string) => {
+  if (!family.trim() || /[{};]/.test(family)) {
+    throw new Error(`${name} must be a CSS font list, e.g. "Erisevka, monospace".`);
+  }
+};
+
+const validateWeight = (weight: number, name: string) => {
+  if (!Number.isInteger(weight) || weight < 1 || weight > 1000)
+    throw new Error(`${name} must be a whole number from 1 to 1000.`);
+};
+
+const validateText = (text: Partial<EditorOptions>, prefix: string) => {
+  if (text.fontFamily !== undefined) validateFontFamily(text.fontFamily, prefix + "fontFamily");
+  if (text.fontWeight !== undefined) validateWeight(text.fontWeight, prefix + "fontWeight");
+  if (text.fontSize !== undefined) atLeast(text.fontSize, 1, prefix + "fontSize");
+  if (text.lineHeight !== undefined) atLeast(text.lineHeight, 8, prefix + "lineHeight");
+  if (text.letterSpacing !== undefined && !Number.isFinite(text.letterSpacing))
+    throw new Error(`${prefix}letterSpacing must be a number.`);
+};
+
+const validatePreview = (preview: Settings["markdownPreview"]) => {
+  validateText(preview, "markdownPreview.");
+  for (const key of ["headingFontFamily", "codeFontFamily"] as const) {
+    if (preview[key] !== undefined) validateFontFamily(preview[key], "markdownPreview." + key);
+  }
+  validateWeight(preview.headingFontWeight, "markdownPreview.headingFontWeight");
+  atLeast(preview.headingScale, 0.1, "markdownPreview.headingScale");
+  atLeast(preview.headingLineHeight, 1, "markdownPreview.headingLineHeight");
+  for (const [key, value] of Object.entries(preview.padding))
+    atLeast(value, 0, "markdownPreview.padding." + key);
+};
+
 const validateEditor = (editor: EditorOptions) => {
-  const { fontSize, fontWeight, lineHeight, tabSize, padding } = editor;
-  const atLeast = (value: number, min: number, name: string) => {
-    if (!Number.isFinite(value) || value < min)
-      throw new Error(`editor.${name} must be ${min} or more.`);
-  };
-  atLeast(fontSize, 1, "fontSize");
-  // Pixels, not a multiple of fontSize: 1.5 would be a line 1.5 px tall.
-  atLeast(lineHeight, 8, "lineHeight");
-  atLeast(editor.cursorWidth, 1, "cursorWidth");
-  atLeast(editor.cursorBlinkRate, 0, "cursorBlinkRate");
-  atLeast(editor.scrollbarSize, 0, "scrollbarSize");
-  atLeast(padding.top, 0, "padding.top");
-  atLeast(padding.bottom, 0, "padding.bottom");
-  if (!Number.isFinite(editor.letterSpacing))
-    throw new Error("editor.letterSpacing must be a number.");
+  const { tabSize, padding } = editor;
+  validateText(editor, "editor.");
+  atLeast(editor.cursorWidth, 1, "editor.cursorWidth");
+  atLeast(editor.cursorBlinkRate, 0, "editor.cursorBlinkRate");
+  atLeast(editor.scrollbarSize, 0, "editor.scrollbarSize");
+  atLeast(padding.top, 0, "editor.padding.top");
+  atLeast(padding.bottom, 0, "editor.padding.bottom");
   if (!["line", "underline", "block"].includes(editor.cursorStyle)) {
     throw new Error('editor.cursorStyle must be "line", "underline" or "block".');
   }
@@ -168,13 +195,6 @@ const validateEditor = (editor: EditorOptions) => {
   }
   if (!["auto", "antialiased"].includes(editor.fontSmoothing)) {
     throw new Error('editor.fontSmoothing must be "auto" or "antialiased".');
-  }
-  // It goes into the editor's CSS as is.
-  if (!editor.fontFamily.trim() || /[{};]/.test(editor.fontFamily)) {
-    throw new Error('editor.fontFamily must be a CSS font list, e.g. "Erisevka, monospace".');
-  }
-  if (!Number.isInteger(fontWeight) || fontWeight < 1 || fontWeight > 1000) {
-    throw new Error("editor.fontWeight must be a whole number from 1 to 1000.");
   }
   if (!Number.isInteger(tabSize) || tabSize < 1 || tabSize > 16) {
     throw new Error("editor.tabSize must be a whole number from 1 to 16.");
@@ -236,6 +256,7 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     alwaysOnTop,
     allWorkspaces,
     editor,
+    markdownPreview,
     formatter,
   } = input;
   const { runOnSave } = input;
@@ -243,6 +264,7 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     throw new Error('runOnSave must be true, false or "outputOpen".');
   }
   validateEditor(editor);
+  validatePreview(markdownPreview);
   validateFormatter(formatter);
   if (!Number.isFinite(autoSaveDelay) || autoSaveDelay < 0) {
     throw new Error("autoSaveDelay must be 0 or more milliseconds.");
@@ -264,6 +286,7 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     ...(alwaysOnTop !== undefined && { alwaysOnTop }),
     ...(allWorkspaces !== undefined && { allWorkspaces }),
     editor,
+    markdownPreview,
     formatter,
   };
 };
@@ -302,13 +325,26 @@ const FORMATTER_SHAPE: Shape = {
   ...Object.fromEntries(FORMATTER_LANGUAGES.map((lang) => [lang, FORMATTER_RULE_SHAPE])),
 };
 
-/** settings.json's "editor" keys: no others are allowed. */
-const EDITOR_SHAPE: Shape = {
+const TEXT_SHAPE: Shape = {
   fontFamily: "string",
   fontSize: "number",
   fontWeight: "number",
   lineHeight: "number",
   letterSpacing: "number",
+};
+
+const PREVIEW_SHAPE: Shape = {
+  ...TEXT_SHAPE,
+  headingFontFamily: "string",
+  headingFontWeight: "number",
+  headingScale: "number",
+  headingLineHeight: "number",
+  codeFontFamily: "string",
+  padding: { top: "number", horizontal: "number", bottom: "number" },
+};
+
+const EDITOR_SHAPE: Shape = {
+  ...TEXT_SHAPE,
   fontLigatures: "boolean",
   fontSmoothing: "string",
   lineNumbers: "boolean",
@@ -345,6 +381,7 @@ const SETTINGS_SHAPE: Shape = {
   alwaysOnTop: "boolean",
   allWorkspaces: "boolean",
   editor: EDITOR_SHAPE,
+  markdownPreview: PREVIEW_SHAPE,
   formatter: FORMATTER_SHAPE,
 };
 
@@ -352,6 +389,8 @@ const SETTINGS_SHAPE: Shape = {
 const CLOSED = new Set<Shape>([
   LOCATION_SHAPE,
   CLOUD_SHAPE,
+  PREVIEW_SHAPE,
+  PREVIEW_SHAPE["padding"] as Shape,
   EDITOR_SHAPE,
   EDITOR_SHAPE["padding"] as Shape,
   FORMATTER_RULE_SHAPE,
@@ -421,7 +460,7 @@ export const readSettings = async (file: string, home: string): Promise<Settings
   return applySettingsText(await saved.text(), DEFAULT_SETTINGS, home);
 };
 
-/** settings.json as first created: the app keys, and an empty editor section to fill in. */
+/** settings.json as first created: the app keys, and empty appearance sections to fill in. */
 export const seedSettings = (settings: Settings): string => {
   const { local, autoSave, autoSaveDelay, theme, uiFontSize, fullFrameRate } = settings;
   const seed = {
@@ -433,6 +472,7 @@ export const seedSettings = (settings: Settings): string => {
     uiFontSize,
     fullFrameRate,
     editor: {},
+    markdownPreview: {},
   };
   return `${JSON.stringify(seed, null, 2)}\n`;
 };

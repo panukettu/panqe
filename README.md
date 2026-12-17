@@ -96,6 +96,26 @@ JSON Schemas live in `schemas/settings.schema.json`, `schemas/keybindings.schema
 }
 ```
 
+### Markdown preview appearance
+
+The full and split previews for Markdown and MDX follow the editor’s font, size, weight, letter spacing, and line spacing. Colors follow the active theme. To use a different reading font, add a `markdownPreview` section to `settings.json` (Cmd+,) and save.
+
+```json
+{
+  "markdownPreview": {
+    "fontFamily": "Georgia, serif",
+    "fontSize": 17,
+    "lineHeight": 27,
+    "headingFontFamily": "system-ui, sans-serif",
+    "headingFontWeight": 600,
+    "headingScale": 1.1,
+    "padding": { "horizontal": 28 }
+  }
+}
+```
+
+All keys are optional. Headings use the preview font by default. Inline code and code blocks keep `editor.fontFamily` unless you set `codeFontFamily`. Sizes and padding are in pixels. `headingScale` multiplies all heading sizes, and `headingLineHeight` multiplies each heading’s font size. Zoom scales the preview and source together.
+
 ## Toggle shortcut
 
 `window.toggle` in keybindings.json (default `Shift+Ctrl+Opt+Cmd+<`) works from any app: it brings panqe to the front, or hides it when it is already in front, giving the keyboard back to the previous app. `""` turns it off. The key is the one that types that character in the keyboard layout active at launch (or when keybindings.json is saved), so `<` is the key left of Z on a Finnish layout and Shift+, on a US one.

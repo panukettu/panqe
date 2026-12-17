@@ -72,6 +72,18 @@ export type EditorOptions = {
   scrollbarSize: number;
 };
 
+/** Omitted text settings follow the editor. Heading sizes scale relative to preview text. */
+export type MarkdownPreviewOptions = Partial<
+  Pick<EditorOptions, "fontFamily" | "fontSize" | "fontWeight" | "lineHeight" | "letterSpacing">
+> & {
+  headingFontFamily?: string;
+  headingFontWeight: number;
+  headingScale: number;
+  headingLineHeight: number;
+  codeFontFamily?: string;
+  padding: { top: number; horizontal: number; bottom: number };
+};
+
 /** Per-language or shared `bun fmt` options under `settings.json`'s `formatter` section. */
 export type FormatterRule = {
   /** Line length to wrap at (bun fmt default: 80). */
@@ -175,6 +187,7 @@ export type Settings = {
   /** Show panqe on whichever macOS Space is active when toggled. */
   allWorkspaces?: boolean;
   editor: EditorOptions;
+  markdownPreview: MarkdownPreviewOptions;
   /** Optional `bun fmt` options: shared defaults at top level and per-language overrides. */
   formatter: FormatterSettings;
 };

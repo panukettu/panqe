@@ -286,6 +286,95 @@
         }
       }
     },
+    "markdownPreview": {
+      "type": "object",
+      "description": "Appearance of the editable Markdown and MDX preview in full and split views. Omit text options to follow the editor.",
+      "additionalProperties": false,
+      "properties": {
+        "fontFamily": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^;{}]+$",
+          "description": "CSS font list for preview text. Defaults to editor.fontFamily."
+        },
+        "fontSize": {
+          "type": "number",
+          "minimum": 1,
+          "description": "Base preview size in pixels before zoom. Defaults to editor.fontSize."
+        },
+        "fontWeight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Preview text weight. Defaults to editor.fontWeight."
+        },
+        "lineHeight": {
+          "type": "number",
+          "minimum": 8,
+          "description": "Preview line height in pixels before zoom. By default, the line height scales with the font size using the editor’s line spacing."
+        },
+        "letterSpacing": {
+          "type": "number",
+          "description": "Extra letter spacing in pixels. Defaults to editor.letterSpacing."
+        },
+        "headingFontFamily": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^;{}]+$",
+          "description": "CSS font list for headings. Defaults to the preview text font."
+        },
+        "headingFontWeight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Weight of Markdown headings.",
+          "default": 650
+        },
+        "headingScale": {
+          "type": "number",
+          "minimum": 0.1,
+          "default": 1,
+          "description": "Scale all heading sizes relative to their normal size. For example, 1.2 makes each heading 20% larger."
+        },
+        "headingLineHeight": {
+          "type": "number",
+          "minimum": 1,
+          "default": 1.4,
+          "description": "Heading line height as a multiple of each heading’s font size."
+        },
+        "codeFontFamily": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^;{}]+$",
+          "description": "CSS font list for inline code and code blocks. Defaults to editor.fontFamily."
+        },
+        "padding": {
+          "type": "object",
+          "description": "Space around the rendered document in pixels.",
+          "additionalProperties": false,
+          "properties": {
+            "top": {
+              "type": "number",
+              "minimum": 0,
+              "default": 14,
+              "description": "Space above the first line."
+            },
+            "horizontal": {
+              "type": "number",
+              "minimum": 0,
+              "default": 18,
+              "description": "Space on each side."
+            },
+            "bottom": {
+              "type": "number",
+              "minimum": 0,
+              "default": 36,
+              "description": "Space below the last line."
+            }
+          }
+        }
+      }
+    },
     "formatter": {
       "type": "object",
       "description": "Optional bun fmt options: shared defaults at top level and per-language overrides (empty by default).",

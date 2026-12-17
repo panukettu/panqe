@@ -2063,28 +2063,38 @@ body {
   color: var(--fg);
 }
 .preview-body .cm-editor .cm-scroller {
-  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  line-height: 1.65;
+  --panqe-font-weight: var(--md-font-weight);
+  font-family: var(--md-font-family);
+  font-size: calc(var(--cm-font-size) * var(--md-font-scale));
+  font-weight: var(--md-font-weight);
+  letter-spacing: var(--md-letter-spacing);
+  line-height: var(--md-line-height);
 }
 .preview-body .cm-editor .cm-content {
-  padding: 14px 18px 36px;
+  padding: var(--md-padding);
 }
 .preview-body .cm-gutters {
   display: none;
 }
 .preview-body .md-h {
-  font-weight: 650;
-  line-height: 1.4;
+  font-family: var(--md-heading-family);
+  font-weight: var(--md-heading-weight);
+  line-height: var(--md-heading-line-height);
+  font-size: calc(var(--md-heading-scale) * 1em);
 }
-.md-h1 {
-  font-size: 1.55em;
+/* The syntax theme may set bold directly on the heading text. */
+.preview-body .md-h span:not(.md-strong) {
+  font-weight: inherit;
+}
+.preview-body .md-h1 {
+  font-size: calc(var(--md-heading-scale) * 1.55em);
   border-bottom: 1px solid var(--border);
 }
-.md-h2 {
-  font-size: 1.3em;
+.preview-body .md-h2 {
+  font-size: calc(var(--md-heading-scale) * 1.3em);
 }
-.md-h3 {
-  font-size: 1.12em;
+.preview-body .md-h3 {
+  font-size: calc(var(--md-heading-scale) * 1.12em);
 }
 .md-strong {
   font-weight: bold;
@@ -2109,7 +2119,7 @@ body {
 .md-inline-code,
 .md-code-line {
   background: var(--panel);
-  font-family: var(--cm-font-family);
+  font-family: var(--md-code-family);
 }
 .md-link {
   cursor: pointer;

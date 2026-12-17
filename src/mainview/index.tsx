@@ -56,6 +56,7 @@ import type {
 } from "../shared/types";
 import { copyText } from "./clipboard";
 import { createEditor, EDITOR_COMMANDS, type JumpStatus, type ScratchEditor } from "./editor";
+import { previewStyle } from "./preview-style";
 import { MarkdownPreview } from "./markdown-preview";
 import { Output, useRuns } from "./output";
 import { Palette, type PaletteCommand, type PaletteInitialMode } from "./palette";
@@ -94,6 +95,13 @@ const workspaceKey = (kind: Workspace, provider?: CloudProvider): string =>
 
 const workspaceCacheKey = (kind: Workspace, provider?: CloudProvider, root?: string): string =>
   `${workspaceKey(kind, provider)}:${root ?? ""}`;
+
+const applyAppearance = (settings: Settings) => {
+  const { style } = document.documentElement;
+  style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
+  style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
+  for (const [key, value] of Object.entries(previewStyle(settings))) style.setProperty(key, value);
+};
 
 const isConfigKind = isConfigDocKind;
 
@@ -713,8 +721,7 @@ function App() {
     }
     settingsRef.current = settings;
     setLanguageServerEnabled(settings.editor.languageServer);
-    document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
-    document.documentElement.style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
+    applyAppearance(settings);
     keybindingsRef.current = nextKb;
     setKeybindings(nextKb);
     if (nextSnips) snipsRef.current = nextSnips;
@@ -3023,8 +3030,7 @@ function App() {
       }
       settingsRef.current = settings;
       setLanguageServerEnabled(settings.editor.languageServer);
-      document.documentElement.style.setProperty("--ui-font-size", `${settings.uiFontSize}px`);
-      document.documentElement.style.setProperty("--font-smoothing", settings.editor.fontSmoothing);
+      applyAppearance(settings);
       setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
       saver.configure(autoSaveFor(settings, kindRef.current, shownPath.current));
       editor.current?.setTheme(settings.theme);

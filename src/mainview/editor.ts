@@ -1658,7 +1658,10 @@ export const createEditor = async (
       if (fontChanged) await loadFonts(next);
       if (options !== next || !view.dom.isConnected) return;
       applyEditorStyle(view.dom, next);
-      if (splitView) applyEditorStyle(splitView.dom, next);
+      if (splitView) {
+        applyEditorStyle(splitView.dom, next);
+        splitView.requestMeasure();
+      }
       const extension = optionExtensions(next);
       if (optionSlot.get(view.state) !== extension) {
         view.dispatch({ effects: optionSlot.reconfigure(extension) });

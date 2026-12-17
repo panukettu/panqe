@@ -32,6 +32,17 @@ describe("configuration JSON schemas", () => {
     );
     expect(props.theme.enum).toEqual([...THEME_IDS]);
     expect(props.cloud.properties.provider.enum).toEqual(["gdrive", "r2"]);
+    const preview = props.markdownPreview.properties;
+    for (const [key, value] of Object.entries(DEFAULT_SETTINGS.markdownPreview)) {
+      if (key === "padding") continue;
+      const prop = preview[key as keyof typeof preview];
+      expect<unknown>("default" in prop ? prop.default : undefined).toBe(value);
+    }
+    for (const [key, prop] of Object.entries(preview.padding.properties)) {
+      expect(prop.default).toBe(
+        DEFAULT_SETTINGS.markdownPreview.padding[key as keyof typeof preview.padding.properties],
+      );
+    }
     expect(props.formatter.default).toEqual({});
     for (const lang of FORMATTER_LANGUAGES) {
       expect(lang in props.formatter.properties).toBe(true);

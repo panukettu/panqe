@@ -45,5 +45,15 @@
     "jumpMode": "auto",
     "scrollbarSize": 8
   },
+  "markdownPreview": {
+    "headingFontWeight": 650,
+    "headingScale": 1,
+    "headingLineHeight": 1.4,
+    "padding": {
+      "top": 14,
+      "horizontal": 18,
+      "bottom": 36
+    }
+  },
   "formatter": {}
 }

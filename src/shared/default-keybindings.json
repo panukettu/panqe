@@ -74,6 +74,7 @@
   "edit.deduplicateLines": "",
   "tasks.open": "Opt+T",
   "tasks.newTask": "Opt+Shift+T",
+  "tasks.toggleExpanded": "Opt+-",
   "tasks.toggleDone": "Opt+D",
   "tasks.createList": "",
   "tasks.createFile": "",

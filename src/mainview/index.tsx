@@ -77,6 +77,13 @@ import {
 import { languageServerFor, onLanguageServerChange, setLanguageServerEnabled } from "./lsp";
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
+import {
+  adjacentTaskRow,
+  emptyExpansion,
+  setExpanded,
+  type TaskExpansion,
+  type TaskRow,
+} from "./task-navigation";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
@@ -368,7 +375,21 @@ function App() {
   const [explorerLoading, setExplorerLoading] = useState(false);
   const explorerLoadedKeyRef = useRef<string | undefined>(undefined);
   const explorerSeqRef = useRef(0);
-  const [cursorLine, setCursorLine] = useState<number>(1);
+  // The key listener is installed once. Keep its snapshot in sync even for repeated keystrokes.
+  const [expansion, setExpansion] = useState(emptyExpansion);
+  const expansionRef = useRef(expansion);
+  const treeWorkspace = useRef<string>(undefined);
+  const updateExpansion = (next: TaskExpansion) => {
+    expansionRef.current = next;
+    setExpansion(next);
+  };
+  const pendingRow = useRef<TaskRow>(undefined);
+  const [cursorLine, setCursorLine] = useState<number>();
+  const cursorLineRef = useRef<number>(undefined);
+  const selectTaskLine = (line?: number) => {
+    cursorLineRef.current = line;
+    setCursorLine(line);
+  };
   const subtaskToggleSeqRef = useRef(new Map<string, number>());
   // Sidebar sub-task writes in flight per task: their optimistic state may still be undone.
   const subtaskWrites = useRef(new Map<string, number>());
@@ -788,7 +809,7 @@ function App() {
           },
           cursorLine: (line) => {
             const ctx = parseTaskContext(shownPath.current, workspaceRootRef.current);
-            if (ctx?.taskName) setCursorLine(line);
+            if (ctx?.taskName) selectTaskLine(line);
           },
           formatError: (message) => setError(message),
           jumpStatus: (status) => setJumpStatus(status),
@@ -821,10 +842,28 @@ function App() {
         explorerLoadedKeyRef.current = undefined;
         setExplorerFiles([]);
       }
+      if (treeWorkspace.current !== cacheKey) {
+        treeWorkspace.current = cacheKey;
+        updateExpansion(emptyExpansion());
+      }
       const taskCtx = parseTaskContext(doc.path, resolvedRoot);
       if (taskCtx) {
         lastTaskRelPathRef.current.set(wsKey, taskCtx.relPath);
         setSelectedSidebarList(taskCtx.listName);
+        // Opening a file directly reveals it. Stepping through the tree must preserve its folds.
+        if (!pendingRow.current) {
+          selectTaskLine();
+          let next = setExpanded(expansionRef.current, "lists", taskCtx.listName, true);
+          if (taskCtx.taskName)
+            next = setExpanded(next, "tasks", `${taskCtx.listName}/${taskCtx.taskName}`, true);
+          else if (
+            taskCtx.relPath !==
+            (taskListsRef.current.find((l) => l.name === taskCtx.listName)?.mainFile ??
+              taskListMainRelPath(taskCtx.listName))
+          )
+            next = setExpanded(next, "files", taskCtx.listName, true);
+          updateExpansion(next);
+        }
         if (sidebarUserToggledRef.current === null) {
           setSidebarTab("tasks");
           setTaskSidebarOpen(true);
@@ -1109,23 +1148,57 @@ function App() {
     void switchTo(workspaceRef.current, undefined, activeTaskProvider(), relPath);
   };
 
-  /**
-   * nav.next / nav.previous: in a task list, open the item below or above
-   * (the list overview, then its tasks in order); elsewhere, the file below or
-   * above in the files explorer. Stops at either end.
-   */
+  const toggleExpanded = () => {
+    const ctx = parseTaskContext(shownPath.current, workspaceRootRef.current);
+    const listName = ctx?.listName ?? sidebarListRef.current?.name;
+    if (!listName) return;
+    const open = expansionRef.current;
+    const task = ctx?.taskName && open.lists.has(listName) ? ctx.taskName : undefined;
+    const section = task ? "tasks" : "lists";
+    const key = task ? `${listName}/${task}` : listName;
+    updateExpansion(setExpanded(open, section, key, !open[section].has(key)));
+    selectTaskLine();
+  };
+
   const navigate = async (step: 1 | -1) => {
     if (closingRef.current || isConfigKind(kindRef.current)) return;
     closePalette();
     closeThemes(true);
-    const ctx = parseTaskContext(shownPath.current, workspaceRootRef.current);
-    if (ctx) {
-      const list = taskListsRef.current.find((l) => l.name === ctx.listName);
-      if (!list) return;
-      const items = [list.mainFile, ...list.tasks.map((t) => t.mainFile)];
-      const index = ctx.taskName ? 1 + list.tasks.findIndex((t) => t.name === ctx.taskName) : 0;
-      const next = items[index + step];
-      if (next) openTaskRelPath(next);
+    const root = workspaceRootRef.current;
+    const pending = pendingRow.current;
+    const ctx = parseTaskContext(
+      pending && root ? `${root.replace(/\/+$/, "")}/${pending.path}` : shownPath.current,
+      root,
+    );
+    const browsing = taskSidebarOpenRef.current && sidebarTabRef.current === "tasks";
+    if (ctx || browsing) {
+      const current =
+        ctx ??
+        (sidebarListRef.current && {
+          listName: sidebarListRef.current.name,
+          relPath: sidebarListRef.current.mainFile,
+        });
+      if (!current) return;
+      const next = adjacentTaskRow(
+        taskListsRef.current,
+        expansionRef.current,
+        current,
+        pending ? pending.line : cursorLineRef.current,
+        step,
+      );
+      if (!next) return;
+      pendingRow.current = next;
+      if (pending || parseTaskContext(shownPath.current, root)?.relPath !== next.path) {
+        await switchTo(workspaceRef.current, undefined, activeTaskProvider(), next.path);
+      }
+      if (pendingRow.current !== next) return;
+      pendingRow.current = undefined;
+      if (parseTaskContext(shownPath.current, workspaceRootRef.current)?.relPath !== next.path)
+        return;
+      // A task heading and its first checkbox may share both the file and line 1.
+      if (next.line !== undefined) editor.current?.gotoLine(next.line);
+      else if (next.path === current.relPath) editor.current?.gotoLine(1);
+      selectTaskLine(next.line);
       return;
     }
     const target = workspaceRef.current;
@@ -1351,17 +1424,15 @@ function App() {
 
   const handleOpenSubtask = async (task: Task, line: number) => {
     const targetFull = fullPathForRel(task.mainFile);
-    if (targetFull && shownPath.current === targetFull) {
-      editor.current?.gotoLine(line);
-      return;
+    if (!targetFull || shownPath.current !== targetFull) {
+      await switchTo(workspaceRef.current, undefined, activeTaskProvider(), task.mainFile);
     }
-    await switchTo(workspaceRef.current, undefined, activeTaskProvider(), task.mainFile);
-    if (targetFull && shownPath.current === targetFull) {
-      editor.current?.gotoLine(line);
-    } else if (
+    if (
+      (targetFull && shownPath.current === targetFull) ||
       parseTaskContext(shownPath.current, workspaceRootRef.current)?.relPath === task.mainFile
     ) {
       editor.current?.gotoLine(line);
+      selectTaskLine(line);
     }
   };
 
@@ -1594,6 +1665,7 @@ function App() {
         return next;
       });
       setSelectedSidebarList(name);
+      updateExpansion(setExpanded(expansionRef.current, "lists", name, true));
       if (openAfter) {
         await switchTo(target, undefined, provider, relativePath);
       }
@@ -2884,6 +2956,18 @@ function App() {
       if (matchesKeybinding(kb["view.zoomOut"], e)) return hit(() => applyZoom(-1));
       if (matchesKeybinding(kb["view.zoomReset"], e)) return hit(() => applyZoom("reset"));
       if (paletteModeRef.current !== null || themeOpenRef.current) return;
+      if (
+        matchesKeybinding(kb["tasks.toggleExpanded"], e) &&
+        !isConfigKind(kindRef.current) &&
+        (taskContextRef.current ||
+          (taskSidebarOpenRef.current &&
+            sidebarTabRef.current === "tasks" &&
+            sidebarListRef.current))
+      ) {
+        return hit(() => {
+          if (!e.repeat) toggleExpanded();
+        });
+      }
       if (matchesKeybinding(kb["nav.next"], e)) return hit(() => void navigate(1));
       if (matchesKeybinding(kb["nav.previous"], e)) return hit(() => void navigate(-1));
       // Cmd+1..Cmd+9 switch directly to task #1..#9 when a task list is open.
@@ -3422,6 +3506,19 @@ function App() {
           ...(activeTaskList
             ? [
                 {
+                  id: "tasks:toggle-expanded",
+                  label: activeTask
+                    ? "tasks: collapse or expand task"
+                    : "tasks: collapse or expand list",
+                  keywords: "toggle fold unfold checklist",
+                  shortcut: kbBadge("tasks.toggleExpanded"),
+                  run: () => {
+                    closePalette();
+                    toggleExpanded();
+                    editor.current?.focus();
+                  },
+                } satisfies PaletteCommand,
+                {
                   id: "tasks:overview",
                   label: "tasks: list overview",
                   keywords: "main task list notes",
@@ -3934,6 +4031,9 @@ function App() {
       {sidebarVisible && (
         <TaskSidebar
           key={workspaceCacheKey(workspace, cloudProvider, workspaceRoot)}
+          expansion={expansion}
+          onExpansion={updateExpansion}
+          toggleExpandedShortcut={kbBadge("tasks.toggleExpanded")}
           onResize={setSidebarWidth}
           tab={inConfig ? "files" : sidebarTab}
           onSelectTab={(nextTab) => {

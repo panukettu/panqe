@@ -105,6 +105,7 @@ export const matchesShortcut = (shortcut: Shortcut, event: KeyEvent): boolean =>
   if (event.key.toLowerCase() === key.toLowerCase()) return true;
   if (shift && SHIFT_EQUIVALENTS[key] && event.key === SHIFT_EQUIVALENTS[key]) return true;
   // With Option, macOS turns letters and digits into other characters (Alt+R is "®").
+  if (alt && key === "-") return event.code === "Minus" || event.key === "–";
   if (alt && /^[a-z]$/.test(key)) return event.code === `Key${key.toUpperCase()}`;
   if (alt && /^[0-9]$/.test(key)) return event.code === `Digit${key}`;
   return false;

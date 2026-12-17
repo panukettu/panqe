@@ -5,6 +5,12 @@ import { parseTaskTree } from "../src/shared/tasks";
 
 const noop = () => {};
 const defaults = {
+  expansion: {
+    lists: new Set(["work"]),
+    tasks: new Set(["work/review"]),
+    files: new Set<string>(),
+  },
+  onExpansion: noop,
   files: [],
   dirtyFileNames: new Set<string>(),
   dirtyRelPaths: new Set<string>(),

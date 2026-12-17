@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fileName } from "../shared/cloud";
 import { isValidTaskSegment, type TaskList, type Subtask, type Task } from "../shared/tasks";
 import { FileExplorer, type WorkspaceFileProps } from "./file-explorer";
+import { setExpanded, type TaskExpansion } from "./task-navigation";
 
 export type SidebarTab = "tasks" | "files";
 
@@ -9,6 +10,9 @@ type TaskSidebarProps = WorkspaceFileProps & {
   tab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
   // Tasks state
+  expansion: TaskExpansion;
+  onExpansion: (next: TaskExpansion) => void;
+  toggleExpandedShortcut?: string;
   list?: TaskList;
   lists: readonly TaskList[];
   loading?: boolean;
@@ -63,7 +67,6 @@ export function TaskSidebar(props: TaskSidebarProps) {
     lists,
     loading,
     inTaskView,
-    activeRelPath,
     filesLoading,
     exitShortcut,
     sidebarShortcut,
@@ -76,7 +79,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
   } = props;
   const [newListName, setNewListName] = useState("");
 
-  const [openLists, setOpenLists] = useState(() => new Set(list ? [list.name] : []));
+  const openLists = props.expansion.lists;
   const groups = list && !lists.some((item) => item.name === list.name) ? [list, ...lists] : lists;
   const anyOpen = groups.some((item) => openLists.has(item.name));
   const totalCount = lists.reduce((total, item) => total + item.tasks.length, 0);
@@ -86,10 +89,6 @@ export function TaskSidebar(props: TaskSidebarProps) {
   );
   const allDone = totalCount > 0 && doneCount === totalCount;
   const selectedName = list?.name;
-  useEffect(() => {
-    if (selectedName)
-      setOpenLists((prev) => (prev.has(selectedName) ? prev : new Set(prev).add(selectedName)));
-  }, [selectedName, activeRelPath]);
   const todayName = todayIsoDate();
   const hasTodayList = lists.some((item) => item.name === todayName);
 
@@ -192,7 +191,12 @@ export function TaskSidebar(props: TaskSidebarProps) {
               type="button"
               className="task-text-action"
               title={anyOpen ? "collapse all lists" : "expand all lists"}
-              onClick={() => setOpenLists(new Set(anyOpen ? [] : groups.map((item) => item.name)))}
+              onClick={() =>
+                props.onExpansion({
+                  ...props.expansion,
+                  lists: new Set(anyOpen ? [] : groups.map((item) => item.name)),
+                })
+              }
             >
               {anyOpen ? "collapse all" : "expand all"}
             </button>
@@ -292,12 +296,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
                 selected={item.name === selectedName}
                 open={openLists.has(item.name)}
                 setOpen={(open) =>
-                  setOpenLists((prev) => {
-                    const next = new Set(prev);
-                    if (open) next.add(item.name);
-                    else next.delete(item.name);
-                    return next;
-                  })
+                  props.onExpansion(setExpanded(props.expansion, "lists", item.name, open))
                 }
                 sidebar={props}
               />
@@ -347,8 +346,12 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
   const [actionsFor, setActionsFor] = useState<string>();
   const [newTaskName, setNewTaskName] = useState("");
   const [addingTask, setAddingTask] = useState(false);
-  const [filesOpen, setFilesOpen] = useState(false);
-  const [expandedTasks, setExpandedTasks] = useState<Record<string, boolean>>({});
+  const filesOpen = sidebar.expansion.files.has(list.name);
+  const setTaskOpen = (key: string, value: boolean) =>
+    sidebar.onExpansion(setExpanded(sidebar.expansion, "tasks", key, value));
+  const toggleTitle = sidebar.toggleExpandedShortcut
+    ? `toggle expansion (${sidebar.toggleExpandedShortcut})`
+    : undefined;
   const group = useRef<HTMLElement>(null);
   const heading = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -361,21 +364,28 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
   const doneTooltipSuffix = toggleDoneShortcut ? ` (${toggleDoneShortcut} when open)` : "";
   const invalidName = !!newTaskName.trim() && !isValidTaskSegment(newTaskName);
 
-  // Reveal navigated items once, without stealing the scroll position on edits or toggles.
-  const listFile =
-    !!activeRelPath && activeRelPath !== list.mainFile && list.files.includes(activeRelPath);
+  // Moving between ordinary lines in the editor should leave the sidebar scroll position alone.
+  const currentSubtaskLine =
+    activeTask &&
+    activeTask.mainFile === activeRelPath &&
+    activeTask.subtasks.some((sub) => sub.line === activeLine)
+      ? activeLine
+      : undefined;
   useEffect(() => {
     if (!selected || sidebar.tab !== "tasks") return;
-    if (listFile) setFilesOpen(true);
+
     const id = requestAnimationFrame(() => {
       const row =
-        group.current?.querySelector(".task-subfile-btn.active") ??
-        group.current?.querySelector(".task-check-item.active > .task-check-row") ??
-        heading.current;
+        activeRelPath === list.mainFile
+          ? heading.current
+          : (group.current?.querySelector(".task-subtask-row.current") ??
+            group.current?.querySelector(".task-subfile-btn.active") ??
+            group.current?.querySelector(".task-check-item.active > .task-check-row") ??
+            heading.current);
       row?.scrollIntoView({ block: "nearest" });
     });
     return () => cancelAnimationFrame(id);
-  }, [selected, activeRelPath, activeTask?.mainFile, listFile, sidebar.tab]);
+  }, [selected, activeRelPath, list.mainFile, currentSubtaskLine, open, sidebar.tab]);
   useEffect(() => {
     if (addingTask && open && focusNewTask.current) {
       focusNewTask.current = false;
@@ -408,6 +418,7 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
           type="button"
           className="task-expand-btn"
           aria-expanded={open}
+          title={selected && !activeTask ? toggleTitle : undefined}
           aria-label={`${open ? "collapse" : "expand"} list ${list.name}`}
           onClick={() => setOpen(!open)}
         >
@@ -489,7 +500,7 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
           <ul className="task-checklist">
             {list.tasks.length === 0 && <li className="task-checklist-empty">no tasks yet</li>}
             {list.tasks.map((task, idx) => {
-              const taskKey = task.mainFile;
+              const taskKey = `${list.name}/${task.name}`;
               const active = activeTask?.mainFile === task.mainFile;
               const shortcutNum = selected && showShortcuts && idx < 9 ? idx + 1 : undefined;
               const taskMainDirty = dirtyRelPaths.has(task.mainFile);
@@ -498,7 +509,7 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
               const subTotal = task.subtasks.length;
               const hasDetails =
                 subTotal > 0 || extraFiles.length > 0 || addingSubtaskFor === taskKey;
-              const expanded = addingSubtaskFor === taskKey || (expandedTasks[taskKey] ?? active);
+              const expanded = sidebar.expansion.tasks.has(taskKey);
               const firstUncheckedLine =
                 active && activeRelPath === task.mainFile
                   ? task.subtasks.find((s) => !s.done)?.line
@@ -522,11 +533,12 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
                         type="button"
                         className="task-expand-btn"
                         aria-expanded={expanded}
+                        title={active ? toggleTitle : undefined}
                         aria-label={expanded ? `collapse ${task.name}` : `expand ${task.name}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (addingSubtaskFor === taskKey) setAddingSubtaskFor(null);
-                          setExpandedTasks((prev) => ({ ...prev, [taskKey]: !expanded }));
+                          setTaskOpen(taskKey, !expanded);
                         }}
                       >
                         {expanded ? "▾" : "▸"}
@@ -593,7 +605,7 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
                           aria-label={`add sub-task in ${task.name}`}
                           onClick={() => {
                             setActionsFor(undefined);
-                            setExpandedTasks((prev) => ({ ...prev, [taskKey]: true }));
+                            setTaskOpen(taskKey, true);
                             if (addingSubtaskFor === taskKey) subtaskInputRef.current?.focus();
                             else {
                               setAddingSubtaskFor(taskKey);
@@ -671,6 +683,7 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
                             <button
                               type="button"
                               className="task-subtask-label"
+                              aria-current={onCursorLine ? "location" : undefined}
                               title={`${sub.text} (line ${sub.line})`}
                               onClick={() => onOpenSubtask(task, sub.line)}
                             >
@@ -755,7 +768,11 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
                 type="button"
                 className="task-text-action"
                 aria-expanded={filesOpen}
-                onClick={() => setFilesOpen(!filesOpen)}
+                onClick={() =>
+                  sidebar.onExpansion(
+                    setExpanded(sidebar.expansion, "files", list.name, !filesOpen),
+                  )
+                }
               >
                 {filesOpen ? "▾" : "▸"} list files · {list.files.length}
               </button>

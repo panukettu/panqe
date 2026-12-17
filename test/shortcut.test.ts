@@ -47,6 +47,13 @@ describe("matchesShortcut", () => {
     expect(matchesShortcut(run, key("Enter"))).toBe(false);
     expect(matchesShortcut(parseShortcut("Cmd+R"), key("R", { meta: true }))).toBe(true);
   });
+  test("Option-minus accepts the macOS dash and the physical minus key", () => {
+    const shortcut = parseShortcut("Opt+-");
+    expect(matchesShortcut(shortcut, key("–", { alt: true }, "Minus"))).toBe(true);
+    expect(matchesShortcut(shortcut, key("–", { alt: true }, "Slash"))).toBe(true);
+    expect(matchesShortcut(shortcut, key("–", {}, "Minus"))).toBe(false);
+    expect(matchesShortcut(shortcut, key("—", { alt: true, shift: true }, "Minus"))).toBe(false);
+  });
   test("with Alt, letters match by key position (macOS types ® for Alt+R)", () => {
     expect(matchesShortcut(parseShortcut("Alt+R"), key("®", { alt: true }, "KeyR"))).toBe(true);
     expect(matchesShortcut(parseShortcut("Alt+R"), key("®", { alt: true }, "KeyT"))).toBe(false);

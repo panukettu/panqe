@@ -143,12 +143,12 @@
     "nav.next": {
       "type": "string",
       "default": "Opt+J",
-      "description": "Open the next item: in a task list the task below (list overview, then tasks in order), elsewhere the file below in the files explorer."
+      "description": "Open the next visible list, task, sub-task or file. Skip collapsed contents. Outside tasks, open the next workspace file."
     },
     "nav.previous": {
       "type": "string",
       "default": "Opt+K",
-      "description": "Open the previous item: in a task list the task above, elsewhere the file above in the files explorer."
+      "description": "Open the previous visible list, task, sub-task or file. Skip collapsed contents. Outside tasks, open the previous workspace file."
     },
     "view.toggleWordWrap": {
       "type": "string",
@@ -379,6 +379,11 @@
       "type": "string",
       "default": "Opt+Shift+T",
       "description": "Create a new task inside the currently open task list."
+    },
+    "tasks.toggleExpanded": {
+      "type": "string",
+      "default": "Opt+-",
+      "description": "Collapse or expand the current task, or the list when on its overview."
     },
     "tasks.toggleDone": {
       "type": "string",

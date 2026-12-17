@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { THEME_IDS } from "../shared/themes";
 import type { ThemeId } from "../shared/types";
-import { filterFiles, shouldAcceptHoverMove, stepPaletteIndex, type HoverPointer } from "./palette";
+import { filterFiles, usePaletteNavigation } from "./palette";
 
 type ThemePaletteProps = {
   currentTheme: ThemeId;
@@ -10,134 +10,89 @@ type ThemePaletteProps = {
   onClose: () => void;
 };
 
-/** Theme switcher with live preview (Cmd+Shift+T). */
+/** Theme switcher with live preview. */
 export function ThemePalette({ currentTheme, onPreview, onSelect, onClose }: ThemePaletteProps) {
   const [query, setQuery] = useState("");
   const items = useMemo(() => filterFiles(THEME_IDS, query) as ThemeId[], [query]);
-  const initialIndex = Math.max(0, THEME_IDS.indexOf(currentTheme));
-  const [selected, setSelected] = useState(initialIndex);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
-  const scrollNeededRef = useRef(true);
-  const pointerRef = useRef<HoverPointer>(null);
+  const nav = usePaletteNavigation(
+    query,
+    items.length,
+    onClose,
+    (index) => onSelect(items[index]!),
+    false,
+    Math.max(0, THEME_IDS.indexOf(currentTheme)),
+  );
+  const { inputRef } = nav;
   const previewRef = useRef(onPreview);
   previewRef.current = onPreview;
-  const activeIndex = items.length ? Math.min(selected, items.length - 1) : 0;
-  const activeTheme = items[activeIndex];
-
-  const scrollSelected = () => {
-    listRef.current
-      ?.querySelector<HTMLElement>('[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest" });
-  };
+  const preview = items[nav.activeIndex] ?? currentTheme;
+  const hintId = useId();
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+  }, [inputRef]);
 
   useEffect(() => {
-    if (activeTheme) previewRef.current(activeTheme);
-  }, [activeTheme]);
-
-  useEffect(() => {
-    if (!scrollNeededRef.current) return;
-    scrollNeededRef.current = false;
-    scrollSelected();
-  }, [activeIndex, query]);
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
-      e.preventDefault();
-      if (!items.length) return;
-      const next = stepPaletteIndex(activeIndex, 1, items.length);
-      scrollNeededRef.current = true;
-      if (next === activeIndex) scrollSelected();
-      else setSelected(next);
-    } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
-      e.preventDefault();
-      if (!items.length) return;
-      const next = stepPaletteIndex(activeIndex, -1, items.length);
-      scrollNeededRef.current = true;
-      if (next === activeIndex) scrollSelected();
-      else setSelected(next);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (activeTheme) onSelect(activeTheme);
-    }
-  };
+    previewRef.current(preview);
+  }, [preview]);
 
   return (
     <div
       className="palette-backdrop"
-      onMouseMove={(e) => {
-        pointerRef.current = { x: e.clientX, y: e.clientY };
-      }}
+      onMouseMove={nav.onMouseMove}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
+        else if (
+          e.target instanceof Element &&
+          !e.target.matches("input, .palette-list, .palette-prompt-hint")
+        )
+          e.preventDefault();
       }}
     >
       <div
         className="palette"
         role="dialog"
         aria-label="switch theme"
+        aria-modal="true"
         tabIndex={-1}
-        onKeyDown={handleKeyDown}
+        onKeyDown={nav.onKeyDown}
       >
         <div className="palette-input-row">
           <input
             ref={inputRef}
+            {...nav.inputProps}
             className="palette-input"
             type="text"
             value={query}
-            placeholder="switch theme (live preview)…"
+            aria-label="find a theme"
+            aria-describedby={hintId}
+            placeholder="find a theme…"
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => {
-              scrollNeededRef.current = true;
               setQuery(e.target.value);
-              setSelected(0);
+              nav.setSelected(0);
             }}
           />
           <span className="palette-scope">theme</span>
         </div>
-        <ul ref={listRef} className="palette-list" role="listbox">
-          {!items.length && <li className="palette-empty">no matching theme</li>}
-          {items.map((theme, index) => {
-            const active = index === activeIndex;
-            const current = theme === currentTheme;
-            return (
-              <li
-                key={theme}
-                role="option"
-                aria-selected={active}
-                className={active ? "palette-item active" : "palette-item"}
-                onMouseMove={(e) => {
-                  const res = shouldAcceptHoverMove(pointerRef.current, {
-                    x: e.clientX,
-                    y: e.clientY,
-                  });
-                  pointerRef.current = res.pointer;
-                  if (!res.accept) return;
-                  if (index !== activeIndex) {
-                    scrollNeededRef.current = false;
-                    setSelected(index);
-                  }
-                }}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onSelect(theme);
-                }}
-              >
-                <span className="palette-name">{theme}</span>
-                <span className="palette-meta">{current && <span>active</span>}</span>
-              </li>
-            );
-          })}
+        <ul {...nav.listProps} aria-label="themes">
+          {items.map((theme, index) => (
+            <li key={theme} {...nav.optionProps(index)}>
+              <span className="palette-name">{theme}</span>
+              {theme === currentTheme && <span className="palette-meta">active</span>}
+            </li>
+          ))}
         </ul>
+        {!items.length && (
+          <div role="status" className="palette-empty">
+            no matching themes
+          </div>
+        )}
+        <div id={hintId} className="palette-hints">
+          {!!items.length && <span>↑↓ preview · ↵ apply</span>}
+          <span>esc cancel</span>
+        </div>
       </div>
     </div>
   );

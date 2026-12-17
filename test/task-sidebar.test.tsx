@@ -1,0 +1,75 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { TaskSidebar } from "../src/mainview/task-sidebar";
+import { parseTaskTree } from "../src/shared/tasks";
+
+const noop = () => {};
+const defaults = {
+  files: [],
+  dirtyFileNames: new Set<string>(),
+  dirtyRelPaths: new Set<string>(),
+  onSelectTab: noop,
+  onSelectList: noop,
+  onCreateList: noop,
+  onOpenTaskSwitcher: noop,
+  onToggleTaskDone: noop,
+  onToggleSubtask: noop,
+  onOpenSubtask: noop,
+  onQuickAddSubtask: noop,
+  onOpenRelPath: noop,
+  onQuickAddTask: noop,
+  onDeleteTask: noop,
+  onNewTaskFile: noop,
+  onNewListFile: noop,
+  onDeleteFile: noop,
+  onExitTask: noop,
+  onOpenFile: noop,
+  onCreateFile: noop,
+  onRenameCurrentFile: noop,
+  onResize: noop,
+  onClose: noop,
+};
+
+test("shows every list and its progress, with only the selected list and active task expanded initially", () => {
+  const lists = parseTaskTree(
+    ["tasks/work/review/review.md", "tasks/work/plan/plan.md", "tasks/home/review/review.md"],
+    ["inbox"],
+    [],
+    new Map([["home", new Map([["review", true]])]]),
+  );
+  for (const list of lists) {
+    for (const task of list.tasks) {
+      task.subtasks = [{ text: "detail for " + task.mainFile, line: 1, indent: 0, done: false }];
+    }
+  }
+  const work = lists.find((list) => list.name === "work");
+  const task = work?.tasks.find((item) => item.name === "review");
+  const html = renderToStaticMarkup(
+    <TaskSidebar
+      {...defaults}
+      tab="tasks"
+      workspace="local"
+      lists={lists}
+      list={work}
+      activeTask={task}
+      activeRelPath={task?.mainFile}
+    />,
+  );
+  expect(html).toContain("expand list home");
+  expect(html).toContain("expand list inbox");
+  expect(html).toContain("collapse list work");
+  expect(html).toContain("1 of 3 tasks done across all lists");
+  expect(html).toContain("1 of 1 tasks done");
+  expect(html).toContain("0 of 2 tasks done");
+  expect(html).toContain("detail for tasks/work/review/review.md");
+  expect(html).not.toContain("detail for tasks/work/plan/plan.md");
+  expect(html).not.toContain("detail for tasks/home/review/review.md");
+});
+
+test("empty sidebar offers a daily list and a named list once loaded", () => {
+  const html = renderToStaticMarkup(
+    <TaskSidebar {...defaults} tab="tasks" workspace="local" lists={[]} />,
+  );
+  expect(html).toContain("start today");
+  expect(html).toContain('aria-label="new task list"');
+});

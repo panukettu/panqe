@@ -331,6 +331,7 @@ function App() {
   const previewOpenRef = useRef(false);
   previewOpenRef.current = previewOpen;
   const [previewFull, setPreviewFull] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>();
   const [previewWidthPct, setPreviewWidthPct] = useState(50);
   const [previewDocument, setPreviewDocument] = useState(0);
   const [symbolSnapshot, setSymbolSnapshot] = useState<{ path: string; text: string }>(
@@ -2475,6 +2476,8 @@ function App() {
       editor.current?.focus();
       return;
     }
+    // A keyboard shortcut can replace a file prompt aimed at a different list.
+    if (paletteModeRef.current === "create-task-file") closePalette();
     if (mode === "symbols") captureSymbols();
     const target = workspaceRef.current;
     const activeProvider = target === "cloud" ? cloudProviderRef.current : undefined;
@@ -3826,8 +3829,9 @@ function App() {
 
   const startPreviewResize = (event: React.MouseEvent) => {
     event.preventDefault();
+    const available = window.innerWidth - (editorEl.current?.getBoundingClientRect().left ?? 0);
     const move = (e: MouseEvent) => {
-      const pct = ((window.innerWidth - e.clientX) / window.innerWidth) * 100;
+      const pct = ((window.innerWidth - e.clientX) / Math.max(1, available)) * 100;
       setPreviewWidthPct(Math.max(20, Math.min(80, pct)));
     };
     const up = () => {
@@ -3855,7 +3859,10 @@ function App() {
 
   const appStyle = {
     ...(runs.run && outputHeight ? { "--output-h": `${outputHeight}px` } : {}),
-    ...(previewVisible && !previewFull ? { "--preview-w": `${previewWidthPct}%` } : {}),
+    ...(sidebarWidth ? { "--sidebar-size": `${sidebarWidth}px` } : {}),
+    ...(previewVisible && !previewFull
+      ? { "--preview-w": `calc((100vw - var(--sidebar-w, 0px)) * ${previewWidthPct / 100})` }
+      : {}),
   } as CSSProperties;
 
   const currentDocName =
@@ -3926,6 +3933,8 @@ function App() {
       )}
       {sidebarVisible && (
         <TaskSidebar
+          key={workspaceCacheKey(workspace, cloudProvider, workspaceRoot)}
+          onResize={setSidebarWidth}
           tab={inConfig ? "files" : sidebarTab}
           onSelectTab={(nextTab) => {
             if (inConfig && nextTab === "tasks") {
@@ -4208,8 +4217,8 @@ function App() {
           symbols={symbols}
           taskLists={taskLists}
           activeTaskListName={
-            activeTaskList?.name ??
             pendingFileListRef.current?.name ??
+            activeTaskList?.name ??
             (taskSidebarOpen ? sidebarList?.name : undefined)
           }
           activeTaskName={

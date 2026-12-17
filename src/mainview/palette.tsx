@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudLabel, cloudShortLabel, isValidFilename } from "../shared/cloud";
 import type { DocumentSymbol } from "../shared/symbols";
-import { isValidTaskSegment, type TaskList } from "../shared/tasks";
+import { isValidTaskSegment, type Task, type TaskList } from "../shared/tasks";
 import type { CloudProvider, Workspace } from "../shared/types";
 
 /** Score a string against a query: exact > prefix > substring > subsequence; -1 = no match. */
@@ -10,9 +10,9 @@ export const scoreFile = (name: string, query: string): number => {
   if (!q) return 0;
   const lower = name.toLowerCase();
   if (lower === q) return 1000;
-  if (lower.startsWith(q)) return 500 - lower.length;
+  if (lower.startsWith(q)) return Math.max(201, 500 - lower.length);
   const idx = lower.indexOf(q);
-  if (idx !== -1) return 200 - idx - lower.length * 0.1;
+  if (idx !== -1) return Math.max(101, 200 - idx - lower.length * 0.1);
   let qi = 0;
   let gaps = 0;
   let prev = -1;
@@ -77,7 +77,7 @@ export const parsePaletteQuery = (
 };
 
 /** Clamp a keyboard step within `[0, length - 1]` so browsing past either edge stays put. */
-export const stepPaletteIndex = (current: number, delta: -1 | 1, length: number): number => {
+export const stepPaletteIndex = (current: number, delta: number, length: number): number => {
   if (length <= 0) return 0;
   return Math.max(0, Math.min(length - 1, current + delta));
 };
@@ -98,6 +98,105 @@ export const shouldAcceptHoverMove = (
   return { accept: true, pointer: next };
 };
 
+/** Keep DOM focus in the input while moving the active listbox option. */
+export function usePaletteNavigation(
+  query: string,
+  count: number,
+  onClose: () => void,
+  choose: (index: number) => void,
+  prompt = false,
+  initialIndex = 0,
+) {
+  const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const pointer = useRef<HoverPointer>(null);
+  const [selected, setSelected] = useState(initialIndex);
+  const activeIndex = Math.max(0, Math.min(selected, count - 1));
+  const hovering = useRef(false);
+
+  const scrollSelected = () => {
+    listRef.current?.children[activeIndex]?.scrollIntoView({ block: "nearest" });
+  };
+  useLayoutEffect(() => {
+    if (!hovering.current) scrollSelected();
+    hovering.current = false;
+  }, [activeIndex, query, count]);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      const action = e.currentTarget.querySelector("button");
+      if (action && e.target === inputRef.current) action.focus();
+      else inputRef.current?.focus();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (prompt || count) choose(activeIndex);
+    } else if (!prompt) {
+      const key = e.ctrlKey ? e.key.toLowerCase() : "";
+      const down = e.key === "ArrowDown" || key === "n" || e.key === "PageDown";
+      const up = e.key === "ArrowUp" || key === "p" || e.key === "PageUp";
+      if (!down && !up) return;
+      e.preventDefault();
+      if (!count) return;
+      const list = listRef.current;
+      const step =
+        e.key.startsWith("Page") && list && list.scrollHeight > 0
+          ? Math.max(1, Math.floor(list.clientHeight / (list.scrollHeight / count)))
+          : 1;
+      const next = stepPaletteIndex(activeIndex, down ? step : -step, count);
+      if (next === activeIndex) scrollSelected();
+      else setSelected(next);
+    }
+  };
+
+  return {
+    activeIndex,
+    inputRef,
+    setSelected,
+    onKeyDown,
+    onMouseMove: (e: React.MouseEvent) => {
+      pointer.current = { x: e.clientX, y: e.clientY };
+    },
+    inputProps: prompt
+      ? {}
+      : {
+          role: "combobox",
+          "aria-autocomplete": "list" as const,
+          "aria-expanded": true,
+          "aria-controls": id,
+          "aria-activedescendant": count ? `${id}-${activeIndex}` : undefined,
+        },
+    listProps: { id, ref: listRef, role: "listbox", className: "palette-list" },
+    optionProps: (index: number) => ({
+      id: `${id}-${index}`,
+      role: "option",
+      "aria-selected": index === activeIndex,
+      className: index === activeIndex ? "palette-item active" : "palette-item",
+      onMouseMove: (e: React.MouseEvent) => {
+        const { accept } = shouldAcceptHoverMove(pointer.current, { x: e.clientX, y: e.clientY });
+        if (accept && index !== activeIndex) {
+          hovering.current = true;
+          setSelected(index);
+        }
+      },
+      onMouseDown: (e: React.MouseEvent) => {
+        e.preventDefault();
+        if (e.button === 0) choose(index);
+      },
+      onClick: (e: React.MouseEvent) => {
+        // Assistive technology can dispatch a click without a preceding mousedown.
+        if (e.detail === 0) choose(index);
+      },
+    }),
+  };
+}
+
 export type PromptMode =
   | "create"
   | "rename"
@@ -110,7 +209,40 @@ export type PromptMode =
 export type PaletteInitialMode = "files" | "commands" | "symbols" | "tasks" | PromptMode;
 
 type FileItem = { name: string; create?: boolean };
-type TaskItem = { name: string; list?: TaskList; create?: boolean };
+type ListMatch = { name: string; list: TaskList; done: number; match?: Task; create?: false };
+type TaskItem = ListMatch | { name: string; create: true };
+
+/** A task match opens its containing list. Keep direct list matches first. */
+export const filterTaskLists = (lists: readonly TaskList[], query: string): TaskItem[] => {
+  const trimmed = query.trim();
+  const matches: { item: ListMatch; score: number }[] = [];
+  for (const list of lists) {
+    const listScore = scoreFile(list.name, trimmed);
+    let score = listScore;
+    let match: Task | undefined;
+    let done = 0;
+    for (const task of list.tasks) {
+      if (task.done) done++;
+      if (listScore >= 0) continue;
+      const taskScore = scoreFile(task.name, trimmed);
+      if (taskScore > score) {
+        score = taskScore;
+        match = task;
+      }
+    }
+    if (score >= 0) matches.push({ item: { name: list.name, list, done, match }, score });
+  }
+  const items: TaskItem[] = matches
+    .sort((a, b) => Number(!!a.item.match) - Number(!!b.item.match) || b.score - a.score)
+    .map(({ item }) => item);
+  if (
+    isValidTaskSegment(trimmed) &&
+    !lists.some((l) => l.name.toLowerCase() === trimmed.toLowerCase())
+  ) {
+    items.push({ name: trimmed, create: true });
+  }
+  return items;
+};
 
 const isPromptMode = (mode: PaletteInitialMode): mode is PromptMode =>
   mode !== "files" && mode !== "commands" && mode !== "symbols" && mode !== "tasks";
@@ -188,12 +320,6 @@ export function Palette({
   const [query, setQuery] = useState(() =>
     initialQueryFor(initialMode, currentName, activeTaskListName, activeTaskName),
   );
-  const [selected, setSelected] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
-  const scrollNeededRef = useRef(true);
-  const pointerRef = useRef<HoverPointer>(null);
-
   const parsed = useMemo(() => parsePaletteQuery(query), [query]);
   const mode: "files" | "commands" | "symbols" | "tasks" | PromptMode =
     promptMode ?? (tasksView && parsed.mode === "files" ? "tasks" : parsed.mode);
@@ -215,21 +341,10 @@ export function Palette({
     return matched;
   }, [mode, files, parsed.query]);
 
-  const taskItems = useMemo<TaskItem[]>(() => {
-    if (mode !== "tasks") return [];
-    const trimmed = parsed.query.trim();
-    const names = taskLists.map((l) => l.name);
-    const byName = new Map(taskLists.map((l) => [l.name, l]));
-    const matched = filterFiles(names, trimmed).map<TaskItem>((name) => ({
-      name,
-      list: byName.get(name),
-    }));
-    const exact = names.some((n) => n.toLowerCase() === trimmed.toLowerCase());
-    if (trimmed && !exact && isValidTaskSegment(trimmed)) {
-      matched.push({ name: trimmed, create: true });
-    }
-    return matched;
-  }, [mode, taskLists, parsed.query]);
+  const taskItems = useMemo(
+    () => (mode === "tasks" ? filterTaskLists(taskLists, parsed.query) : []),
+    [mode, taskLists, parsed.query],
+  );
 
   const commandItems = useMemo<PaletteCommand[]>(() => {
     if (mode !== "commands") return [];
@@ -258,13 +373,8 @@ export function Palette({
             ? symbolItems.length
             : 0;
 
-  const activeIndex = itemCount ? Math.min(selected, itemCount - 1) : 0;
-
-  const scrollSelected = () => {
-    listRef.current
-      ?.querySelector<HTMLElement>('[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest" });
-  };
+  const nav = usePaletteNavigation(query, itemCount, onClose, choose, !!promptMode);
+  const { inputRef, setSelected } = nav;
 
   useEffect(() => {
     const input = inputRef.current;
@@ -279,13 +389,7 @@ export function Palette({
       const end = input.value.length;
       input.setSelectionRange(end, end);
     }
-  }, [promptMode, tasksView]);
-
-  useEffect(() => {
-    if (!scrollNeededRef.current) return;
-    scrollNeededRef.current = false;
-    scrollSelected();
-  }, [activeIndex, query]);
+  }, [inputRef, promptMode, tasksView]);
 
   const runCommand = (cmd: PaletteCommand | undefined) => {
     if (!cmd) return;
@@ -383,10 +487,16 @@ export function Palette({
   };
 
   const trimmedPrompt = query.trim();
-  const promptValid =
-    promptMode === "create" || promptMode === "rename"
-      ? !!trimmedPrompt && isValidFilename(trimmedPrompt)
-      : !!trimmedPrompt && isValidTaskSegment(trimmedPrompt);
+  const filePrompt = promptMode === "create" || promptMode === "rename";
+  const promptValid = filePrompt
+    ? isValidFilename(trimmedPrompt)
+    : isValidTaskSegment(trimmedPrompt);
+  const invalidName =
+    filePrompt || mode === "files"
+      ? trimmedPrompt === "." || trimmedPrompt === ".."
+        ? 'choose a filename other than "." or ".."'
+        : "use a filename without slashes"
+      : "use a name without slashes or a leading dot";
 
   const submitPrompt = () => {
     if (!promptValid || !promptMode) return;
@@ -415,59 +525,22 @@ export function Palette({
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    } else if (promptMode) {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submitPrompt();
-      }
-    } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
-      e.preventDefault();
-      if (!itemCount) return;
-      const next = stepPaletteIndex(activeIndex, 1, itemCount);
-      scrollNeededRef.current = true;
-      if (next === activeIndex) scrollSelected();
-      else setSelected(next);
-    } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
-      e.preventDefault();
-      if (!itemCount) return;
-      const next = stepPaletteIndex(activeIndex, -1, itemCount);
-      scrollNeededRef.current = true;
-      if (next === activeIndex) scrollSelected();
-      else setSelected(next);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (mode === "files") {
-        const item = fileItems[activeIndex];
-        if (item) onSelectFile(item.name);
-      } else if (mode === "tasks") {
-        const item = taskItems[activeIndex];
-        if (item) {
-          if (item.create || !item.list) onCreateTaskList(item.name);
-          else onOpenTaskList(item.list);
-        }
-      } else if (mode === "commands") {
-        runCommand(commandItems[activeIndex]);
-      } else if (mode === "symbols") {
-        const sym = symbolItems[activeIndex];
-        if (sym) onSelectSymbol(sym.line);
-      }
+  function choose(index: number) {
+    if (promptMode) submitPrompt();
+    else if (mode === "files") {
+      const item = fileItems[index];
+      if (item) onSelectFile(item.name);
+    } else if (mode === "tasks") {
+      const item = taskItems[index];
+      if (item?.create) onCreateTaskList(item.name);
+      else if (item) onOpenTaskList(item.list);
+    } else if (mode === "commands") {
+      runCommand(commandItems[index]);
+    } else if (mode === "symbols") {
+      const sym = symbolItems[index];
+      if (sym) onSelectSymbol(sym.line);
     }
-  };
-
-  const onHoverIndex = (index: number, e: React.MouseEvent) => {
-    const res = shouldAcceptHoverMove(pointerRef.current, { x: e.clientX, y: e.clientY });
-    pointerRef.current = res.pointer;
-    if (!res.accept) return;
-    if (index !== activeIndex) {
-      scrollNeededRef.current = false;
-      setSelected(index);
-    }
-  };
+  }
 
   const folderLabel = workspace === "cloud" ? cloudLabel(cloudProvider) : "local folder";
   const scopeLabel =
@@ -476,13 +549,13 @@ export function Palette({
       : mode === "symbols"
         ? "symbols"
         : mode === "tasks"
-          ? "tasks"
+          ? "task lists"
           : mode === "create"
             ? "new file"
             : mode === "rename"
               ? "rename"
               : mode === "create-task-list"
-                ? "new task"
+                ? "new list"
                 : mode === "create-task"
                   ? "new task"
                   : mode === "create-task-file"
@@ -501,7 +574,7 @@ export function Palette({
       : mode === "symbols"
         ? "go to symbol or heading…"
         : mode === "tasks"
-          ? `open or create task list in ${folderLabel}…`
+          ? `find lists or tasks in ${folderLabel}…`
           : mode === "create"
             ? `new filename in ${folderLabel}…`
             : mode === "rename"
@@ -516,7 +589,7 @@ export function Palette({
                       ? `rename task list "${activeTaskListName ?? ""}" to…`
                       : mode === "rename-task"
                         ? `rename task "${activeTaskName ?? ""}" to…`
-                        : `switch file in ${folderLabel} (type > for commands, @ for symbols)…`;
+                        : "open or create a file…";
 
   const promptActionLabel =
     promptMode === "create"
@@ -533,39 +606,74 @@ export function Palette({
                 ? `rename list to "${trimmedPrompt}"`
                 : `rename task to "${trimmedPrompt}"`;
 
+  const emptyLabel = () => {
+    if (mode === "commands") return "no matching commands";
+    if (mode === "symbols")
+      return symbols.length ? "no matching symbols" : "no symbols found in this file";
+    if (loading) return mode === "tasks" ? "loading task lists…" : "loading files…";
+    if (trimmedPrompt) return invalidName;
+    return mode === "tasks"
+      ? "no task lists yet. type a name to create one"
+      : "no files yet. type a filename to create one";
+  };
+
+  const action =
+    mode === "commands"
+      ? "run"
+      : mode === "symbols"
+        ? "go to"
+        : mode === "tasks"
+          ? taskItems[nav.activeIndex]?.create
+            ? "create list"
+            : "open list"
+          : fileItems[nav.activeIndex]?.create
+            ? "create"
+            : "open";
+  const hintId = useId();
   return (
     <div
       className="palette-backdrop"
-      onMouseMove={(e) => {
-        pointerRef.current = { x: e.clientX, y: e.clientY };
-      }}
+      onMouseMove={nav.onMouseMove}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
+        else if (
+          e.target instanceof Element &&
+          !e.target.matches("input, .palette-list, .palette-prompt-hint")
+        )
+          e.preventDefault();
       }}
     >
       <div
         className="palette"
         role="dialog"
-        aria-label={mode === "commands" ? "command palette" : "quick open"}
+        aria-modal="true"
+        aria-label={
+          mode === "commands" ? "command palette" : mode === "files" ? "quick open" : scopeLabel
+        }
         tabIndex={-1}
-        onKeyDown={handleKeyDown}
+        onKeyDown={nav.onKeyDown}
       >
         <div className="palette-input-row">
           <input
             ref={inputRef}
+            {...nav.inputProps}
             className="palette-input"
             type="text"
             value={query}
+            aria-label={placeholder}
+            aria-describedby={promptMode && promptValid ? undefined : hintId}
+            aria-invalid={promptMode && trimmedPrompt ? !promptValid : undefined}
             placeholder={placeholder}
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => {
-              scrollNeededRef.current = true;
               setQuery(e.target.value);
               setSelected(0);
             }}
           />
-          <span className="palette-scope">{scopeLabel}</span>
+          <span className="palette-scope" title={scopeLabel}>
+            {scopeLabel}
+          </span>
         </div>
 
         {promptMode ? (
@@ -574,10 +682,7 @@ export function Palette({
               <button
                 type="button"
                 className="palette-item active palette-prompt-action"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  submitPrompt();
-                }}
+                onClick={submitPrompt}
               >
                 <span className="palette-name">{promptActionLabel}</span>
                 <span className="palette-meta">
@@ -585,143 +690,100 @@ export function Palette({
                 </span>
               </button>
             ) : (
-              <div className="palette-empty">
-                {trimmedPrompt
-                  ? "enter a plain name without slashes or leading dot"
-                  : "type a name and press Enter"}
+              <div
+                id={hintId}
+                role="status"
+                className={trimmedPrompt ? "palette-empty palette-error" : "palette-empty"}
+              >
+                {trimmedPrompt ? invalidName : "type a name and press enter"}
               </div>
             )}
           </div>
         ) : (
-          <ul ref={listRef} className="palette-list" role="listbox">
-            {mode === "files" && loading && !fileItems.length && (
-              <li className="palette-empty">loading files…</li>
-            )}
-            {mode === "files" && !loading && !fileItems.length && (
-              <li className="palette-empty">
-                {parsed.query.trim() ? "enter a plain file name to create it" : "no files yet"}
-              </li>
-            )}
-            {mode === "files" &&
-              fileItems.map((item, index) => {
-                const active = index === activeIndex;
-                const current = !item.create && item.name === currentName;
-                const dirty = !item.create && dirtyNames.has(item.name);
-                return (
-                  <li
-                    key={item.create ? `create:${item.name}` : item.name}
-                    role="option"
-                    aria-selected={active}
-                    className={active ? "palette-item active" : "palette-item"}
-                    onMouseMove={(e) => onHoverIndex(index, e)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      onSelectFile(item.name);
-                    }}
-                  >
-                    <span className="palette-name">
-                      {item.create ? `create "${item.name}"` : item.name}
-                    </span>
-                    <span className="palette-meta">
-                      {dirty && <span className="palette-dirty" title="unsaved edits" />}
-                      {current && <span>open</span>}
-                      {item.create && <span>new</span>}
-                    </span>
-                  </li>
-                );
-              })}
+          <>
+            <ul {...nav.listProps} aria-label={scopeLabel}>
+              {mode === "files" &&
+                fileItems.map((item, index) => {
+                  const current = !item.create && item.name === currentName;
+                  const dirty = !item.create && dirtyNames.has(item.name);
+                  return (
+                    <li
+                      key={item.create ? `create:${item.name}` : item.name}
+                      {...nav.optionProps(index)}
+                    >
+                      <span className="palette-name" title={item.name}>
+                        {item.create ? `create "${item.name}"` : item.name}
+                      </span>
+                      <span className="palette-meta">
+                        {dirty && (
+                          <span
+                            className="palette-dirty"
+                            role="img"
+                            aria-label="unsaved edits"
+                            title="unsaved edits"
+                          />
+                        )}
+                        {current && <span>open</span>}
+                        {item.create && <span>new</span>}
+                      </span>
+                    </li>
+                  );
+                })}
 
-            {mode === "tasks" && !taskItems.length && (
-              <li className="palette-empty">
-                {parsed.query.trim()
-                  ? "enter a plain task list name to create it"
-                  : "no task lists yet — type a name to create one"}
-              </li>
-            )}
-            {mode === "tasks" &&
-              taskItems.map((item, index) => {
-                const active = index === activeIndex;
-                const current = !item.create && item.name === activeTaskListName;
-                const taskCount = item.list?.tasks.length ?? 0;
-                return (
-                  <li
-                    key={item.create ? `create-task:${item.name}` : item.name}
-                    role="option"
-                    aria-selected={active}
-                    className={active ? "palette-item active" : "palette-item"}
-                    onMouseMove={(e) => onHoverIndex(index, e)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      if (item.create || !item.list) onCreateTaskList(item.name);
-                      else onOpenTaskList(item.list);
-                    }}
-                  >
-                    <span className="palette-name">
-                      {item.create ? `create task list "${item.name}"` : item.name}
-                    </span>
-                    <span className="palette-meta">
-                      {!item.create && (
-                        <span>
-                          {taskCount} {taskCount === 1 ? "task" : "tasks"}
-                        </span>
-                      )}
-                      {current && <span>open</span>}
-                      {item.create && <span>new</span>}
-                    </span>
-                  </li>
-                );
-              })}
+              {mode === "tasks" &&
+                taskItems.map((item, index) => {
+                  const current = !item.create && item.name === activeTaskListName;
+                  const total = item.create ? 0 : item.list.tasks.length;
+                  return (
+                    <li
+                      key={item.create ? `create-task:${item.name}` : item.name}
+                      {...nav.optionProps(index)}
+                    >
+                      <span className="palette-name" title={item.name}>
+                        {item.create ? `create task list "${item.name}"` : item.name}
+                        {!item.create && item.match && (
+                          <span className="palette-match" title={item.match.name}>
+                            {item.match.done ? "done" : "task"} · {item.match.name}
+                          </span>
+                        )}
+                      </span>
+                      <span className="palette-meta">
+                        {!item.create && (
+                          <span>{total ? `${item.done}/${total} done` : "no tasks"}</span>
+                        )}
+                        {current && <span>open</span>}
+                        {item.create && <span>new</span>}
+                      </span>
+                    </li>
+                  );
+                })}
 
-            {mode === "commands" && !commandItems.length && (
-              <li className="palette-empty">no matching commands</li>
-            )}
-            {mode === "commands" &&
-              commandItems.map((cmd, index) => {
-                const active = index === activeIndex;
-                return (
-                  <li
-                    key={cmd.id}
-                    role="option"
-                    aria-selected={active}
-                    className={active ? "palette-item active" : "palette-item"}
-                    onMouseMove={(e) => onHoverIndex(index, e)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      runCommand(cmd);
-                    }}
-                  >
-                    <span className="palette-name">{cmd.label}</span>
+              {mode === "commands" &&
+                commandItems.map((cmd, index) => (
+                  <li key={cmd.id} {...nav.optionProps(index)}>
+                    <span className="palette-name" title={cmd.label}>
+                      {cmd.label}
+                    </span>
                     <span className="palette-meta">
                       {cmd.shortcut && <kbd className="palette-kbd">{cmd.shortcut}</kbd>}
-                      {cmd.current && <span>{cmd.currentLabel ?? "open"}</span>}
+                      {cmd.current && (
+                        <span className="palette-current" title={cmd.currentLabel}>
+                          {cmd.currentLabel ?? "open"}
+                        </span>
+                      )}
                     </span>
                   </li>
-                );
-              })}
+                ))}
 
-            {mode === "symbols" && !symbolItems.length && (
-              <li className="palette-empty">
-                {symbols.length ? "no matching symbols" : "no symbols found in this file"}
-              </li>
-            )}
-            {mode === "symbols" &&
-              symbolItems.map((sym, index) => {
-                const active = index === activeIndex;
-                return (
-                  <li
-                    key={`${sym.line}:${sym.kind}:${sym.name}`}
-                    role="option"
-                    aria-selected={active}
-                    className={active ? "palette-item active" : "palette-item"}
-                    onMouseMove={(e) => onHoverIndex(index, e)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      onSelectSymbol(sym.line);
-                    }}
-                  >
+              {mode === "symbols" &&
+                symbolItems.map((sym, index) => (
+                  <li key={`${sym.line}:${sym.kind}:${sym.name}`} {...nav.optionProps(index)}>
                     <span
                       className="palette-name"
-                      style={sym.depth ? { paddingLeft: `${sym.depth * 10}px` } : undefined}
+                      title={sym.name}
+                      style={
+                        sym.depth ? { paddingLeft: `${Math.min(sym.depth, 6) * 10}px` } : undefined
+                      }
                     >
                       {sym.name}
                     </span>
@@ -730,9 +792,19 @@ export function Palette({
                       <span>L{sym.line}</span>
                     </span>
                   </li>
-                );
-              })}
-          </ul>
+                ))}
+            </ul>
+            {!itemCount && (
+              <div role="status" className="palette-empty">
+                {emptyLabel()}
+              </div>
+            )}
+            <div id={hintId} className="palette-hints">
+              {mode === "files" && <span>&gt; commands · @ symbols</span>}
+              {!!itemCount && <span>↑↓ move · ↵ {action}</span>}
+              {mode !== "files" && <span>esc close</span>}
+            </div>
+          </>
         )}
       </div>
     </div>

@@ -1,8 +1,8 @@
 /*
  * A system-wide hotkey for the main process (window.toggle in keybindings.json), through
- * Carbon's RegisterEventHotKey: unlike an NSEvent global monitor (Electrobun's
- * GlobalShortcut) it needs no Accessibility permission, sees no other key
- * presses, and consumes the press. macOS only.
+ * Carbon's RegisterEventHotKey. Electrobun's GlobalShortcut uses a fixed key
+ * table. Resolve characters such as the default '<' in the active layout
+ * before registering the hotkey. macOS only.
  *
  * Compiled at launch by bun:ffi's cc (TinyCC). TinyCC can't read the SDK
  * headers, so the types are spelled out and every API is looked up with dlsym.

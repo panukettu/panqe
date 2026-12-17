@@ -21,6 +21,7 @@ export type UpdaterDriver = {
   checkForUpdate: () => Promise<RemoteUpdateMeta>;
   downloadUpdate: () => Promise<void>;
   applyUpdate: () => Promise<void>;
+  getStatusHistory: () => readonly { status: string }[];
   updateInfo: () => RemoteUpdateMeta;
 };
 
@@ -222,20 +223,15 @@ export const createAppUpdater = (driver: UpdaterDriver, hooks: AppUpdaterHooks) 
         message: "Restarting to install update…",
       });
 
+      // Electrobun also resolves applyUpdate on a veto or a no-op. Only a
+      // fresh launcher handoff should leave the close guard approved.
+      const start = driver.getStatusHistory().length;
       await driver.applyUpdate();
-
-      const info = driver.updateInfo();
-      if (info.error) {
-        hooks.approveQuit(false);
-        logError(info.error);
-        emit({
-          phase: "error",
-          currentVersion: state.currentVersion,
-          ...(state.version && { version: state.version }),
-          error: info.error,
-          manual: true,
-        });
-        return { applied: false, error: info.error };
+      const { error } = driver.updateInfo();
+      if (error) throw new Error(error);
+      const events = driver.getStatusHistory().slice(start);
+      if (!events.some((event) => event.status === "launching-new-version")) {
+        throw new Error("The update did not start. Check for updates and try again.");
       }
       return { applied: true };
     } catch (error) {

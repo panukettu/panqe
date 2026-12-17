@@ -1781,7 +1781,10 @@ const appUpdater = createAppUpdater(Updater, {
   },
   approveQuit: (approved) => {
     if (approved) closeGuard.approve();
-    else closeGuard.reset();
+    else {
+      closeGuard.reset();
+      runner.resume();
+    }
   },
 });
 process.on("exit", () => appUpdater.stop());

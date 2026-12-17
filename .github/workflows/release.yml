@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
 
       - name: Install Hutch
         run: |
@@ -35,7 +37,7 @@ jobs:
         run: |
           hutch test test/
           hutch pm exec tsc --noEmit
-          hutch run lint
+          hutch pm exec oxlint .
           hutch run fmt:check
 
       - name: Build release artifacts
@@ -47,13 +49,32 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           shopt -s nullglob
-          FILES=(artifacts/macos-arm64-panqe.dmg artifacts/stable-macos-arm64-*)
-          if [[ ${#FILES[@]} -eq 0 ]]; then
-            echo "No release artifacts found in artifacts/" >&2
-            exit 1
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          PREFIX=stable-macos-arm64
+          FILES=(
+            artifacts/macos-arm64-panqe.dmg
+            "artifacts/$PREFIX-panqe.app.tar.zst"
+            "artifacts/$PREFIX"-*.patch
+          )
+          CHECKSUM="artifacts/$PREFIX-checksum.json"
+          MANIFEST="artifacts/$PREFIX-update.json"
+          for file in "${FILES[@]}" "$CHECKSUM" "$MANIFEST"; do
+            [[ -s "$file" ]] || { echo "Missing release artifact: $file" >&2; exit 1; }
+          done
+          [[ "$TAG" == "v$(jq -er .version "$MANIFEST")" ]] || { echo "Tag does not match app version" >&2; exit 1; }
+          if RELEASE=$(gh release view "$TAG" --json assets,isDraft 2>/dev/null); then
+            # gh uploads files concurrently. Finish all payloads before replacing either metadata file.
             gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release upload "$TAG" "$CHECKSUM" --clobber
+            gh release upload "$TAG" "$MANIFEST" --clobber
+            # Older clients only fall back to update.json when the v2 URL returns 404.
+            LEGACY="$PREFIX-update-v2.json"
+            if jq -e --arg name "$LEGACY" 'any(.assets[]; .name == $name)' <<< "$RELEASE" >/dev/null; then
+              gh release delete-asset "$TAG" "$LEGACY" --yes
+            fi
+            if jq -e .isDraft <<< "$RELEASE" >/dev/null; then
+              gh release edit "$TAG" --draft=false
+            fi
           else
-            gh release create "$TAG" "${FILES[@]}" --title "$TAG" --generate-notes
+            # With assets attached, gh creates a draft and publishes after all uploads succeed.
+            gh release create "$TAG" "${FILES[@]}" "$CHECKSUM" "$MANIFEST" --verify-tag --title "$TAG" --generate-notes
           fi

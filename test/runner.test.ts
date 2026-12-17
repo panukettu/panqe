@@ -283,6 +283,15 @@ test("shutdown waits for preparation cancellation and temporary-file cleanup", a
   expect(await readdir(dir)).toEqual([]);
 });
 
+test("the runner accepts new runs after an aborted update", async () => {
+  const { runner, text } = setup();
+  await runner.shutdown();
+  runner.resume();
+  const run = await runner.run(108, join(dir, "resume.js"), "console.log('resumed')", true);
+  await run.done;
+  expect(text("stdout")).toBe("resumed\n");
+});
+
 test.skipIf(process.platform === "win32")(
   "shutdown stops descendants that inherit the run's process group",
   async () => {

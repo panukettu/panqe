@@ -11,6 +11,7 @@ const makeDriver = (overrides: Partial<UpdaterDriver> = {}) => {
     error: "",
   };
   let applyCalls = 0;
+  const history: { status: string }[] = [];
   let downloadCalls = 0;
   const driver: UpdaterDriver = {
     getLocalInfo: async () => ({
@@ -26,7 +27,9 @@ const makeDriver = (overrides: Partial<UpdaterDriver> = {}) => {
     },
     applyUpdate: async () => {
       applyCalls++;
+      history.push({ status: "launching-new-version" });
     },
+    getStatusHistory: () => history,
     updateInfo: () => info,
     ...overrides,
   };
@@ -134,6 +137,31 @@ describe("createAppUpdater", () => {
     expect(approvals).toEqual([true]);
     expect(counts().applyCalls).toBe(1);
   });
+
+  test.each(["idle", "no-update"])(
+    "revokes quit approval after a silent %s result",
+    async (status) => {
+      const approvals: boolean[] = [];
+      const history = [{ status: "launching-new-version" }];
+      const { driver } = makeDriver({
+        getStatusHistory: () => history,
+        applyUpdate: async () => {
+          history.push({ status });
+        },
+      });
+      const updater = createAppUpdater(driver, {
+        onState: () => {},
+        prepareApply: async () => true,
+        approveQuit: (approved) => approvals.push(approved),
+        logError: () => {},
+      });
+      await updater.check();
+      expect(await updater.install()).toMatchObject({ applied: false, error: expect.any(String) });
+      expect(approvals).toEqual([true, false]);
+      expect(updater.state().phase).toBe("error");
+      expect((await updater.check()).phase).toBe("ready");
+    },
+  );
 
   test("revokes quit approval and reports error if applyUpdate fails", async () => {
     const approvals: boolean[] = [];

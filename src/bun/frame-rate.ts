@@ -50,8 +50,8 @@ export const isPreferNear60FPS = (preferences: Pointer): boolean | undefined =>
   });
 
 /**
- * The WKWebView behind Electrobun's BrowserView `ptr`, which (in Electrobun
- * 2.0.5) is its own WKWebViewImpl wrapper holding the view in `_webView`.
+ * Electrobun's BrowserView `ptr` can point to a WKWebViewImpl wrapper
+ * holding the WKWebView in `_webView`.
  */
 const findWKWebView = (view: Pointer) => {
   if (isKindOf(view, "WKWebView")) return view;

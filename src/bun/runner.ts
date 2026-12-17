@@ -313,5 +313,8 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
     await Promise.allSettled(launches);
     await Promise.allSettled(completions);
   };
-  return { run, runAll, stop, shutdown };
+  const resume = () => {
+    shuttingDown = false;
+  };
+  return { run, runAll, stop, shutdown, resume };
 };

@@ -2708,11 +2708,23 @@ function App() {
     }
   };
 
+  const resumeEditing = () => {
+    closingRef.current = false;
+    setClosing(false);
+    editor.current?.setLocked(false);
+    saver.pause(false);
+  };
+
   const installAppUpdate = async () => {
+    if (closingRef.current) return;
     try {
       const res = await rpc.request.installUpdate({}, { maxRequestTime: Infinity });
-      if (!res.applied && res.error) setError(res.error);
+      if (!res.applied && res.error) {
+        resumeEditing();
+        setError(res.error);
+      }
     } catch (err) {
+      resumeEditing();
       setError(errorMessage(err));
     }
   };
@@ -2777,12 +2789,7 @@ function App() {
           );
         return allow;
       } finally {
-        if (!allow) {
-          closingRef.current = false;
-          setClosing(false);
-          editor.current?.setLocked(false);
-          saver.pause(false);
-        }
+        if (!allow) resumeEditing();
       }
     });
     switching.current = true;

@@ -120,7 +120,7 @@ All keys are optional. Headings use the preview font by default. Inline code and
 
 `window.toggle` in keybindings.json (default `Shift+Ctrl+Opt+Cmd+<`) works from any app: it brings panqe to the front, or hides it when it is already in front, giving the keyboard back to the previous app. `""` turns it off. The key is the one that types that character in the keyboard layout active at launch (or when keybindings.json is saved), so `<` is the key left of Z on a Finnish layout and Shift+, on a US one.
 
-It is a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc`): no Accessibility permission, and the key press doesn't reach the app in front. Electrobun's `GlobalShortcut` would need Accessibility, because it watches every key press.
+Panqe registers a Carbon hotkey (`src/bun/hotkey.c`, compiled at launch by `bun:ffi`'s `cc`). It needs no Accessibility permission, and the key press doesn't reach the app in front. Electrobun's `GlobalShortcut` also uses Carbon, but its fixed key table omits `<`.
 
 ## Running files
 
@@ -263,6 +263,6 @@ hutch scripts/verify-app.ts
 hutch scripts/verify-app.ts --discard
 ```
 
-The native app check uses a separate app identity and synthetic files. It substitutes choices only at the native dialog boundary; the real UI, editor, save RPC, filesystem writes, and shutdown events execute. Its reports are written under `reports/`, which survives release packaging.
+The native app check uses a separate app identity, synthetic files and a dedicated toggle shortcut. It simulates dialog choices and an aborted update, then checks the real editor, save RPC, filesystem writes, script runner and shutdown events. Reports go under `reports/`, which survives release packaging.
 
 Note: the cloud checksum-before-upload check is not atomic against a concurrent remote writer between checksum and upload (see `scripts/reproduce-cloud-race.ts`).

@@ -1,4 +1,4 @@
-// @hutch cli=0.29.0 cottontail=0.7.3
+// @hutch cli=0.31.0 cottontail=0.7.3
 export default {
   scripts: {
     install: ["hutch", "install", "--frozen-lockfile"],
@@ -11,6 +11,6 @@ export default {
     "fmt:check": ["hutch", "pm", "exec", "oxfmt", "--check", "."],
   },
   electrobun: {
-    version: "2.0.5",
+    version: "2.0.8",
   },
 };

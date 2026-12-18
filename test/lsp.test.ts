@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { EditorState, type ChangeSpec } from "@codemirror/state";
+import { mayChangeFences } from "../src/mainview/fence-changes";
 import { createFrameReader, createLanguageServer, findTsServer, frame } from "../src/bun/lsp";
 import { maskFences } from "../src/shared/fences";
 
@@ -22,6 +24,15 @@ describe("LSP framing", () => {
       for (let i = 0; i < stream.length; i += size) read(stream.subarray(i, i + size));
       expect(got).toEqual(['{"a":1}', big, '{"b":2}']);
     }
+  });
+
+  test("handles empty and contiguous frames followed by a fragmented multibyte body", () => {
+    const messages: string[] = [];
+    const read = createFrameReader((message) => messages.push(message));
+    const data = new TextEncoder().encode(frame("") + frame("one") + frame("ä€"));
+    read(data.subarray(0, -1));
+    read(data.subarray(-1));
+    expect(messages).toEqual(["", "one", "ä€"]);
   });
 
   test("frame counts bytes, not characters", () => {
@@ -58,6 +69,37 @@ const serverWith = (
 };
 
 describe("Markdown fences for the language server", () => {
+  test("ordinary edits skip language detection unless an old or new marker can change", () => {
+    const scan = (doc: string, changes: ChangeSpec) => {
+      const state = EditorState.create({ doc });
+      const tr = state.update({ changes });
+      return mayChangeFences(state.doc, tr.newDoc, tr.changes);
+    };
+    expect(scan("~~~ts\nconst a = 1;\n~~~", { from: 6, insert: " " })).toBe(false);
+    expect(scan("prose\ntext", { from: 1, insert: "`" })).toBe(false);
+    expect(scan("  ``ts", { from: 2, insert: "`" })).toBe(true);
+    expect(scan("```ts", { from: 5, insert: "x" })).toBe(true);
+    expect(scan("   ~~~", { from: 0, insert: " " })).toBe(true);
+    expect(scan("a```js", { from: 1, insert: "\n" })).toBe(true);
+    expect(scan("a\n```js", { from: 1, to: 2 })).toBe(true);
+    expect(
+      scan("a\n~~~ts", [
+        { from: 0, insert: "a" },
+        { from: 2, to: 3 },
+      ]),
+    ).toBe(true);
+  });
+
+  test("masking keeps UTF-16 offsets, CRLFs in code, and unscoped exports", () => {
+    const md = "🌿\r\n```ts\r\nexport const x = '🌿';\r\n```\r\n~~~js\r\nx;\r\n~~~";
+    const masked = maskFences(md)!;
+    expect(masked.text).toBe(
+      "   \n      \nexport const x = '🌿';\r\n    \n{     \nx;\r\n}  \nexport {};\n",
+    );
+    expect(masked.text.indexOf("x;")).toBe(md.indexOf("x;"));
+    expect(maskFences("```ts")?.text).toBe("{    \n}\nexport {};\n");
+  });
+
   test("keeps fence code at its line and column and blanks the rest", () => {
     const md = "# T\n\n```ts\nconst a = 1;\n```\ntext\n  ```js\nimport x from 'y';\n  ```\n";
     const masked = maskFences(md)!;
@@ -114,7 +156,7 @@ const session = async () => {
         position: { line, character },
       })) as { contents: { value: string } } | null
     )?.contents.value ?? "";
-  return { open, hover, stop: () => server.stop() };
+  return { open, hover, request, stop: () => server.stop() };
 };
 
 describe.skipIf(!binary)("TypeScript language server", () => {
@@ -126,6 +168,28 @@ describe.skipIf(!binary)("TypeScript language server", () => {
       const value = await hover(uri, 0, 7);
       expect(value).toContain("const xs: {");
       expect(value).toContain("s: string;");
+    } finally {
+      stop();
+    }
+  });
+
+  test("returns member completions and signature help for an open TypeScript document", async () => {
+    const { open, request, stop } = await session();
+    try {
+      const uri = "file:///cloud/r2/panqe/scratch.ts";
+      open(
+        uri,
+        "typescript",
+        "const point = { longitude: 1 };\npoint.longitude;\nfunction f(value: number) {}\nf(1);",
+      );
+      const at = (line: number, character: number) => ({
+        textDocument: { uri },
+        position: { line, character },
+      });
+      const completions = await request("textDocument/completion", at(1, 6));
+      expect(JSON.stringify(completions)).toContain('"label":"longitude"');
+      const signatures = await request("textDocument/signatureHelp", at(3, 2));
+      expect(JSON.stringify(signatures)).toContain("value: number");
     } finally {
       stop();
     }

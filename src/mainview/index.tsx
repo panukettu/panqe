@@ -21,10 +21,9 @@ import { formatStats } from "../shared/templates";
 import { formatTimeAgo } from "../shared/time";
 import {
   addSubtaskInMarkdown,
-  lookupChecklistDone,
   naturalCompare,
   parseTaskSubtasks,
-  parseTaskChecklist,
+  taskEdit,
   parseTaskContext,
   sortScopedFiles,
   taskListMainRelPath,
@@ -75,7 +74,12 @@ import {
   onWorkspaceChanged,
   rpc,
 } from "./rpc";
-import { languageServerFor, onLanguageServerChange, setLanguageServerEnabled } from "./lsp";
+import {
+  languageServerFor,
+  onLanguageServerChange,
+  forgetLanguageExtensions,
+  setLanguageServerEnabled,
+} from "./lsp";
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
 import {
@@ -587,6 +591,7 @@ function App() {
       if (!kept.has(path)) lastSavedRef.current.delete(path);
     }
     editor.current?.retain(retained);
+    forgetLanguageExtensions((path) => !kept.has(path));
     rpc.send.retainDocuments({ paths: retained });
   };
 
@@ -594,34 +599,7 @@ function App() {
     const activePath = shownPath.current;
     if (!activePath || !editor.current || !saver.isDirty(activePath)) return lists;
     const ctx = parseTaskContext(activePath, workspaceRootRef.current);
-    if (!ctx) return lists;
-    if (!ctx.taskName && ctx.relPath === taskListMainRelPath(ctx.listName)) {
-      const doneMap = parseTaskChecklist(editor.current.text());
-      return lists.map((l) =>
-        l.name !== ctx.listName
-          ? l
-          : {
-              ...l,
-              tasks: l.tasks.map((t) => ({ ...t, done: lookupChecklistDone(doneMap, t.name) })),
-            },
-      );
-    }
-    if (ctx.taskName && /\.mdx?$/i.test(ctx.relPath)) {
-      const nextSubs = parseTaskSubtasks(editor.current.text());
-      return lists.map((l) =>
-        l.name !== ctx.listName
-          ? l
-          : {
-              ...l,
-              tasks: l.tasks.map((t) =>
-                t.name === ctx.taskName && t.mainFile === ctx.relPath
-                  ? { ...t, subtasks: nextSubs }
-                  : t,
-              ),
-            },
-      );
-    }
-    return lists;
+    return ctx ? (taskEdit(ctx, editor.current.text, lists)?.(lists) ?? lists) : lists;
   };
 
   const refreshTasks = async (
@@ -775,38 +753,8 @@ function App() {
             }
             // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` or `<task>.md` directly.
             const ctx = parseTaskContext(changedPath, workspaceRootRef.current);
-            if (ctx && !ctx.taskName && ctx.relPath === taskListMainRelPath(ctx.listName)) {
-              const doneMap = parseTaskChecklist(src.text());
-              setTaskLists((prev) =>
-                prev.map((l) =>
-                  l.name !== ctx.listName
-                    ? l
-                    : {
-                        ...l,
-                        tasks: l.tasks.map((t) => ({
-                          ...t,
-                          done: lookupChecklistDone(doneMap, t.name),
-                        })),
-                      },
-                ),
-              );
-            } else if (ctx && ctx.taskName && /\.mdx?$/i.test(ctx.relPath)) {
-              const nextSubs = parseTaskSubtasks(src.text());
-              setTaskLists((prev) =>
-                prev.map((l) =>
-                  l.name !== ctx.listName
-                    ? l
-                    : {
-                        ...l,
-                        tasks: l.tasks.map((t) =>
-                          t.name === ctx.taskName && t.mainFile === ctx.relPath
-                            ? { ...t, subtasks: nextSubs }
-                            : t,
-                        ),
-                      },
-                ),
-              );
-            }
+            const update = ctx && taskEdit(ctx, src.text, taskListsRef.current);
+            if (update) setTaskLists(update);
           },
           save: () => {
             if (!closingRef.current && !hidingRef.current) void saver.save(true);
@@ -1365,6 +1313,11 @@ function App() {
     return {};
   };
 
+  const forgetEditorFiles = (match: (path: string) => boolean) => {
+    editor.current?.forget(match);
+    forgetLanguageExtensions(match);
+  };
+
   /** The `panqe` command removed or created files: drop removed buffers and reload the lists. */
   const applyWorkspaceChange = (change: WorkspaceChange) => {
     const removed = (p: string) =>
@@ -1374,7 +1327,7 @@ function App() {
     const root = change.root.replace(/\/+$/, "");
     if (change.removed.length) {
       saver.forget(removed);
-      editor.current?.forget(removed);
+      forgetEditorFiles(removed);
       for (const p of lastSavedRef.current.keys()) if (removed(p)) lastSavedRef.current.delete(p);
       for (const p of lastFenceIndexRef.current.keys()) {
         if (removed(p)) lastFenceIndexRef.current.delete(p);
@@ -1606,7 +1559,7 @@ function App() {
     if (!full) return;
     const match = (p: string) => p === full || p.startsWith(`${full}/`);
     saver.forget(match);
-    editor.current?.forget(match);
+    forgetEditorFiles(match);
     for (const p of lastSavedRef.current.keys()) {
       if (match(p)) lastSavedRef.current.delete(p);
     }
@@ -1631,7 +1584,7 @@ function App() {
       setShownDirty(false);
     } else {
       saver.syncDisk(listMainPath, listMainContent);
-      editor.current?.forget((p) => p === listMainPath);
+      forgetEditorFiles((p) => p === listMainPath);
     }
   };
 

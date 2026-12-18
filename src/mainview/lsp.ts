@@ -10,11 +10,12 @@ import {
   type Transport,
   type WorkspaceFile,
 } from "@codemirror/lsp-client";
-import { ChangeSet, EditorState, Text, type Extension } from "@codemirror/state";
+import { ChangeSet, EditorState, Facet, Text, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { findRunnableFences, maskFences } from "../shared/fences";
+import { fenceLanguage, findRunnableFences, maskFences } from "../shared/fences";
 import { languageForPath, type LanguageId } from "../shared/languages";
 import type { DocKind } from "../shared/types";
+import { mayChangeFences } from "./fence-changes";
 import { onLspExit, onLspMessage, rpc } from "./rpc";
 
 /**
@@ -85,8 +86,10 @@ const transport: Transport = {
   unsubscribe: (handler) => void listeners.delete(handler),
 };
 
-/** Markdown files, by the URI the server knows them as: it sees their masked text (`maskFences`). */
-const maskedUris = new Set<string>();
+// Store this on the editor state, so a virtual URI does not outlive the file.
+const maskedMarkdown = Facet.define<boolean, boolean>({
+  combine: (values) => values.includes(true),
+});
 
 const maskedDoc = (doc: Text) => Text.of((maskFences(doc.toString())?.text ?? "").split("\n"));
 
@@ -131,13 +134,9 @@ class OpenFile implements WorkspaceFile {
  */
 class PanqeWorkspace extends Workspace {
   files: OpenFile[] = [];
-  private versions = new Map<string, number>();
-
-  private nextVersion(uri: string) {
-    const version = (this.versions.get(uri) ?? -1) + 1;
-    this.versions.set(uri, version);
-    return version;
-  }
+  // One increasing counter also keeps versions increasing on close/reopen
+  // without retaining every path the user has ever visited.
+  private nextVersion = 0;
 
   syncFiles(): WorkspaceFileUpdate[] {
     const updates: WorkspaceFileUpdate[] = [];
@@ -150,7 +149,7 @@ class PanqeWorkspace extends Workspace {
       plugin.clear();
       if (changes.empty) continue;
       file.doc = doc;
-      file.version = this.nextVersion(file.uri);
+      file.version = this.nextVersion++;
       updates.push({ file, prevDoc, changes });
     }
     return updates;
@@ -158,9 +157,9 @@ class PanqeWorkspace extends Workspace {
 
   openFile(uri: string, languageId: string, view: EditorView) {
     if (this.getFile(uri)) throw new Error(`${uri} is open twice`);
-    const masked = maskedUris.has(uri);
+    const masked = view.state.facet(maskedMarkdown);
     const doc = masked ? maskedDoc(view.state.doc) : view.state.doc;
-    const file = new OpenFile(uri, languageId, this.nextVersion(uri), doc, view, masked);
+    const file = new OpenFile(uri, languageId, this.nextVersion++, doc, view, masked);
     this.files.push(file);
     this.client.didOpen(file);
   }
@@ -189,14 +188,21 @@ const inFenceBody = (doc: Text, pos: number) => {
 
 /** Server completions, in a Markdown file only inside its JS/TS fences. */
 const completions: CompletionSource = (context) => {
-  const uri = context.view && LSPPlugin.get(context.view)?.uri;
-  if (uri && maskedUris.has(uri) && !inFenceBody(context.state.doc, context.pos)) return null;
+  if (context.state.facet(maskedMarkdown) && !inFenceBody(context.state.doc, context.pos))
+    return null;
   return serverCompletionSource(context);
 };
 
 let client: LSPClient | undefined;
 /** Per path (and fence language), so a stored editor state keeps an identical extension until the client resets. */
 const extensions = new Map<string, Extension>();
+export const forgetLanguageExtensions = (match: (path: string) => boolean) => {
+  for (const key of extensions.keys()) {
+    const separator = key.indexOf("\0");
+    if (match(separator < 0 ? key : key.slice(0, separator))) extensions.delete(key);
+  }
+};
+
 const changeListeners = new Set<() => void>();
 const notifyChange = () => {
   for (const listener of changeListeners) listener();
@@ -253,12 +259,20 @@ export const setLanguageServerEnabled = (next: boolean) => {
 };
 
 /** "ts" or "tsx" for a Markdown file with JS/TS fences, else undefined. */
-const fenceLanguage = (text: string) => maskFences(text)?.ext;
+const markdownLanguage = (text: string) => {
+  const fences = findRunnableFences(text);
+  return fences.length ? fenceLanguage(fences) : undefined;
+};
 
 /** Re-picks the extension once the Markdown's fence language changes (e.g. its first fence). */
 const fenceWatcher = (current: "ts" | "tsx" | undefined) =>
   EditorView.updateListener.of((update) => {
-    if (!update.docChanged || fenceLanguage(update.state.doc.toString()) === current) return;
+    if (
+      !update.docChanged ||
+      !mayChangeFences(update.startState.doc, update.state.doc, update.changes)
+    )
+      return;
+    if (markdownLanguage(update.state.doc.toString()) === current) return;
     // Not during this update: the change reconfigures the view.
     queueMicrotask(notifyChange);
   });
@@ -281,14 +295,14 @@ export const languageServerFor = (
   if (!enabled || (kind !== "local" && kind !== "cloud")) return [];
   const lang = languageForPath(path);
   if (lang === "markdown") {
-    const ext = fenceLanguage(text());
+    const ext = markdownLanguage(text());
     const key = `${path}\0${ext ?? ""}`;
     let extension = extensions.get(key);
     if (!extension) {
       if (ext) {
         const uri = fileUri(fencesPath(path, ext));
-        maskedUris.add(uri);
         extension = [
+          maskedMarkdown.of(true),
           clientNow().plugin(uri, ext === "tsx" ? "typescriptreact" : "typescript"),
           fenceWatcher(ext),
         ];

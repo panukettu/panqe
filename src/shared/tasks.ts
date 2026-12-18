@@ -388,6 +388,47 @@ export const lookupChecklistDone = (
   return false;
 };
 
+/** Snapshot just the primary note while the document is current. The returned
+ * updater applies it to the latest sidebar state, including any queued edits. */
+export const taskEdit = (ctx: TaskContext, text: () => string, current: readonly TaskList[]) => {
+  if (ctx.taskName) {
+    if (!/\.mdx?$/i.test(ctx.relPath)) return;
+    const list = current.find((item) => item.name === ctx.listName);
+    const task = list?.tasks.find((item) => item.name === ctx.taskName);
+    if (task?.mainFile !== ctx.relPath) return;
+  } else if (ctx.relPath !== taskListMainRelPath(ctx.listName)) return;
+
+  const checklist = ctx.taskName ? undefined : parseTaskChecklist(text());
+  const subtasks = ctx.taskName ? parseTaskSubtasks(text()) : undefined;
+  return (lists: TaskList[]): TaskList[] => {
+    const list = lists.find((item) => item.name === ctx.listName);
+    if (!list) return lists;
+    let tasks: Task[] | undefined;
+    list.tasks.forEach((task, i) => {
+      if (checklist) {
+        const done = lookupChecklistDone(checklist, task.name);
+        if (task.done !== done) (tasks ??= list.tasks.slice())[i] = { ...task, done };
+      } else if (subtasks && task.name === ctx.taskName && task.mainFile === ctx.relPath) {
+        const same =
+          task.subtasks.length === subtasks.length &&
+          task.subtasks.every((old, j) => {
+            const next = subtasks[j]!;
+            return (
+              old.line === next.line &&
+              old.text === next.text &&
+              old.done === next.done &&
+              old.indent === next.indent
+            );
+          });
+        if (!same) (tasks ??= list.tasks.slice())[i] = { ...task, subtasks };
+      }
+    });
+    if (!tasks) return lists;
+    const updated = { ...list, tasks };
+    return lists.map((item) => (item === list ? updated : item));
+  };
+};
+
 const findChecklistLineIndex = (lines: readonly string[], taskName: string): number => {
   const lower = taskName.toLowerCase();
   let ciIndex = -1;

@@ -25,6 +25,7 @@ import {
   parseTaskTree,
   removeTaskCheckboxInMarkdown,
   renameTaskCheckboxInMarkdown,
+  taskEdit,
   toggleSubtaskLineInMarkdown,
   toggleTaskCheckboxInMarkdown,
 } from "../src/shared/tasks";
@@ -35,6 +36,54 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await rm(home, { recursive: true, force: true });
+});
+
+describe("live task sidebar updates", () => {
+  const list = { listName: "week", relPath: "tasks/week/week.md" };
+  const task = { ...list, taskName: "work", relPath: "tasks/week/work/work.md" };
+  const lists = parseTaskTree([list.relPath, task.relPath]);
+
+  test("secondary and non-Markdown files skip both text capture and React updates", () => {
+    const unexpectedRead = (): string => {
+      throw new Error("Secondary files should not be read");
+    };
+    expect(
+      taskEdit({ ...list, relPath: "tasks/week/notes.md" }, unexpectedRead, lists),
+    ).toBeUndefined();
+    for (const name of ["script.ts", "other.md"]) {
+      expect(
+        taskEdit({ ...task, relPath: "tasks/week/work/" + name }, unexpectedRead, lists),
+      ).toBeUndefined();
+    }
+  });
+
+  test("uses the resolved primary note when the usual task file is missing", () => {
+    const relPath = "tasks/week/work/notes.md";
+    const fallback = parseTaskTree([list.relPath, relPath]);
+    const edit = taskEdit({ ...task, relPath }, () => "- [x] first", fallback);
+    expect(edit?.(fallback)[0]?.tasks[0]?.subtasks[0]?.done).toBe(true);
+  });
+
+  test("prose edits preserve state and list edits still update completion", () => {
+    expect(taskEdit(list, () => "Notes\n- [ ] work", lists)!(lists)).toBe(lists);
+    const toggled = taskEdit(list, () => "- [x] WORK", lists)!(lists);
+    expect(toggled[0]!.tasks[0]!.done).toBe(true);
+    expect(lists[0]!.tasks[0]!.done).toBe(false);
+    expect(taskEdit(list, () => "", toggled)!(toggled)).toEqual(lists);
+  });
+
+  test("subtasks only change for the primary note and keep accurate line numbers", () => {
+    const source = "- [ ] first\n- [x] second";
+    const updated = taskEdit(task, () => source, lists)!(lists);
+    expect(taskEdit(task, () => source + "\nnotes", updated)!(updated)).toBe(updated);
+    const shifted = taskEdit(task, () => "\n" + source, updated)!(updated);
+    expect(shifted[0]!.tasks[0]!.subtasks[1]).toMatchObject({
+      line: 3,
+      text: "second",
+      done: true,
+    });
+    expect(taskEdit(task, () => "", updated)!(updated)).toEqual(lists);
+  });
 });
 
 describe("task tree & path helpers", () => {

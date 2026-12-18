@@ -174,6 +174,9 @@ export type MaskedFences = {
   ext: "ts" | "tsx";
 };
 
+export const fenceLanguage = (fences: readonly RunnableFence[]) =>
+  fences.some(({ ext }) => ext === "tsx" || ext === "jsx") ? "tsx" : "ts";
+
 const IMPORTS_OR_EXPORTS = /^[ \t]*(import|export)[\s{*]/m;
 
 /**
@@ -187,20 +190,34 @@ const IMPORTS_OR_EXPORTS = /^[ \t]*(import|export)[\s{*]/m;
 export const maskFences = (text: string): MaskedFences | undefined => {
   const fences = findRunnableFences(text);
   if (!fences.length) return undefined;
-  const chars = text.replace(/[^\n]/g, " ").split("");
+  // Append runs of spaces and unchanged code, avoiding a character array the size of the file.
+  const parts: string[] = [];
+  let cursor = 0;
+  const blankUntil = (end: number) => {
+    parts.push(text.slice(cursor, end).replace(/[^\n]+/g, (run) => " ".repeat(run.length)));
+    cursor = end;
+  };
   let unclosedBlock = false;
   for (const fence of fences) {
     const bodyStart = Math.min(text.indexOf("\n", fence.from) + 1 || text.length, text.length);
-    const bodyEnd = bodyStart + fence.code.length;
-    for (let i = bodyStart; i < bodyEnd; i++) chars[i] = text[i]!;
-    if (IMPORTS_OR_EXPORTS.test(fence.code)) continue;
-    chars[fence.from] = "{";
-    // The closing fence line follows the body; an unclosed fence runs to the end.
-    if (bodyEnd < text.length) chars[bodyEnd] = "}";
-    else unclosedBlock = true;
+    const block = !IMPORTS_OR_EXPORTS.test(fence.code);
+    if (block) {
+      blankUntil(fence.from);
+      parts.push("{");
+      cursor++;
+    }
+    blankUntil(bodyStart);
+    parts.push(fence.code);
+    cursor += fence.code.length;
+    if (block) {
+      if (cursor === text.length) unclosedBlock = true;
+      else {
+        parts.push("}");
+        cursor++;
+      }
+    }
   }
-  return {
-    text: `${chars.join("")}${unclosedBlock ? "\n}" : ""}\nexport {};\n`,
-    ext: fences.some((fence) => fence.ext === "tsx" || fence.ext === "jsx") ? "tsx" : "ts",
-  };
+  blankUntil(text.length);
+  parts.push(unclosedBlock ? "\n}\nexport {};\n" : "\nexport {};\n");
+  return { text: parts.join(""), ext: fenceLanguage(fences) };
 };

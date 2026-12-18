@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import Electrobun, { BrowserView, BrowserWindow, Updater, Utils } from "electrobun/main";
 import { dialogs } from "../src/bun/dialogs";
 import { cls, sel, send } from "../src/bun/objc";
+import { THEME_IDS } from "../src/shared/themes";
 import type { CloseChoice } from "../src/shared/types";
 
 const output = process.env["PANQE_CHECK_OUTPUT"];
@@ -31,6 +32,8 @@ await Bun.write(
   settingsPath,
   JSON.stringify({
     local: { workingDirectory: output, defaultFilename: "scratch.ts" },
+    // Exercise navigation from the first palette item as well as the default theme.
+    theme: process.env["PANQE_CHECK_DISCARD"] === "1" ? THEME_IDS[0] : undefined,
     autoSave: false,
     autoUpdate: false,
   }),
@@ -145,6 +148,45 @@ try {
   );
   await waitUntil(() => readFileSync(scratch, "utf8") === initial);
   checks.push("Cmd+S saves through the actual editor keybinding and RPC");
+  // style-mod keeps mounted styles for the life of the page. Revisiting
+  // a theme should reuse its rules, even after previewing several others.
+  const themeSizes = await evaluate(`
+    editor.focus();
+    editor.key({ key: 't', code: 'KeyT', keyCode: 84, altKey: true, metaKey: true });
+    await wait(() => document.activeElement?.matches('input[aria-label="find a theme"]'));
+    const size = () => [...document.querySelectorAll('style')].reduce((n,s) => n+s.textContent.length, 0);
+    const items = [...document.querySelectorAll('ul[aria-label="themes"] [role="option"]')];
+    const start = items.findIndex(item => item.getAttribute('aria-selected') === 'true');
+    if (start < 0) throw new Error('No selected theme');
+    const keys = start >= 5 ? ['ArrowUp', 'ArrowDown'] : ['ArrowDown', 'ArrowUp'];
+    const cycle = async () => {
+      for (const key of keys) {
+        for (let i=0; i<5; i++) {
+          // WebKit throttles timers when the display is locked.
+          const dom = view().dom;
+          const previous = dom.className;
+          await new Promise(resolve => {
+            const observer = new MutationObserver(() => {
+              if (dom.className === previous) return;
+              observer.disconnect();
+              resolve();
+            });
+            observer.observe(dom, {attributeFilter: ['class']});
+            editor.key({key, code:key});
+          });
+        }
+      }
+      return size();
+    };
+    const first = await cycle();
+    const second = await cycle();
+    editor.key({key:'Escape',code:'Escape'});
+    await wait(() => !document.querySelector('.palette'));
+    return [first, second];
+  `);
+  assert.ok(Array.isArray(themeSizes) && themeSizes[0] > 0);
+  assert.equal(themeSizes[1], themeSizes[0]);
+  checks.push("revisiting themes reuses the mounted CodeMirror styles");
   // Simulate Electrobun returning from apply without handing off to the launcher.
   // Keep the real editor, close guard and runner active throughout the attempt.
   const local = await Updater.getLocalInfo();

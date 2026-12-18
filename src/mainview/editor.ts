@@ -85,7 +85,7 @@ import {
 import { isConfigDocKind } from "../shared/close-action";
 import { defaultJsonSchemaRegistry, type JsonSchemaRegistry } from "../shared/json-schema";
 import type { JumpDirection } from "../shared/jump";
-import type { KeybindingId } from "../shared/keybindings";
+import { KEYBINDING_IDS, type KeybindingId } from "../shared/keybindings";
 import { languageForPath } from "../shared/languages";
 import { deduplicateLinesText, sortLinesText } from "../shared/lines";
 import { findUrlAt } from "../shared/links";
@@ -151,25 +151,17 @@ const applyUiColors = (picked: Record<string, string>) => {
 
 type CompiledTheme = { uiColors: Record<string, string>; extension: Extension };
 
-/** Small LRU cache of compiled themes so previewing themes doesn't retain all 25 in memory. */
-const MAX_CACHED_THEMES = 4;
+// style-mod permanently mounts a theme's CSS in the document. Reuse each
+// bundled theme's extensions so revisiting it never appends duplicate rules.
+// Only the 25 built-in IDs are possible. Raw theme JSON is still discarded.
 const themeCache = new Map<ThemeId, CompiledTheme>();
 const themeInFlight = new Map<ThemeId, Promise<CompiledTheme>>();
-
-const getCachedTheme = (id: ThemeId): CompiledTheme | undefined => {
-  const found = themeCache.get(id);
-  if (!found) return undefined;
-  // Refresh LRU order.
-  themeCache.delete(id);
-  themeCache.set(id, found);
-  return found;
-};
 
 const resolveTheme = (
   id: ThemeId,
   fetchTheme: (id: ThemeId) => Promise<VSCodeTheme>,
 ): Promise<CompiledTheme> => {
-  const cached = getCachedTheme(id);
+  const cached = themeCache.get(id);
   if (cached) return Promise.resolve(cached);
   const existing = themeInFlight.get(id);
   if (existing) return existing;
@@ -183,12 +175,7 @@ const resolveTheme = (
         uiColors: extractUiColors(raw.colors),
         extension: [chrome, ...styles.map((style) => syntaxHighlighting(style))],
       };
-      themeCache.delete(id);
       themeCache.set(id, compiled);
-      while (themeCache.size > MAX_CACHED_THEMES) {
-        const oldest = themeCache.keys().next().value;
-        if (oldest !== undefined) themeCache.delete(oldest);
-      }
       return compiled;
     })
     .finally(() => {
@@ -1224,6 +1211,7 @@ export const createEditor = async (
     ]);
   };
 
+  let currentKeybindings = initialKeybindings;
   let currentKeymapExt = buildKeymapExtension(initialKeybindings);
 
   let lastCursorLine = -1;
@@ -1670,6 +1658,9 @@ export const createEditor = async (
       }
     },
     setKeybindings: (next) => {
+      // Each open RPC returns a fresh object, usually with identical shortcuts.
+      if (KEYBINDING_IDS.every((id) => next[id] === currentKeybindings[id])) return;
+      currentKeybindings = next;
       currentKeymapExt = buildKeymapExtension(next);
       view.dispatch({ effects: keymapSlot.reconfigure(currentKeymapExt) });
     },
@@ -1680,7 +1671,7 @@ export const createEditor = async (
       if (next === theme) return;
       theme = next;
       const seq = ++themeLoadSeq;
-      const cached = getCachedTheme(next);
+      const cached = themeCache.get(next);
       if (cached) {
         appliedTheme = next;
         currentThemeExt = cached.extension;

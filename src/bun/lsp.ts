@@ -20,7 +20,7 @@ const indexOf = (haystack: Uint8Array, needle: Uint8Array, from = 0) => {
 
 /**
  * Split a byte stream of `Content-Length`-framed messages into JSON strings.
- * A body is copied once, into a buffer of its announced length.
+ * Decode contiguous bodies in place. Only fragmented bodies need a buffer.
  */
 export const createFrameReader = (onMessage: (message: string) => void) => {
   let head = new Uint8Array(0);
@@ -59,8 +59,9 @@ export const createFrameReader = (onMessage: (message: string) => void) => {
       const length = Number(/content-length:\s*(\d+)/i.exec(header)?.[1]);
       // Not a frame we understand: the header is dropped and reading resyncs.
       if (!Number.isFinite(length)) continue;
-      if (length === 0) {
-        onMessage("");
+      if (length <= data.length) {
+        onMessage(decoder.decode(data.subarray(0, length)));
+        data = data.subarray(length);
         continue;
       }
       body = new Uint8Array(length);
@@ -108,6 +109,9 @@ export const createLanguageServer = (opts: {
     const binary = opts.binary();
     if (!binary) throw new Error("TypeScript's language server isn't bundled with this build.");
     const proc = Bun.spawn([binary, "--lsp", "--stdio"], {
+      // Tune only the Go-based server. On small scratchpads, tighter limits
+      // raised CPU time and delayed completions (see benchmark/footprint.md).
+      env: { ...process.env, GOGC: process.env["GOGC"] ?? "35" },
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",

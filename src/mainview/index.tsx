@@ -8,6 +8,7 @@ import {
   cloudShortLabel,
   fileName,
   isCloudPath,
+  isListedLocalFile,
 } from "../shared/cloud";
 import { isConfigDocKind, resolveCloseAction } from "../shared/close-action";
 import { findRunnableFences, resolveRunnableTarget } from "../shared/fences";
@@ -119,9 +120,10 @@ const scratchFilePath = (path: string, root: string | undefined): string => {
 };
 
 const workspaceFileName = (path: string | undefined, root: string | undefined) => {
-  if (path && root && path === `${root.replace(/\/+$/, "")}/${fileName(path)}`)
-    return fileName(path);
-  return undefined;
+  if (!path || !root) return undefined;
+  const name = fileName(path);
+  if (!isCloudPath(path) && !isListedLocalFile(name)) return undefined;
+  return path === `${root.replace(/\/+$/, "")}/${name}` ? name : undefined;
 };
 
 const snipsSourceForPath = (path?: string): SnipsLayerSource =>

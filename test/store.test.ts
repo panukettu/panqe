@@ -374,6 +374,7 @@ describe("openDoc", () => {
     const dir = join(home, "notes");
     await mkdir(join(dir, "subdir"), { recursive: true });
     await Bun.write(join(dir, ".hidden"), "skip");
+    await Bun.write(join(dir, " older.md"), "skip");
     const older = join(dir, "older.md");
     const newer = join(dir, "newer.ts");
     await Bun.write(older, "a");

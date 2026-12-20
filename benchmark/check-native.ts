@@ -1,5 +1,5 @@
 import { mkdir, unlink, rmdir, readFile, writeFile } from "node:fs/promises";
-import { writeFileSync, readFileSync } from "node:fs";
+import { existsSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { strict as assert } from "node:assert";
 import Electrobun, { BrowserView, BrowserWindow, Updater, Utils } from "electrobun/main";
@@ -158,14 +158,18 @@ try {
     (await Updater.getLocalInfo()).channel,
   );
   const script = join(dirname(process.execPath), "../Resources/app/cli/panqe.ts");
-  const open = async (path: string) => {
-    const cli = Bun.spawn([process.execPath, script, "-o", path], {
+  await waitUntil(() => existsSync(socket));
+  const command = async (...args: string[]) => {
+    const cli = Bun.spawn([process.execPath, script, ...args], {
       cwd,
       env: { ...process.env, PANQE_SOCKET: socket, PANQE_APP: "" },
       stderr: "pipe",
     });
+    const output = await new Response(cli.stdout).text();
     assert.equal(await cli.exited, 0, await new Response(cli.stderr).text());
+    return output;
   };
+  const open = (path: string) => command("-o", path);
   const external = join(cwd, "package.json");
   await writeFile(external, "{}");
   await open("./package.json");
@@ -212,6 +216,16 @@ try {
     await evaluate("return document.querySelector('.config-label')?.textContent;"),
     "config",
   );
+  await evaluate(`
+    document.querySelector('.cog').click();
+    await wait(() => editor.path() === ${JSON.stringify(external)});
+    return true;
+  `);
+  await command("mkdir", "cli-test");
+  assert.ok(existsSync(join(output, "cli-test")));
+  assert.ok((await command("ls")).split("\n").includes("cli-test/"));
+  await command("rm", "-r", "cli-test");
+  assert.ok(!existsSync(join(output, "cli-test")));
   await open("scratch.ts");
   assert.equal(await evaluate("return editor.path();"), scratch);
   checks.push("panqe -o ./package.json opens and saves outside the workspace without moving it");

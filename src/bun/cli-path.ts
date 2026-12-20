@@ -47,7 +47,7 @@ export const cliPath = (
         throw new Error(`Give a file path without a trailing slash: ${input}`);
       // Preserve the workspace's path when it is itself a symlink, so a file
       // opened both ways still has a single editor buffer.
-      const localPath = outside(fromRoot) ? abs : join(root, fromRoot);
+      const localPath = outside(fromRoot) ? real : join(root, fromRoot);
       if (isCloudPath(localPath)) throw new Error("/cloud/ is reserved for cloud documents.");
       return { target: { kind: "local" }, localPath, rel: "" };
     }

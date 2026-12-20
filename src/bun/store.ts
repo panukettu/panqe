@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { isValidFilename } from "../shared/cloud";
+import { isListedLocalFile, isValidFilename } from "../shared/cloud";
 import defaults from "../shared/default-settings.json";
 import {
   applyKeybindingsText,
@@ -576,7 +576,7 @@ export const listLocalFiles = async (workingDirectory: string, home: string): Pr
   }
   const files: { name: string; mtimeMs: number }[] = [];
   for (const entry of entries) {
-    if (entry.name.startsWith(".") || (!entry.isFile() && !entry.isSymbolicLink())) continue;
+    if (!isListedLocalFile(entry.name) || (!entry.isFile() && !entry.isSymbolicLink())) continue;
     try {
       const info = await stat(join(dir, entry.name));
       if (info.isFile()) files.push({ name: entry.name, mtimeMs: info.mtimeMs });

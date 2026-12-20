@@ -33,6 +33,10 @@ export const isValidFilename = (name: string): boolean => {
   return !!trimmed && !/[/\\\0]/.test(trimmed) && trimmed !== "." && trimmed !== "..";
 };
 
+/** Names the local file switcher can display and reopen without trimming or changing them. */
+export const isListedLocalFile = (name: string) =>
+  !name.startsWith(".") && name === name.trim() && isValidFilename(name);
+
 /** The folder names in a cloud `workingDirectory`, outer slashes dropped. */
 export const cloudFolders = (workingDirectory: string) =>
   workingDirectory.split("/").filter(Boolean);

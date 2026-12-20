@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cliPath } from "../src/bun/cli-path";
@@ -129,7 +129,7 @@ describe("command line plumbing", () => {
 
   test("-o resolves filesystem paths outside the workspace even when a cloud is active", async () => {
     const root = join(dir, ".panqe");
-    const cwd = join(dir, "project");
+    const cwd = join(await realpath(dir), "project");
     const cloud = { kind: "cloud", provider: "r2" } as const;
     const open = (path: string) => cliPath({ cmd: "open", cwd, path }, cloud, root, dir);
     const file = join(cwd, "package.json");
@@ -177,6 +177,20 @@ describe("command line plumbing", () => {
     expect(() => cliPath({ cmd: "open", cwd: dir, path: "link/file" }, local, root, dir)).toThrow(
       "symlink",
     );
+    const throughLink = cliPath(
+      { cmd: "open", cwd: root, path: "./link/outside.txt" },
+      local,
+      root,
+      dir,
+    );
+    const direct = cliPath(
+      { cmd: "open", cwd: await realpath(dir), path: "./outside.txt" },
+      local,
+      root,
+      dir,
+    );
+    expect(throughLink.localPath).toBe(direct.localPath);
+    expect(throughLink.localPath).toBe(join(await realpath(dir), "outside.txt"));
     const alias = join(dir, "alias");
     await symlink(root, alias);
     expect(cliPath({ cmd: "open", cwd: root, path: "./file" }, local, alias, dir).localPath).toBe(

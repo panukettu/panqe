@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { findRunnableFences } from "../shared/fences";
@@ -51,6 +52,39 @@ export const rewriteDiagnostics = (
 const isConfigAbort = (raw: string) =>
   /checked 0 files/.test(raw) && /error TS5(?:083|102|108):/.test(raw);
 
+/** Bun's declarations include Node's. A Node-only check shouldn't add Bun globals. */
+const missingRuntime = (raw: string): "bun" | "node" | undefined => {
+  if (
+    /error TS2307: Cannot find module ['"]bun(?::[^'"]+)?['"]/.test(raw) ||
+    /error TS(?:2868|2304|2503): Cannot find (?:name|namespace) 'Bun'/.test(raw) ||
+    /error TS2339: Property .* does not exist on type 'ImportMeta'/.test(raw)
+  )
+    return "bun";
+  if (
+    /error TS2591:/.test(raw) ||
+    /error TS2503: Cannot find namespace 'NodeJS'/.test(raw) ||
+    /error TS2304: Cannot find name '(?:__dirname|__filename|global|setImmediate|clearImmediate)'/.test(
+      raw,
+    )
+  )
+    return "node";
+  for (const [, name] of raw.matchAll(/error TS2307: Cannot find module ['"]([^'"]+)['"]/g)) {
+    if (name && isBuiltin(name)) return "node";
+  }
+};
+
+/** Search installed declarations from the snippet up, then fall back to the app. */
+const runtimeTypeRoots = (dir: string) => {
+  const roots: string[] = [];
+  for (let current = dir; ; current = dirname(current)) {
+    const root = join(current, "node_modules/@types");
+    if (existsSync(root)) roots.push(root);
+    if (dirname(current) === current) break;
+  }
+  roots.push(dirname(dirname(Bun.resolveSync("@types/node/index.d.ts", import.meta.dir))));
+  return roots;
+};
+
 const runBunCheck = async (
   bun: string,
   displayName: string,
@@ -85,18 +119,23 @@ const runBunCheck = async (
       ]);
       return { raw: [stdout, stderr].filter(Boolean).join("\n"), exitCode };
     };
-    // Prefer the project's declarations. Only supply Bun's test API when it's missing.
-    // A separate input keeps the snippet's imports and diagnostic positions intact.
+    // Prefer the project's declarations and leave unrelated resolution failures alone.
     let { raw, exitCode } = await check(args);
-    if (/error TS2307: Cannot find module ['"]bun:test['"]/.test(raw)) {
-      // bun check groups inputs by tsconfig, so reference the bundled types from
-      // the snippet's own folder. Bun's mocks implement Symbol.dispose.
-      const types = Bun.resolveSync("bun-types/test.d.ts", import.meta.dir);
+    // A missing compilerOptions.types entry stops the check before it reaches the snippet.
+    if (/error TS2688: Cannot find type definition file for '(?:bun|node)'/.test(raw)) {
+      args.push("--typeRoots", runtimeTypeRoots(dir).join(","));
+      ({ raw, exitCode } = await check(args));
+    }
+    const runtime = missingRuntime(raw);
+    if (runtime) {
+      // bun check groups inputs by tsconfig. A sibling declaration keeps the
+      // original project's imports, compiler options and diagnostic positions.
+      const types = runtimeTypeRoots(dir)
+        .map((root) => join(root, runtime, "index.d.ts"))
+        .find((path) => existsSync(path));
+      if (!types) throw new Error(`Missing bundled @types/${runtime} declarations.`);
       declarations = `${temp}.d.ts`;
-      await Bun.write(
-        declarations,
-        `/// <reference lib="esnext.disposable" />\n/// <reference path="${types}" />\n`,
-      );
+      await Bun.write(declarations, `/// <reference path="${types}" />\n`);
       ({ raw, exitCode } = await check([...args, declarations]));
     }
     const { text, errors } = rewriteDiagnostics(raw, tempName, displayName, lineOffset);

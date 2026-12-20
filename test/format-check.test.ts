@@ -289,6 +289,95 @@ describe("checkCode", () => {
     expect(result.diagnostics).toBe("");
   });
 
+  test("checks Bun and Node built-ins together in Markdown without a project", async () => {
+    const result = await checkCode({
+      path: join(dir, "scratch.md"),
+      content: [
+        "```ts",
+        'import { file } from "bun";',
+        'import { Database } from "bun:sqlite";',
+        'import { FFIType } from "bun:ffi";',
+        'import { readFile } from "node:fs/promises";',
+        'import { join } from "path";',
+        'const contents: Buffer = await readFile(join(process.cwd(), "data"));',
+        'const db = new Database(":memory:");',
+        'const size: number = file("data").size;',
+        "const type: FFIType = FFIType.i32;",
+        "```",
+      ].join("\n"),
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(result.diagnostics).toBe("");
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  test("checks runtime globals and reports invalid calls with original line numbers", async () => {
+    const check = (content: string) =>
+      checkCode({
+        path: join(dir, "scratch.ts"),
+        content,
+        local: false,
+        cursorOffset: 0,
+      });
+    expect((await check("const version: string = Bun.version;")).diagnostics).toBe("");
+    expect(
+      (await check("const cwd: string = process.cwd(); const b = Buffer.alloc(1);")).diagnostics,
+    ).toBe("");
+    const bad = await check('import { join } from "node:path";\njoin(123);');
+    expect(bad.errors).toBe(1);
+    expect(bad.diagnostics).toContain("scratch.ts(2,6): error TS2345");
+  });
+
+  test("keeps installed project declarations when only Node types are missing", async () => {
+    await Bun.write(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { types: ["bun"] } }),
+    );
+    await Bun.write(
+      join(dir, "node_modules/@types/bun/index.d.ts"),
+      'declare module "bun" { export const projectOnly: number; }',
+    );
+    const result = await checkCode({
+      path: join(dir, "scratch.ts"),
+      content:
+        'import { projectOnly } from "bun"; import { join } from "node:path"; const n: number = projectOnly; join("a", "b");',
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(result.diagnostics).toBe("");
+  });
+
+  test("prefers an installed Node declaration even when the checker does not load it automatically", async () => {
+    await Bun.write(join(dir, "tsconfig.json"), "{}");
+    await Bun.write(
+      join(dir, "node_modules/@types/node/index.d.ts"),
+      'declare module "node:fs" { export const readFileSync: number; }',
+    );
+    const result = await checkCode({
+      path: join(dir, "scratch.ts"),
+      content: 'import { readFileSync } from "node:fs"; const n: number = readFileSync;',
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(result.diagnostics).toBe("");
+  });
+
+  test("supplies missing bun and node types requested by a project", async () => {
+    await Bun.write(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { types: ["bun", "node"] } }),
+    );
+    const result = await checkCode({
+      path: join(dir, "scratch.ts"),
+      content:
+        'import { file } from "bun"; import { readFileSync } from "node:fs"; file(readFileSync("name", "utf8"));',
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(result.diagnostics).toBe("");
+  });
+
   test("rejects unsupported files and Markdown without JS/TS fences", async () => {
     await expect(
       checkCode({ path: join(dir, "plain.txt"), content: "hi", local: true, cursorOffset: 0 }),

@@ -231,7 +231,12 @@ try {
     [
       "```ts",
       'import { test, expect } from "bun:test";',
-      'test("sum", () => { expect(1 + 1).toBe(2); });',
+      'import { Database } from "bun:sqlite";',
+      'import { readFileSync } from "node:fs";',
+      'import { join } from "path";',
+      'const db = new Database(":memory:");',
+      'const data: Buffer = readFileSync(join(process.cwd(), "data"));',
+      'test("version", () => { expect(Bun.version).toBeString(); });',
       "```",
     ].join("\n"),
   );
@@ -242,7 +247,7 @@ try {
     await wait(() => document.body.textContent.includes('check passed'));
     return true;
   `);
-  checks.push("Cmd+Shift+K checks a Markdown bun:test fence outside a project");
+  checks.push("Cmd+Shift+K checks Bun and Node built-ins in Markdown outside a project");
   await open("scratch.ts");
   assert.equal(await evaluate("return editor.path();"), scratch);
   checks.push("panqe -o ./package.json opens and saves outside the workspace without moving it");

@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import type { ElectrobunConfig } from "electrobun";
 import { THEME_IDS } from "./src/shared/themes";
 
@@ -78,9 +79,16 @@ export default {
       "src/mainview/index.css": `${view}/index.css`,
       // The `panqe` command: run as is by the bundled Bun (src/bun/cli-server.ts writes its shim).
       "src/cli/panqe.ts": "cli/panqe.ts",
-      // Fallback declarations for bun check, including expectTypeOf's dependencies.
-      "node_modules/bun-types/test.d.ts": "node_modules/bun-types/test.d.ts",
-      "node_modules/bun-types/vendor/expect-type": "node_modules/bun-types/vendor/expect-type",
+      // Keep package-relative references intact, without shipping Bun's documentation.
+      "node_modules/@types/bun": "node_modules/@types/bun",
+      "node_modules/@types/node": "node_modules/@types/node",
+      "node_modules/undici-types": "node_modules/undici-types",
+      "node_modules/bun-types/vendor": "node_modules/bun-types/vendor",
+      ...Object.fromEntries(
+        readdirSync(new URL("./node_modules/bun-types", import.meta.url))
+          .filter((name) => name.endsWith(".d.ts") || name === "package.json")
+          .map((name) => [`node_modules/bun-types/${name}`, `node_modules/bun-types/${name}`]),
+      ),
       // TypeScript 7's native compiler, run as the editor's language server (src/bun/lsp.ts), and its lib .d.ts files.
       "node_modules/@typescript/typescript-darwin-arm64/lib": "typescript",
       "assets/fonts/OFL.txt": `${view}/fonts/OFL.txt`,

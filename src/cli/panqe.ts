@@ -35,9 +35,8 @@ export const USAGE = `usage: panqe [-p <provider>] [-o <file> | -t]
        panqe [-p <provider>] <command>
 
 options:
-  -o, --open <file>       open <file> in panqe, creating it if missing. Paths are
-                          relative to the workspace; ./ and absolute paths must be
-                          inside the local workspace.
+  -o, --open <file>       open or create a workspace file. Use ./, ../, ~/ or an
+                          absolute path to open a local file anywhere.
   -t, --tasks             open panqe in the tasks view
   -p, --provider <name>   switch the current workspace: local, r2 or gdrive
   -h, --help              show this help

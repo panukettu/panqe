@@ -254,6 +254,7 @@ type PaletteProps = {
   files: string[];
   loading: boolean;
   currentName?: string;
+  activeWorkspaceFile?: string;
   dirtyNames: ReadonlySet<string>;
   commands: readonly PaletteCommand[];
   symbols: readonly DocumentSymbol[];
@@ -295,6 +296,7 @@ export function Palette({
   files,
   loading,
   currentName,
+  activeWorkspaceFile,
   dirtyNames,
   commands,
   symbols,
@@ -704,7 +706,7 @@ export function Palette({
             <ul {...nav.listProps} aria-label={scopeLabel}>
               {mode === "files" &&
                 fileItems.map((item, index) => {
-                  const current = !item.create && item.name === currentName;
+                  const current = !item.create && item.name === activeWorkspaceFile;
                   const dirty = !item.create && dirtyNames.has(item.name);
                   return (
                     <li

@@ -332,7 +332,9 @@ export type MenuAction =
 /** A `panqe` command the window carries out (see src/cli/panqe.ts). */
 export type CliAction =
   | { action: "workspace"; kind: Workspace; provider?: CloudProvider }
-  | { action: "open"; kind: Workspace; provider?: CloudProvider; relativePath: string }
+  /** Workspace-relative name or an absolute local path supplied by the CLI. */
+  | { action: "open"; kind: Workspace; provider?: CloudProvider; path: string }
+  | { action: "config"; kind: "settings" | "keybindings" | "snips"; path: string }
   | { action: "tasks"; kind: Workspace; provider?: CloudProvider }
   /** Save these files if they have unsaved edits (before the command changes them). */
   | { action: "flush"; paths: string[] };
@@ -374,6 +376,8 @@ export type AppRPC = {
           filename?: string;
           /** Optional workspace-relative path (e.g. `tasks/sprint-a/do-task-a/do-task-a.md`). */
           relativePath?: string;
+          /** Absolute path requested via panqe -o. */
+          localPath?: string;
           provider?: CloudProvider;
         };
         response: Opened;

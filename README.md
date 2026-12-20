@@ -137,6 +137,7 @@ The stable app installs `~/.local/bin/panqe` at launch: a small shell script tha
 ```sh
 panqe                    # open panqe (or bring it to the front)
 panqe -o notes/today.md  # open a file, creating it if missing (like `nvim foo.txt`)
+panqe -o ./package.json  # open package.json in the current directory
 panqe -t                 # open the tasks view
 panqe -p r2              # switch the workspace: local, r2 or gdrive (gcloud works too)
 panqe ls [dir]           # list the workspace (folders first, with a trailing /)
@@ -147,7 +148,7 @@ panqe tasks rm <index>   # remove the task numbered by `tasks ls`
 ```
 
 - **Workspace:** without `-p`, commands use the window's current workspace. With `-p`, `ls`/`rm`/`mkdir`/`tasks` use that provider for that one command only; `-o`/`-t` and a bare `-p` also switch the window.
-- **Paths:** paths are relative to the workspace root. A path starting with `./`, `../` or `~`, or an absolute path, is a filesystem path. It must be inside the local workspace, and it picks the local workspace.
+- **Paths** are relative to the workspace root by default. With `-o`, use `./`, `../`, `~/` or an absolute path to open or create a local file anywhere. This switches the window to local and leaves the workspace root unchanged. The `ls`, `mkdir` and `rm` commands still require paths inside the workspace.
 - **Exit codes:** `2` for a usage error, `1` for any other failure.
 
 ## TypeScript language server

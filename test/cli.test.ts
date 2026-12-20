@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cliPath } from "../src/bun/cli-path";
+import { openDoc } from "../src/bun/store";
 import { parseArgs, send, UsageError, type CliRequest } from "../src/cli/panqe";
 import {
   cliShim,
@@ -123,6 +125,63 @@ describe("command line plumbing", () => {
   });
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  test("-o resolves filesystem paths outside the workspace even when a cloud is active", async () => {
+    const root = join(dir, ".panqe");
+    const cwd = join(dir, "project");
+    const cloud = { kind: "cloud", provider: "r2" } as const;
+    const open = (path: string) => cliPath({ cmd: "open", cwd, path }, cloud, root, dir);
+    const file = join(cwd, "package.json");
+    await mkdir(cwd);
+    await writeFile(file, "existing");
+    for (const path of [
+      "./package.json",
+      "../project/package.json",
+      "~/project/package.json",
+      file,
+    ]) {
+      const resolved = open(path);
+      expect(resolved.target).toEqual({ kind: "local" });
+      expect(resolved.localPath).toBe(file);
+      expect((await openDoc(resolved.localPath!)).content).toBe("existing");
+    }
+    const hidden = open("./.config/a file.txt").localPath!;
+    expect((await openDoc(hidden)).path).toBe(join(cwd, ".config/a file.txt"));
+    expect(await readFile(hidden, "utf8")).toBe("");
+    expect(open("notes/a.md")).toEqual({ target: cloud, rel: "notes/a.md" });
+    expect(() =>
+      cliPath({ cmd: "open", cwd, path: file, provider: "r2" }, cloud, root, dir),
+    ).toThrow("you asked for r2");
+    expect(() => open("./newdir/")).toThrow("trailing slash");
+    await symlink("missing", join(cwd, "dangling"));
+    await expect(openDoc(join(cwd, "dangling"))).rejects.toThrow("broken symlink");
+    await expect(openDoc(cwd)).rejects.toThrow("is a folder");
+    await expect(openDoc("/dev/null")).rejects.toThrow("regular file");
+  });
+
+  test("only explicit opens can cross the workspace boundary", async () => {
+    const root = join(dir, "workspace");
+    const local = { kind: "local" } as const;
+    await mkdir(root);
+    await symlink(dir, join(root, "link"));
+    const request = { cwd: dir, path: "./outside.txt" };
+    for (const cmd of ["ls", "mkdir", "rm"] as const) {
+      expect(() => cliPath({ cmd, ...request, recursive: false }, local, root, dir)).toThrow(
+        "outside",
+      );
+      expect(() =>
+        cliPath({ cmd, cwd: dir, path: "link/file", recursive: false }, local, root, dir),
+      ).toThrow("symlink");
+    }
+    expect(() => cliPath({ cmd: "open", cwd: dir, path: "link/file" }, local, root, dir)).toThrow(
+      "symlink",
+    );
+    const alias = join(dir, "alias");
+    await symlink(root, alias);
+    expect(cliPath({ cmd: "open", cwd: root, path: "./file" }, local, alias, dir).localPath).toBe(
+      join(alias, "file"),
+    );
   });
 
   test("socket path falls back to /tmp when too long for macOS", () => {

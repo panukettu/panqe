@@ -21,6 +21,7 @@ import { formatStats } from "../shared/templates";
 import { formatTimeAgo } from "../shared/time";
 import {
   addSubtaskInMarkdown,
+  isValidRelativePath,
   naturalCompare,
   parseTaskSubtasks,
   taskEdit,
@@ -109,10 +110,18 @@ const applyAppearance = (settings: Settings) => {
 
 const isConfigKind = isConfigDocKind;
 
-/** `path` relative to the workspace `root` (its file name when outside it). */
-const relativeToRoot = (path: string, root: string | undefined): string => {
+/** Keep a CLI file's full path if the workspace can't address it by relative name. */
+const scratchFilePath = (path: string, root: string | undefined): string => {
   const prefix = root ? `${root.replace(/\/+$/, "")}/` : undefined;
-  return prefix && path.startsWith(prefix) ? path.slice(prefix.length) : fileName(path);
+  if (!prefix || !path.startsWith(prefix)) return path;
+  const rel = path.slice(prefix.length);
+  return isCloudPath(path) || (isValidRelativePath(rel) && rel === rel.trim()) ? rel : path;
+};
+
+const workspaceFileName = (path: string | undefined, root: string | undefined) => {
+  if (path && root && path === `${root.replace(/\/+$/, "")}/${fileName(path)}`)
+    return fileName(path);
+  return undefined;
 };
 
 const snipsSourceForPath = (path?: string): SnipsLayerSource =>
@@ -307,7 +316,7 @@ function App() {
         next: DocKind;
         filename?: string;
         provider?: CloudProvider;
-        relativePath?: string;
+        path?: string;
         snipsSource?: SnipsLayerSource;
       }
     | undefined
@@ -419,7 +428,7 @@ function App() {
   const taskContextRef = useRef<ReturnType<typeof parseTaskContext>>(undefined);
   const sidebarListRef = useRef<TaskList | undefined>(undefined);
   const lastTaskRelPathRef = useRef(new Map<string, string>());
-  /** Per workspace, the last non-task file shown: workspace-relative (it may be in a folder). */
+  /** Per workspace, the last non-task file shown, absolute for external files. */
   const lastScratchFileRef = useRef(new Map<string, string>());
   const [outputHeight, setOutputHeight] = useState<number>();
   const runs = useRuns();
@@ -577,11 +586,14 @@ function App() {
   };
 
   const retainDocuments = () => {
-    // Only pin the shown file and each workspace's active file; `saver.retain`
-    // automatically preserves any dirty or in-flight config/other documents.
-    const paths = [shownPath.current, ...Object.values(lastPath.current)].filter(
-      (path): path is string => path !== undefined,
-    );
+    // Also retain the CLI file while viewing tasks so the backend can reopen it.
+    const localScratch = lastScratchFileRef.current.get("local");
+    // The saver also preserves dirty documents and pending saves.
+    const paths = [
+      shownPath.current,
+      ...Object.values(lastPath.current),
+      localScratch?.startsWith("/") ? localScratch : undefined,
+    ].filter((path): path is string => path !== undefined);
     const retained = saver.retain(paths);
     const kept = new Set(retained);
     for (const path of lastFenceIndexRef.current.keys()) {
@@ -782,7 +794,6 @@ function App() {
     }
     saver.track(doc.path, editor.current.source());
     if (previewOpenRef.current) setPreviewDocument((n) => n + 1);
-    retainDocuments();
     if (doc.kind === "local" || doc.kind === "cloud") {
       const wsProvider = doc.kind === "cloud" ? nextProvider : undefined;
       const resolvedRoot = nextRoot ?? workspaceRootRef.current;
@@ -839,7 +850,7 @@ function App() {
         }
       } else {
         const openedName = fileName(doc.path);
-        const openedRel = relativeToRoot(doc.path, resolvedRoot);
+        const openedRel = scratchFilePath(doc.path, resolvedRoot);
         lastScratchFileRef.current.set(wsKey, openedRel);
         // The explorer lists the workspace root only.
         setExplorerFiles((prev) =>
@@ -866,6 +877,7 @@ function App() {
         }
       }
     }
+    retainDocuments();
   };
 
   const dismissPalette = () => {
@@ -886,12 +898,12 @@ function App() {
     next: DocKind,
     filename?: string,
     provider?: CloudProvider,
-    relativePath?: string,
+    path?: string,
     snipsSource?: SnipsLayerSource,
   ): Promise<void> => {
     if (closingRef.current || hidingRef.current) return switchPending.current;
     if (switching.current) {
-      queuedSwitchRef.current = { next, filename, provider, relativePath, snipsSource };
+      queuedSwitchRef.current = { next, filename, provider, path, snipsSource };
       return new Promise<void>((resolve) => {
         queuedSwitchWaitersRef.current.push(resolve);
       });
@@ -921,11 +933,9 @@ function App() {
           return;
         }
         const previous = isConfigKind(next) ? undefined : lastPath.current[next];
-        const keep = relativePath
+        const keep = path
           ? next === "cloud" &&
-            saver
-              .dirtyPaths()
-              .some((path) => isCloudPath(path) && path.endsWith(`/${relativePath}`))
+            saver.dirtyPaths().some((dirty) => isCloudPath(dirty) && dirty.endsWith(`/${path}`))
           : filename
             ? next === "cloud" &&
               saver.dirtyPaths().some((path) => isCloudPath(path) && fileName(path) === filename)
@@ -935,7 +945,7 @@ function App() {
             kind: next,
             keep,
             ...(filename && { filename }),
-            ...(relativePath && { relativePath }),
+            ...(path && (path.startsWith("/") ? { localPath: path } : { relativePath: path })),
             ...(provider && { provider }),
           }),
         );
@@ -966,7 +976,7 @@ function App() {
         queued.next,
         queued.filename,
         queued.provider,
-        queued.relativePath,
+        queued.path,
         queued.snipsSource,
       ).finally(() => {
         for (const done of waiters) done();
@@ -1065,7 +1075,10 @@ function App() {
             doc.kind,
             doc.kind === "cloud" ? cloudProviderFromPath(doc.path) : undefined,
           );
-          lastScratchFileRef.current.set(wsKey, relativeToRoot(doc.path, workspaceRootRef.current));
+          lastScratchFileRef.current.set(
+            wsKey,
+            scratchFilePath(doc.path, workspaceRootRef.current),
+          );
         }
         if (taskSidebarOpenRef.current && sidebarTabRef.current === "files") {
           void refreshExplorerFiles();
@@ -1162,7 +1175,7 @@ function App() {
       explorerLoadedKeyRef.current === workspaceCacheKey(target, provider, workspaceRootRef.current)
         ? explorerFilesRef.current
         : await refreshExplorerFiles(target, provider);
-    const current = shownPath.current ? fileName(shownPath.current) : undefined;
+    const current = workspaceFileName(shownPath.current, workspaceRootRef.current);
     const index = current ? files.indexOf(current) : -1;
     const next = index === -1 ? files[0] : files[index + step];
     if (next && next !== current) openWorkspaceFile(next);
@@ -1278,6 +1291,13 @@ function App() {
     errorRef.current = undefined;
     // Let a failed switch's setError render before reading errorRef.
     const settled = () => new Promise((done) => setTimeout(done, 0));
+    if (action.action === "config") {
+      await switchTo(action.kind);
+      await settled();
+      return kindRef.current === action.kind && shownPath.current === action.path
+        ? {}
+        : { error: errorRef.current ?? `couldn't open ${action.path}.` };
+    }
     const provider = action.kind === "cloud" ? action.provider : undefined;
     const inWorkspace = () =>
       !isConfigKind(kindRef.current) &&
@@ -1297,12 +1317,12 @@ function App() {
       return { error };
     };
     if (action.action === "open") {
-      await switchTo(action.kind, undefined, provider, action.relativePath);
+      await switchTo(action.kind, undefined, provider, action.path);
       await settled();
-      const opened = fullPathForRel(action.relativePath);
+      const opened = action.path.startsWith("/") ? action.path : fullPathForRel(action.path);
       return inWorkspace() && opened && shownPath.current === opened
         ? {}
-        : failed(`couldn't open ${action.relativePath}.`);
+        : failed(`couldn't open ${action.path}.`);
     }
     if (!inWorkspace()) {
       await switchTo(action.kind, undefined, provider);
@@ -1335,7 +1355,10 @@ function App() {
       const lastTask = lastTaskRelPathRef.current.get(wsKey);
       if (lastTask && removed(`${root}/${lastTask}`)) lastTaskRelPathRef.current.delete(wsKey);
       const lastScratch = lastScratchFileRef.current.get(wsKey);
-      if (lastScratch && removed(`${root}/${lastScratch}`))
+      if (
+        lastScratch &&
+        removed(lastScratch.startsWith("/") ? lastScratch : `${root}/${lastScratch}`)
+      )
         lastScratchFileRef.current.delete(wsKey);
     }
     for (const { path, content } of change.updated ?? []) {
@@ -2535,10 +2558,9 @@ function App() {
       )
         .then(({ files }) => {
           if (seq !== paletteFilesSeqRef.current) return;
-          const shownIsTask = !!parseTaskContext(shownPath.current, workspaceRootRef.current);
           const currentName =
-            kindRef.current === target && shownPath.current && !shownIsTask
-              ? fileName(shownPath.current)
+            kindRef.current === target
+              ? workspaceFileName(shownPath.current, workspaceRootRef.current)
               : undefined;
           const merged =
             currentName && !files.includes(currentName) ? [currentName, ...files] : files;
@@ -3928,8 +3950,8 @@ function App() {
       : {}),
   } as CSSProperties;
 
-  const currentDocName =
-    kind === workspace && shownFilePath && !taskContext ? fileName(shownFilePath) : undefined;
+  const activeWorkspaceFile =
+    kind === workspace ? workspaceFileName(shownFilePath, workspaceRoot) : undefined;
   const settingsShortcut = kbBadge("settings.open");
 
   const headerMode = inConfig && activeConfigPath ? "config" : undefined;
@@ -4024,7 +4046,7 @@ function App() {
           cloudProvider={cloudProvider}
           files={explorerFiles}
           filesLoading={explorerLoading}
-          activeFileName={currentDocName}
+          activeFileName={activeWorkspaceFile}
           activeConfigName={inConfig && shownFilePath ? fileName(shownFilePath) : undefined}
           dirtyFileNames={dirtyNames}
           exitShortcut={kbBadge("file.close")}
@@ -4277,7 +4299,12 @@ function App() {
           cloudProvider={cloudProvider}
           files={paletteFiles}
           loading={paletteLoading}
-          currentName={currentDocName}
+          currentName={
+            kind === workspace && shownFilePath && !taskContext
+              ? fileName(shownFilePath)
+              : undefined
+          }
+          activeWorkspaceFile={activeWorkspaceFile}
           dirtyNames={dirtyNames}
           commands={paletteCommands}
           symbols={symbols}

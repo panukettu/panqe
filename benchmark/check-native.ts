@@ -1,8 +1,9 @@
 import { mkdir, unlink, rmdir, readFile, writeFile } from "node:fs/promises";
 import { writeFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { strict as assert } from "node:assert";
 import Electrobun, { BrowserView, BrowserWindow, Updater, Utils } from "electrobun/main";
+import { cliSocketPath } from "../src/bun/cli-server";
 import { dialogs } from "../src/bun/dialogs";
 import { cls, sel, send } from "../src/bun/objc";
 import { THEME_IDS } from "../src/shared/themes";
@@ -25,6 +26,7 @@ await Bun.write(
   JSON.stringify({
     "window.toggle": "Shift+Ctrl+Opt+Cmd+F17",
     "app.checkUpdates": "Cmd+Shift+U",
+    "file.rename": "Cmd+Shift+R",
   }),
 );
 await Bun.write(scratch, initial);
@@ -148,6 +150,71 @@ try {
   );
   await waitUntil(() => readFileSync(scratch, "utf8") === initial);
   checks.push("Cmd+S saves through the actual editor keybinding and RPC");
+  // Exercise the socket, webview switch, and actual save against a file outside the workspace.
+  const cwd = Utils.paths.userData;
+  const socket = cliSocketPath(
+    cwd,
+    process.getuid?.() ?? 0,
+    (await Updater.getLocalInfo()).channel,
+  );
+  const script = join(dirname(process.execPath), "../Resources/app/cli/panqe.ts");
+  const open = async (path: string) => {
+    const cli = Bun.spawn([process.execPath, script, "-o", path], {
+      cwd,
+      env: { ...process.env, PANQE_SOCKET: socket, PANQE_APP: "" },
+      stderr: "pipe",
+    });
+    assert.equal(await cli.exited, 0, await new Response(cli.stderr).text());
+  };
+  const external = join(cwd, "package.json");
+  await writeFile(external, "{}");
+  await open("./package.json");
+  assert.equal(await evaluate("return editor.path();"), external);
+  assert.equal(await evaluate("return editor.getValue();"), "{}");
+  await evaluate(`
+    editor.setValue('{"edited":true}');
+    editor.focus();
+    editor.key({ key: 's', code: 'KeyS', keyCode: 83, metaKey: true });
+    return true;
+  `);
+  await waitUntil(() => readFileSync(external, "utf8") === '{"edited":true}');
+  assert.equal(await Bun.file(join(output, "package.json")).exists(), false);
+  await evaluate(`
+    document.querySelector('.cog').click();
+    await wait(() => editor.path().endsWith('/settings.json'));
+    document.querySelector('.cog').click();
+    await wait(() => editor.path() === ${JSON.stringify(external)});
+    return true;
+  `);
+  await open("tasks/example/example.md");
+  assert.equal(
+    await evaluate(`
+    editor.focus();
+    editor.key({ key: 'w', code: 'KeyW', keyCode: 87, metaKey: true });
+    await wait(() => editor.path() === ${JSON.stringify(external)});
+    return editor.getValue();
+  `),
+    '{"edited":true}',
+  );
+  assert.equal(
+    await evaluate(`
+    editor.focus();
+    editor.key({ key: 'R', code: 'KeyR', keyCode: 82, metaKey: true, shiftKey: true });
+    await wait(() => document.activeElement?.matches('input.palette-input'));
+    const name = document.activeElement.value;
+    editor.key({ key: 'Escape', code: 'Escape', keyCode: 27 });
+    return name;
+  `),
+    "package.json",
+  );
+  await open("./settings.json");
+  assert.equal(
+    await evaluate("return document.querySelector('.config-label')?.textContent;"),
+    "config",
+  );
+  await open("scratch.ts");
+  assert.equal(await evaluate("return editor.path();"), scratch);
+  checks.push("panqe -o ./package.json opens and saves outside the workspace without moving it");
   // style-mod keeps mounted styles for the life of the page. Revisiting
   // a theme should reuse its rules, even after previewing several others.
   const themeSizes = await evaluate(`

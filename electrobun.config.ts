@@ -54,7 +54,7 @@ export default {
   app: {
     name: appCheck ? "panqe-check" : "panqe",
     identifier: appCheck ? `dev.pk.panqe.check.${checkId}` : "dev.pk.panqe",
-    version: "0.10.1",
+    version: "0.10.2",
   },
   build: {
     mainProcess: "bun",

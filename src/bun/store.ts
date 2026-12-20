@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isValidFilename } from "../shared/cloud";
 import defaults from "../shared/default-settings.json";
@@ -588,17 +588,38 @@ export const listLocalFiles = async (workingDirectory: string, home: string): Pr
   return files.map((f) => f.name);
 };
 
-/** Create the local scratch file (and its folder) when missing, then read it. */
+/** Missing files may be created. Reject directories, devices and broken links before switching. */
+export const localFileInfo = async (path: string) => {
+  const info = await stat(path).catch(async (error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    const entry = await lstat(path).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+      return undefined;
+    });
+    if (entry?.isSymbolicLink()) throw new Error(`${path} is a broken symlink.`);
+    return entry;
+  });
+  if (info?.isDirectory()) throw new Error(`${path} is a folder.`);
+  if (info && !info.isFile()) throw new Error(`${path} isn't a regular file.`);
+  return info;
+};
+
+/** Open a local file, creating missing parents and files without overwriting existing data. */
 export const openDoc = async (path: string): Promise<Doc> => {
-  await mkdir(dirname(path), { recursive: true });
-  const file = Bun.file(path);
-  if (!(await file.exists())) await Bun.write(path, "");
-  const [content, lastModifiedMs] = await Promise.all([file.text(), fileMtimeMs(path)]);
+  let info = await localFileInfo(path);
+  if (!info) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "", { flag: "wx" }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "EEXIST") throw err;
+    });
+    info = await localFileInfo(path);
+    if (!info) throw new Error(`${path} disappeared while opening it.`);
+  }
   return {
     kind: "local",
     path,
-    content,
-    ...(lastModifiedMs !== undefined && { lastModifiedMs }),
+    content: await Bun.file(path).text(),
+    lastModifiedMs: info.mtimeMs,
   };
 };
 

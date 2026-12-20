@@ -1,6 +1,5 @@
-import { realpathSync } from "node:fs";
 import { rename, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import Electrobun, {
   ApplicationMenu,
   BrowserView,
@@ -15,7 +14,6 @@ import {
   cloudLabel,
   cloudPath,
   cloudProviderFromPath,
-  cloudShortLabel,
   fileName,
   isCloudPath,
 } from "../shared/cloud";
@@ -58,6 +56,7 @@ import type {
 } from "../shared/types";
 import type { CliProvider, CliRequest, CliResponse } from "../cli/panqe";
 import { checkCode } from "./checker";
+import { cliPath, realPath, targetLabel, type CliTarget } from "./cli-path";
 import { cliShim, cliSocketPath, installCliShim, startCliServer } from "./cli-server";
 import { createLanguageServer, findTsServer } from "./lsp";
 import { dialogs } from "./dialogs";
@@ -92,6 +91,7 @@ import {
   listLocalDir,
   listLocalFiles,
   listLocalTasks,
+  localFileInfo,
   localRelativePath,
   makeLocalDir,
   openDoc,
@@ -134,6 +134,8 @@ let snipsCloudLoaded = false;
 let snipsRefreshSeq = 0;
 let current: Pick<Doc, "path" | "kind"> | undefined;
 const openedDocuments = new Map<string, Pick<Doc, "path" | "kind">>();
+// Only the CLI can introduce an absolute local path. Keep simultaneous opens independent.
+const pendingLocalOpens = new Set<{ localPath?: string }>();
 /** Path of each workspace's file last opened in this session. */
 const last: Partial<Record<Workspace, string>> = {};
 /** Configured default file path last seen per workspace, to detect settings edits. */
@@ -1282,7 +1284,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         setTitle();
         return { doc: renamed };
       },
-      open: async ({ kind, keep, filename, relativePath, provider }) => {
+      open: async ({ kind, keep, filename, relativePath, localPath, provider }) => {
         webviewReady = true;
         markWebviewReady();
         const now = await loadState();
@@ -1320,14 +1322,20 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           const configured = scratchPath(now.settings, home);
           const configuredChanged =
             lastDefault.local !== undefined && lastDefault.local !== configured;
-          const sameDir = last.local !== undefined && last.local.startsWith(`${localRoot}/`);
           let path: string;
           let notice: string | undefined;
-          if (relativePath) {
+          if (localPath) {
+            if (
+              openedDocuments.get(localPath)?.kind !== "local" &&
+              ![...pendingLocalOpens].some((request) => request.localPath === localPath)
+            )
+              throw new Error("This file was not requested by the command line.");
+            path = localPath;
+          } else if (relativePath) {
             path = localRelativePath(now.settings.local.workingDirectory, home, relativePath);
           } else if (filename) {
             path = scratchPath(now.settings, home, filename);
-          } else if (!configuredChanged && last.local && sameDir) {
+          } else if (!configuredChanged && last.local) {
             path = last.local;
           } else if (keep && last.local && last.local !== configured) {
             // Opening a newly named file would hide the old one's unsaved edits.
@@ -1336,7 +1344,6 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           } else {
             path = configured;
           }
-          lastDefault.local = configured;
           opened = {
             ...now,
             doc: await openDoc(path),
@@ -1346,6 +1353,8 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             ...(kb.error && { keybindingsError: kb.error }),
             notice,
           };
+          // A deferred switch must still see the new default once the old file is saved.
+          if (!notice) lastDefault.local = configured;
         }
         current = { path: opened.doc.path, kind: opened.doc.kind };
         openedDocuments.set(current.path, current);
@@ -1799,76 +1808,12 @@ Electrobun.events.on("will-close", (event: CloseEvent) => {
 
 // The `panqe` command line (src/cli/panqe.ts) talks to this process over a unix socket.
 
-type CliTarget = { kind: Workspace; provider?: CloudProvider };
-
 const cliTarget = (provider?: CliProvider): CliTarget =>
   provider === undefined
     ? activeWorkspace
     : provider === "local"
       ? { kind: "local" }
       : { kind: "cloud", provider };
-
-const targetLabel = (target: CliTarget) =>
-  target.kind === "cloud" ? cloudShortLabel(target.provider) : "local";
-
-/** `path` with symlinks resolved (e.g. /tmp -> /private/tmp), also when its tail doesn't exist yet. */
-const realPath = (path: string): string => {
-  try {
-    return realpathSync(path);
-  } catch {
-    const parent = dirname(path);
-    return parent === path ? path : join(realPath(parent), basename(path));
-  }
-};
-
-const outside = (rel: string) => rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
-
-/**
- * A command's path as a workspace-relative one ("" for the root). `~`, `./`,
- * `../` and absolute paths are filesystem paths: they must be inside the local
- * workspace, and pick it unless a cloud provider was asked for. Local paths
- * mustn't lead outside the workspace through symlinks either: `follow: false`
- * (rm) checks only the folders on the way, as the entry itself is what's acted on.
- */
-const cliPath = (
-  input: string,
-  cwd: string,
-  target: CliTarget,
-  explicitProvider: boolean,
-  settings: Settings,
-  follow = true,
-): { rel: string; target: CliTarget } => {
-  let path = input;
-  if (path === "~" || path.startsWith("~/")) path = join(home, path.slice(1));
-  else if (/^\.\.?(\/|$)/.test(path)) path = resolve(cwd, path);
-  const root = resolve(expandHome(settings.local.workingDirectory, home));
-  const realRoot = realPath(root);
-  let rel: string;
-  if (isAbsolute(path)) {
-    if (explicitProvider && target.kind === "cloud") {
-      throw new Error(`${input} is a local path, but you asked for ${targetLabel(target)}.`);
-    }
-    const abs = resolve(path);
-    const real = abs === dirname(abs) ? abs : join(realPath(dirname(abs)), basename(abs));
-    const fromRoot = relative(realRoot, real);
-    if (outside(fromRoot)) throw new Error(`${input} is outside the local workspace (${root}).`);
-    rel = fromRoot.split(sep).join("/");
-    target = { kind: "local" };
-  } else {
-    rel = path.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
-  }
-  // Workspace paths are trimmed elsewhere, so a padded name would name a different entry.
-  if (rel && (!isValidRelativePath(rel) || rel.split("/").some((seg) => seg !== seg.trim()))) {
-    throw new Error(`"${input}" isn't a usable workspace path.`);
-  }
-  if (target.kind === "local" && rel) {
-    const full = join(root, rel);
-    if (outside(relative(realRoot, realPath(follow ? full : dirname(full))))) {
-      throw new Error(`${input} leads outside the local workspace (${root}) through a symlink.`);
-    }
-  }
-  return { rel, target };
-};
 
 /** Full (absolute or virtual /cloud/...) path of a workspace-relative path. */
 const cliFullPath = async (settings: Settings, target: CliTarget, rel: string) => {
@@ -1912,7 +1857,7 @@ const entryIn = async (settings: Settings, target: CliTarget, rel: string) => {
 const handleCli = async (request: CliRequest): Promise<CliResponse> => {
   await webviewReadyNow;
   const { settings } = await loadState();
-  const explicit = request.provider !== undefined;
+  const localRoot = resolve(expandHome(settings.local.workingDirectory, home));
   let target = cliTarget(request.provider);
   /** Show the window and run `action` there; a cloud target must be set up first. */
   const tell = async (action: Parameters<typeof rpc.request.cli>[0]) => {
@@ -1931,28 +1876,57 @@ const handleCli = async (request: CliRequest): Promise<CliResponse> => {
 
   switch (request.cmd) {
     case "show":
-      if (!explicit) showWindow();
+      if (!request.provider) showWindow();
       else await tell({ action: "workspace", ...target });
       return { ok: true };
     case "tasks":
       await tell({ action: "tasks", ...target });
       return { ok: true };
     case "open": {
-      const resolved = cliPath(request.path, request.cwd, target, explicit, settings);
+      const resolved = cliPath(request, target, localRoot, home);
       target = resolved.target;
+      if (target.kind === "local" && (resolved.localPath || resolved.rel)) {
+        const path = resolved.localPath ?? join(localRoot, resolved.rel);
+        await localFileInfo(path);
+        // Use the normal config editors so saves take effect and rename stays disabled.
+        const actual = realPath(path);
+        const configs = {
+          settings: settingsFile,
+          keybindings: keybindingsFile,
+          snips: localSnipsPath(settings.local.workingDirectory, home),
+        };
+        for (const kind of ["settings", "keybindings", "snips"] as const) {
+          if (actual === realPath(configs[kind])) {
+            await tell({ action: "config", kind, path: configs[kind] });
+            return { ok: true };
+          }
+        }
+      }
+      if (resolved.localPath) {
+        pendingLocalOpens.add(resolved);
+        try {
+          await tell({ action: "open", kind: "local", path: resolved.localPath });
+        } finally {
+          pendingLocalOpens.delete(resolved);
+        }
+        return { ok: true };
+      }
       if (!resolved.rel) throw new Error("give a file to open.");
       // Signed out of Google Drive: the window's open starts the sign-in.
       const signedOut =
         target.kind === "cloud" &&
         target.provider === "gdrive" &&
         !(await auth?.connected().catch(() => false));
-      const entry = signedOut ? undefined : await entryIn(settings, target, resolved.rel);
+      const entry =
+        target.kind === "cloud" && !signedOut
+          ? await entryIn(settings, target, resolved.rel)
+          : undefined;
       if (entry?.dir) throw new Error(`${resolved.rel} is a folder.`);
-      await tell({ action: "open", ...target, relativePath: resolved.rel });
+      await tell({ action: "open", ...target, path: resolved.rel });
       return { ok: true };
     }
     case "ls": {
-      const resolved = cliPath(request.path ?? "", request.cwd, target, explicit, settings);
+      const resolved = cliPath(request, target, localRoot, home);
       target = resolved.target;
       if (target.kind === "cloud" && resolved.rel) {
         // Cloud listings of a missing folder (or a file) are just empty.
@@ -1967,7 +1941,7 @@ const handleCli = async (request: CliRequest): Promise<CliResponse> => {
       };
     }
     case "mkdir": {
-      const resolved = cliPath(request.path, request.cwd, target, explicit, settings);
+      const resolved = cliPath(request, target, localRoot, home);
       target = resolved.target;
       if (!resolved.rel) throw new Error("give a folder name.");
       if (target.kind === "local") {
@@ -1990,7 +1964,7 @@ const handleCli = async (request: CliRequest): Promise<CliResponse> => {
       return { ok: true };
     }
     case "rm": {
-      const resolved = cliPath(request.path, request.cwd, target, explicit, settings, false);
+      const resolved = cliPath(request, target, localRoot, home);
       target = resolved.target;
       if (!resolved.rel) throw new Error("refusing to remove the whole workspace.");
       const full = await cliFullPath(settings, target, resolved.rel);

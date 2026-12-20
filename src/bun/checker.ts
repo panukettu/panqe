@@ -63,25 +63,42 @@ const runBunCheck = async (
   await mkdir(dir, { recursive: true });
   const tempName = `.${basename(displayName, extname(displayName))}.panqe-check-${crypto.randomUUID()}.${ext}`;
   const temp = join(dir, tempName);
+  let declarations: string | undefined;
   try {
     await Bun.write(temp, code);
     const args = [bun, "check", "--no-script", "--no-pretty"];
     if (!useProjectConfig) args.push("--lib", "ESNext,DOM");
     if (JS_EXTENSIONS.has(ext)) args.push("--allowJs", "--checkJs");
     args.push(temp);
-    const child = Bun.spawn(args, {
-      cwd: dir,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, NO_COLOR: "1" },
-    });
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    const raw = [stdout, stderr].filter(Boolean).join("\n");
+    const check = async (inputs: string[]) => {
+      const child = Bun.spawn(inputs, {
+        cwd: dir,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, NO_COLOR: "1" },
+      });
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { raw: [stdout, stderr].filter(Boolean).join("\n"), exitCode };
+    };
+    // Prefer the project's declarations. Only supply Bun's test API when it's missing.
+    // A separate input keeps the snippet's imports and diagnostic positions intact.
+    let { raw, exitCode } = await check(args);
+    if (/error TS2307: Cannot find module ['"]bun:test['"]/.test(raw)) {
+      // bun check groups inputs by tsconfig, so reference the bundled types from
+      // the snippet's own folder. Bun's mocks implement Symbol.dispose.
+      const types = Bun.resolveSync("bun-types/test.d.ts", import.meta.dir);
+      declarations = `${temp}.d.ts`;
+      await Bun.write(
+        declarations,
+        `/// <reference lib="esnext.disposable" />\n/// <reference path="${types}" />\n`,
+      );
+      ({ raw, exitCode } = await check([...args, declarations]));
+    }
     const { text, errors } = rewriteDiagnostics(raw, tempName, displayName, lineOffset);
     if (exitCode !== 0 && errors === 0) {
       return {
@@ -93,6 +110,7 @@ const runBunCheck = async (
     return { text, errors, raw };
   } finally {
     await rm(temp, { force: true });
+    if (declarations) await rm(declarations, { force: true });
   }
 };
 

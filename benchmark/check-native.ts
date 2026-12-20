@@ -226,6 +226,23 @@ try {
   assert.ok((await command("ls")).split("\n").includes("cli-test/"));
   await command("rm", "-r", "cli-test");
   assert.ok(!existsSync(join(output, "cli-test")));
+  await writeFile(
+    join(cwd, "scratch.md"),
+    [
+      "```ts",
+      'import { test, expect } from "bun:test";',
+      'test("sum", () => { expect(1 + 1).toBe(2); });',
+      "```",
+    ].join("\n"),
+  );
+  await open("./scratch.md");
+  await evaluate(`
+    editor.focus();
+    editor.key({ key: 'K', code: 'KeyK', keyCode: 75, metaKey: true, shiftKey: true });
+    await wait(() => document.body.textContent.includes('check passed'));
+    return true;
+  `);
+  checks.push("Cmd+Shift+K checks a Markdown bun:test fence outside a project");
   await open("scratch.ts");
   assert.equal(await evaluate("return editor.path();"), scratch);
   checks.push("panqe -o ./package.json opens and saves outside the workspace without moving it");

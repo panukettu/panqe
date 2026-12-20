@@ -78,6 +78,9 @@ export default {
       "src/mainview/index.css": `${view}/index.css`,
       // The `panqe` command: run as is by the bundled Bun (src/bun/cli-server.ts writes its shim).
       "src/cli/panqe.ts": "cli/panqe.ts",
+      // Fallback declarations for bun check, including expectTypeOf's dependencies.
+      "node_modules/bun-types/test.d.ts": "node_modules/bun-types/test.d.ts",
+      "node_modules/bun-types/vendor/expect-type": "node_modules/bun-types/vendor/expect-type",
       // TypeScript 7's native compiler, run as the editor's language server (src/bun/lsp.ts), and its lib .d.ts files.
       "node_modules/@typescript/typescript-darwin-arm64/lib": "typescript",
       "assets/fonts/OFL.txt": `${view}/fonts/OFL.txt`,

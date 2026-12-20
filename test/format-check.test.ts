@@ -213,6 +213,82 @@ describe("checkCode", () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
+  test("checks bun:test in local and cloud Markdown without installed types", async () => {
+    const content = [
+      "```ts",
+      'import { test, expect } from "bun:test";',
+      'test("sum", () => { expect(1 + 1).toBe(2); });',
+      "```",
+      "",
+      "```js",
+      'import { expect } from "bun:test";',
+      "expect(true).notARealMatcher();",
+      "```",
+      "After the fences",
+    ].join("\n");
+    const path = join(dir, "scratch.md");
+    const first = await checkCode({
+      path,
+      content,
+      local: true,
+      cursorOffset: content.indexOf("import"),
+    });
+    expect(first.diagnostics).toBe("");
+    expect(first.ok).toBe(true);
+    const all = await checkCode({ path, content, local: false, cursorOffset: content.length });
+    expect(all.errors).toBe(1);
+    expect(all.diagnostics).toContain("scratch.md(8,14): error TS2339");
+    expect(all.diagnostics).toContain("notARealMatcher");
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  test("keeps project imports, compiler options and unrelated diagnostics with bun:test", async () => {
+    await Bun.write(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { strict: true, types: [] } }),
+    );
+    await Bun.write(join(dir, "helper.ts"), "export const n = 1;");
+    const content = [
+      "```ts",
+      'import { expectTypeOf } from "bun:test";',
+      'import { n } from "./helper";',
+      'import { value } from "unrelated-missing-package";',
+      "expectTypeOf(n).toEqualTypeOf<number>();",
+      "const s: string = null;",
+      "```",
+    ].join("\n");
+    const result = await checkCode({
+      path: join(dir, "scratch.md"),
+      content,
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(result.diagnostics).not.toContain("bun:test");
+    expect(result.diagnostics).toContain("scratch.md(4,23): error TS2307");
+    expect(result.diagnostics).toContain("scratch.md(6,7): error TS2322");
+    expect(result.errors).toBe(2);
+  });
+
+  test("respects existing project declarations for bun:test", async () => {
+    await Bun.write(
+      join(dir, "custom.d.ts"),
+      'declare module "bun:test" { export const test: number; }',
+    );
+    const result = await checkCode({
+      path: join(dir, "scratch.md"),
+      content: [
+        "```ts",
+        '/// <reference path="./custom.d.ts" />',
+        'import { test } from "bun:test";',
+        "const n: number = test;",
+        "```",
+      ].join("\n"),
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(result.diagnostics).toBe("");
+  });
+
   test("rejects unsupported files and Markdown without JS/TS fences", async () => {
     await expect(
       checkCode({ path: join(dir, "plain.txt"), content: "hi", local: true, cursorOffset: 0 }),

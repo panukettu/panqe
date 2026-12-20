@@ -2116,8 +2116,7 @@ body {
   accent-color: var(--accent);
   cursor: pointer;
 }
-.md-inline-code,
-.md-code-line {
+.md-inline-code {
   background: var(--panel);
   font-family: var(--md-code-family);
 }
@@ -2126,18 +2125,64 @@ body {
   text-decoration: underline;
   color: var(--accent);
 }
-.md-run-button {
-  margin-inline-start: 8px;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--success);
-  font: inherit;
-  cursor: pointer;
+/* Let CodeMirror's selection layer show through the entire block. */
+.preview-body .cm-line.md-code-line {
+  padding-inline: 12px;
+  border-inline: 1px solid var(--border);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  font-family: var(--md-code-family);
+  letter-spacing: normal;
 }
-.md-run-button:hover {
-  border-color: var(--success);
+.preview-body .md-code-line.cm-activeLine {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.preview-body .cm-line.md-code-start {
+  border-top: 1px solid var(--border);
+  border-start-start-radius: 6px;
+  border-start-end-radius: 6px;
+  padding-top: 6px;
+}
+.preview-body .cm-line.md-code-end {
+  border-bottom: 1px solid var(--border);
+  border-end-start-radius: 6px;
+  border-end-end-radius: 6px;
+  padding-bottom: 6px;
+}
+.preview-body .cm-line.md-code-header {
+  display: flow-root;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  padding-block: 4px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.preview-body .md-code-header + .md-code-line:not(.md-code-footer) {
+  padding-top: 6px;
+}
+.md-code-language,
+.md-code-plain::before {
+  color: var(--accent);
+  font-weight: 600;
+}
+.md-code-plain::before {
+  content: "text";
+  margin-inline-end: 0.5em;
+}
+.md-code-actions {
+  float: right;
+  display: inline-flex;
+  gap: 4px;
+  margin-inline-start: 8px;
+  font: 450 var(--ui-font-size) / 1.6 var(--font);
+  white-space: nowrap;
+  user-select: none;
+}
+.md-code-actions .md-run-button {
+  color: var(--success);
+}
+.md-code-footer {
+  font-size: 1px;
+  line-height: 2px;
 }
 .preview-body .cm-line.md-row {
   display: grid;

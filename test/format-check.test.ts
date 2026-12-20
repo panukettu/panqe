@@ -324,6 +324,8 @@ describe("checkCode", () => {
     expect(
       (await check("const cwd: string = process.cwd(); const b = Buffer.alloc(1);")).diagnostics,
     ).toBe("");
+    expect((await check("const v = globalThis.Bun.version;")).diagnostics).toBe("");
+    expect((await check("const cwd = globalThis.process.cwd();")).diagnostics).toBe("");
     const bad = await check('import { join } from "node:path";\njoin(123);');
     expect(bad.errors).toBe(1);
     expect(bad.diagnostics).toContain("scratch.ts(2,6): error TS2345");
@@ -363,6 +365,30 @@ describe("checkCode", () => {
     expect(result.diagnostics).toBe("");
   });
 
+  test("bundled Bun works with older project Node types and still checks the snippet", async () => {
+    await Bun.write(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { types: ["node"] } }),
+    );
+    await Bun.write(
+      join(dir, "node_modules/@types/node/index.d.ts"),
+      'declare module "node:fs" { export const readFileSync: number; }',
+    );
+    const result = await checkCode({
+      path: join(dir, "scratch.ts"),
+      content: [
+        'import { expect } from "bun:test";',
+        'import { readFileSync } from "node:fs";',
+        "const n: number = readFileSync;",
+        "expect(n).notARealMatcher();",
+      ].join("\n"),
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(result.errors).toBe(1);
+    expect(result.diagnostics).toContain("scratch.ts(4,11): error TS2339");
+  });
+
   test("supplies missing bun and node types requested by a project", async () => {
     await Bun.write(
       join(dir, "tsconfig.json"),
@@ -372,6 +398,24 @@ describe("checkCode", () => {
       path: join(dir, "scratch.ts"),
       content:
         'import { file } from "bun"; import { readFileSync } from "node:fs"; file(readFileSync("name", "utf8"));',
+      local: true,
+      cursorOffset: 0,
+    });
+    expect(result.diagnostics).toBe("");
+  });
+
+  test("retains inherited project type roots when supplying missing runtime types", async () => {
+    await Bun.write(join(dir, "types/local/index.d.ts"), "declare const projectName: string;");
+    await Bun.write(
+      join(dir, "base.json"),
+      JSON.stringify({
+        compilerOptions: { types: ["local", "node"], typeRoots: ["./types"] },
+      }),
+    );
+    await Bun.write(join(dir, "sub/tsconfig.json"), '{"extends":"../base.json"}');
+    const result = await checkCode({
+      path: join(dir, "sub/docs/scratch.ts"),
+      content: "const label: string = projectName + process.cwd();",
       local: true,
       cursorOffset: 0,
     });

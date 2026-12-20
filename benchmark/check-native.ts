@@ -82,7 +82,7 @@ const evaluate = async (body: string) => {
     let result;
     try { result = { value: await (async () => {
       const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-      const wait = async predicate => { for (let i = 0; i < 200; i++) { if (predicate()) return; await delay(25); } throw new Error('View condition timed out'); };
+      const wait = async predicate => { for (let i = 0; i < 200; i++) { if (predicate()) return; await delay(25); } throw new Error('View condition timed out ' + predicate); };
       await wait(() => window.panqeEditor);
       const view = () => window.panqeEditor.view;
       const editor = {
@@ -248,6 +248,50 @@ try {
     return true;
   `);
   checks.push("Cmd+Shift+K checks Bun and Node built-ins in Markdown outside a project");
+  // Check real preview widgets without replacing the user's clipboard.
+  assert.equal(
+    await evaluate(`
+      const original = editor.getValue();
+      editor.select(original.indexOf("import"));
+      editor.focus();
+      editor.key({ key: 'V', code: 'KeyV', keyCode: 86, metaKey: true, shiftKey: true });
+      await wait(() => document.querySelector('.preview-full .md-code-language'));
+      const header = document.querySelector('.md-code-header');
+      if (header.querySelector('.md-code-language').textContent !== 'ts' ||
+          !header.querySelector('.md-run-button')) throw new Error('Missing TS controls');
+      const copy = async () => {
+        let copied;
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: { writeText: async text => { copied = text; } },
+        });
+        try {
+          document.querySelector('.preview .md-copy-button').click();
+          await wait(() => copied !== undefined);
+          return copied;
+        } finally {
+          delete navigator.clipboard;
+        }
+      };
+      if (await copy() !== original.split('\\n').slice(1, -1).join('\\n'))
+        throw new Error('Incorrect fence contents');
+      document.querySelector('.preview-header .output-button').click();
+      await wait(() => document.querySelector('.preview:not(.preview-full) .md-copy-button'));
+      editor.setValue('~~~sh\\n  echo updated\\n~~~');
+      await wait(() => document.querySelector('.md-code-header')?.textContent.includes('sh'));
+      if (document.querySelector('.md-run-button') || await copy() !== '  echo updated')
+        throw new Error('Stale split preview controls');
+      editor.focus();
+      editor.key({ key: 'z', code: 'KeyZ', keyCode: 90, metaKey: true });
+      await wait(() => document.querySelector('.md-run-button') && editor.getValue() === original);
+      document.querySelector('.preview-header [aria-label="close preview"]').click();
+      await wait(() => !document.querySelector('.preview'));
+      return editor.getValue() === original;
+    `),
+    true,
+  );
+  checks.push(
+    "Full and split Markdown previews copy the current code and offer run only for JS/TS",
+  );
   await open("scratch.ts");
   assert.equal(await evaluate("return editor.path();"), scratch);
   checks.push("panqe -o ./package.json opens and saves outside the workspace without moving it");

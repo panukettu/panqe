@@ -19,6 +19,7 @@ import { checkboxParentChanges } from "../shared/tasks";
 
 export type PreviewActions = {
   openLink: (url: string) => void;
+  copyCode: (code: string) => void;
   runCode: (code: string, ext: string, lang: string) => void;
 };
 
@@ -116,42 +117,55 @@ class ImageWidget extends WidgetType {
   }
 }
 
-/** The code and language of the runnable fence whose info string is at `from`. */
-export function runnableFence(state: EditorState, from: number) {
+/** Resolve on click so edits to the body never leave a stale copy or run target. */
+export function fenceAt(state: EditorState, from: number) {
   const fence = syntaxTree(state).resolve(from, 1).parent;
-  const info = fence?.getChild("CodeInfo");
-  if (fence?.name !== "FencedCode" || !info) return undefined;
-  const language = fenceExtension(state.sliceDoc(info.from, info.to));
-  if (!language) return undefined;
-  // Inside lists and quotes each line is its own CodeText, ending in its newline.
+  if (fence?.name !== "FencedCode" || fence.from !== from) return undefined;
+  const info = fence.getChild("CodeInfo");
+  const language = info ? fenceExtension(state.sliceDoc(info.from, info.to)) : undefined;
+  // CodeText excludes the Markdown prefixes inside lists and quotes.
   const code = fence
     .getChildren("CodeText")
     .map((node) => state.sliceDoc(node.from, node.to))
     .join("");
-  return { code, ext: language.ext, lang: language.lang };
+  return { code, language };
 }
 
-class FenceButton extends WidgetType {
+class FenceActions extends WidgetType {
   constructor(
     readonly from: number,
-    readonly run: PreviewActions["runCode"],
+    readonly runnable: boolean,
+    readonly actions: PreviewActions,
   ) {
     super();
   }
-  eq(other: FenceButton) {
-    return this.from === other.from && this.run === other.run;
+  eq(other: FenceActions) {
+    return (
+      this.from === other.from && this.runnable === other.runnable && this.actions === other.actions
+    );
   }
   toDOM(view: EditorView) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "md-run-button";
-    button.textContent = "▶ run";
-    button.onmousedown = (e) => e.preventDefault();
-    button.onclick = () => {
-      const fence = runnableFence(view.state, this.from);
-      if (fence) this.run(fence.code, fence.ext, fence.lang);
+    const tools = document.createElement("span");
+    tools.className = "md-code-actions";
+    const add = (action: "copy" | "run", label: string) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `output-button md-${action}-button`;
+      button.textContent = label;
+      button.setAttribute("aria-label", `${action} code block`);
+      button.onmousedown = (e) => e.preventDefault();
+      button.onclick = () => {
+        const fence = fenceAt(view.state, this.from);
+        if (!fence) return;
+        if (action === "copy") this.actions.copyCode(fence.code);
+        else if (fence.language)
+          this.actions.runCode(fence.code, fence.language.ext, fence.language.lang);
+      };
+      tools.append(button);
     };
-    return button;
+    add("copy", "copy");
+    if (this.runnable) add("run", "▶ run");
+    return tools;
   }
 }
 
@@ -234,19 +248,54 @@ export function previewDecorations(
         hide(from, to, ref.node.parent?.getChild("Task") ? undefined : bullet);
       } else if (name === "TaskMarker") {
         hide(from, to, new Checkbox(from, state.sliceDoc(from, to) !== "[ ]"));
-      } else if (name === "FencedCode" || name === "CodeBlock") {
+      } else if (
+        name === "CodeBlock" ||
+        (mdx && name === "Paragraph" && /^(import|export)\s/.test(doc.lineAt(from).text))
+      ) {
         lineStyles(from, to, "md-code-line");
+        lineStyle(from, "md-code-start");
+        lineStyle(to, "md-code-end");
+        return false;
+      } else if (name === "FencedCode") {
+        lineStyles(from, to, "md-code-line");
+        // Keep the body in CodeMirror, including any mounted syntax highlighter.
         const node = ref.node;
-        const info = node.getChild("CodeInfo");
-        if (info && fenceExtension(state.sliceDoc(info.from, info.to))) {
-          ranges.push(
-            Decoration.widget({ widget: new FenceButton(from, actions.runCode), side: 1 }).range(
-              info.to,
-            ),
-          );
+        // Hide quote prefixes, preserving indentation and literal > characters in code.
+        for (const quote of node.getChildren("QuoteMark")) {
+          const space = /[ \t]/.test(state.sliceDoc(quote.to, quote.to + 1));
+          hide(quote.from, quote.to + Number(space));
         }
-        // Only fence delimiters are Markdown. The body may contain a mounted language.
-        for (const delimiter of node.getChildren("CodeMark")) hide(delimiter.from, delimiter.to);
+        const info = node.getChild("CodeInfo");
+        const tag = info ? state.sliceDoc(info.from, info.to) : "";
+        const open = node.firstChild!;
+        const last = node.lastChild!;
+        const closed = last.name === "CodeMark" && last.from !== open.from;
+        lineStyle(from, "md-code-start md-code-header");
+        hide(open.from, info?.from ?? open.to);
+        if (!editing(from)) {
+          // A Pandoc class can label the preview without making the fence executable.
+          const attribute = /^\{\.([^\s{}]+)(?:\s+[^{}]*)?\}$/.exec(tag);
+          const label = attribute?.[1] ?? tag.split(/[\s{]/, 1)[0];
+          if (info && label) {
+            const start = info.from + (attribute ? 2 : 0);
+            mark(start, start + label.length, "md-code-language");
+            if (attribute) {
+              hide(info.from, start);
+              hide(info.to - 1, info.to);
+            }
+          } else lineStyle(from, "md-code-plain");
+        }
+        ranges.push(
+          Decoration.widget({
+            widget: new FenceActions(from, !!fenceExtension(tag), actions),
+            side: -1,
+          }).range(from),
+        );
+        if (closed) {
+          hide(last.from, last.to);
+          if (!editing(last.from)) lineStyle(last.from, "md-code-footer");
+        }
+        lineStyle(to, "md-code-end");
         return false;
       } else if (name === "Link" || name === "Autolink" || name === "Image") {
         const node = ref.node;
@@ -309,9 +358,6 @@ export function previewDecorations(
           hide(from, to);
           lineStyle(from, "md-table-separator");
         }
-      } else if (mdx && name === "Paragraph" && /^(import|export)\s/.test(doc.lineAt(from).text)) {
-        lineStyles(from, to, "md-code-line");
-        return false;
       }
     },
   });

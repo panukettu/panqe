@@ -2,19 +2,20 @@ import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { findRunnableFences } from "../shared/fences";
 import { isRunnable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
 import type { CheckResult } from "../shared/types";
+import { findTsServer } from "./lsp";
 
 const JS_EXTENSIONS = new Set(["js", "mjs", "jsx"]);
 
-const hasTsConfig = (startDir: string): boolean => {
+const projectDirectory = (startDir: string): string | undefined => {
   let dir = startDir;
   while (true) {
-    if (existsSync(join(dir, "tsconfig.json"))) return true;
+    if (existsSync(join(dir, "tsconfig.json"))) return dir;
     const parent = dirname(dir);
-    if (parent === dir) return false;
+    if (parent === dir) return undefined;
     dir = parent;
   }
 };
@@ -53,14 +54,18 @@ const isConfigAbort = (raw: string) =>
   /checked 0 files/.test(raw) && /error TS5(?:083|102|108):/.test(raw);
 
 /** Bun's declarations include Node's. A Node-only check shouldn't add Bun globals. */
-const missingRuntime = (raw: string): "bun" | "node" | undefined => {
+const missingRuntime = (raw: string, code: string): "bun" | "node" | undefined => {
+  // TS7017 names globalThis but omits the missing property.
+  const globals = /error TS7017: .*'typeof globalThis'/.test(raw) ? code : "";
   if (
+    /\bglobalThis\.Bun\b/.test(globals) ||
     /error TS2307: Cannot find module ['"]bun(?::[^'"]+)?['"]/.test(raw) ||
     /error TS(?:2868|2304|2503): Cannot find (?:name|namespace) 'Bun'/.test(raw) ||
     /error TS2339: Property .* does not exist on type 'ImportMeta'/.test(raw)
   )
     return "bun";
   if (
+    /\bglobalThis\.(?:process|Buffer|global|setImmediate|clearImmediate)\b/.test(globals) ||
     /error TS2591:/.test(raw) ||
     /error TS2503: Cannot find namespace 'NodeJS'/.test(raw) ||
     /error TS2304: Cannot find name '(?:__dirname|__filename|global|setImmediate|clearImmediate)'/.test(
@@ -83,6 +88,18 @@ const runtimeTypeRoots = (dir: string) => {
   }
   roots.push(dirname(dirname(Bun.resolveSync("@types/node/index.d.ts", import.meta.dir))));
   return roots;
+};
+
+/** Let TypeScript resolve inherited roots relative to the config that defines them. */
+const projectTypeRoots = async (dir: string): Promise<string[]> => {
+  const project = projectDirectory(dir);
+  const tsc = findTsServer(process.execPath, resolve(import.meta.dir, "../.."));
+  if (!project || !tsc) return [];
+  const child = Bun.spawn([tsc, "--showConfig"], { cwd: project, stderr: "ignore" });
+  const output = await new Response(child.stdout).text();
+  if (await child.exited) return [];
+  const config = JSON.parse(output) as { compilerOptions?: { typeRoots?: string[] } };
+  return (config.compilerOptions?.typeRoots ?? []).map((path) => resolve(project, path));
 };
 
 const runBunCheck = async (
@@ -123,17 +140,21 @@ const runBunCheck = async (
     let { raw, exitCode } = await check(args);
     // A missing compilerOptions.types entry stops the check before it reaches the snippet.
     if (/error TS2688: Cannot find type definition file for '(?:bun|node)'/.test(raw)) {
-      args.push("--typeRoots", runtimeTypeRoots(dir).join(","));
+      const roots = [...(await projectTypeRoots(dir)), ...runtimeTypeRoots(dir)];
+      args.push("--typeRoots", roots.join(","), "--skipLibCheck");
       ({ raw, exitCode } = await check(args));
     }
-    const runtime = missingRuntime(raw);
+    const runtime = missingRuntime(raw, code);
     if (runtime) {
       // bun check groups inputs by tsconfig. A sibling declaration keeps the
       // original project's imports, compiler options and diagnostic positions.
-      const types = runtimeTypeRoots(dir)
-        .map((root) => join(root, runtime, "index.d.ts"))
-        .find((path) => existsSync(path));
-      if (!types) throw new Error(`Missing bundled @types/${runtime} declarations.`);
+      const roots = runtimeTypeRoots(dir);
+      const root = roots.find((root) => existsSync(join(root, runtime, "index.d.ts")));
+      if (!root) throw new Error(`Missing bundled @types/${runtime} declarations.`);
+      // Bundled Bun may target newer Node declarations than the project. Check
+      // the snippet against the types, without checking those libraries against each other.
+      if (root === roots.at(-1) && !args.includes("--skipLibCheck")) args.push("--skipLibCheck");
+      const types = join(root, runtime, "index.d.ts");
       declarations = `${temp}.d.ts`;
       await Bun.write(declarations, `/// <reference path="${types}" />\n`);
       ({ raw, exitCode } = await check([...args, declarations]));
@@ -163,7 +184,7 @@ const checkSnippet = async (
   lineOffset = 0,
 ): Promise<{ text: string; errors: number }> => {
   const tempDir = join(tmpdir(), "panqe-check");
-  const useProjectConfig = local && hasTsConfig(baseDir);
+  const useProjectConfig = local && !!projectDirectory(baseDir);
   const first = await runBunCheck(
     bun,
     displayName,

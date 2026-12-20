@@ -6,18 +6,18 @@ import {
   checkboxChange,
   externalMarkdownUrl,
   previewDecorations,
-  runnableFence,
+  fenceAt,
   withCheckboxParents,
 } from "../src/mainview/markdown-live-preview";
 
-const actions = { openLink() {}, runCode() {} };
-const render = (state: EditorState, focused = true) => {
+const actions = { openLink() {}, copyCode() {}, runCode() {} };
+const render = (state: EditorState, focused = true, mdx = false) => {
   const decorations = previewDecorations(
     state,
     { from: 0, to: state.doc.length },
     focused,
     actions,
-    false,
+    mdx,
   );
   const hidden: string[] = [],
     classes: string[] = [],
@@ -70,7 +70,7 @@ describe("Markdown live preview", () => {
     expect(result.classes).toContain("md-quote");
     expect(result.classes).toContain("md-row md-row-header");
     expect(result.classes.filter((c) => c === "md-cell")).toHaveLength(4);
-    expect(result.widgets).toEqual(["ImageWidget", "Checkbox", "FenceButton"]);
+    expect(result.widgets).toEqual(["ImageWidget", "Checkbox", "FenceActions", "FenceActions"]);
     expect(result.hidden).not.toContain("**");
     expect(result.hidden).toContain("|:--|--:|");
     for (const url of ["https://example.com", "HTTP://localhost:3000"])
@@ -82,6 +82,51 @@ describe("Markdown live preview", () => {
       "//example.com",
     ])
       expect(externalMarkdownUrl(url)).toBe(false);
+  });
+
+  test("fence headers keep metadata and reveal only the delimiter being edited", () => {
+    const doc = "~~~ ts title=demo\nconst x = 1;\n~~~\n\n~~~\n**literal**\n~~~";
+    const state = EditorState.create({ doc, extensions: markdownLanguage });
+    const preview = render(state, false);
+    expect(preview.classes).toContain("md-code-language");
+    expect(preview.classes).toContain("md-code-plain");
+    expect(preview.classes.filter((c) => c === "md-code-footer")).toHaveLength(2);
+    expect(preview.hidden.filter(Boolean)).toEqual(["~~~ ", "~~~", "~~~", "~~~"]);
+    expect(render(state).hidden).not.toContain("~~~ ");
+    const closing = state.update({ selection: { anchor: doc.indexOf("~~~", 3) } }).state;
+    expect(render(closing).classes.filter((c) => c === "md-code-footer")).toHaveLength(1);
+    expect(fenceAt(state, doc.indexOf("~~~\n**"))).toEqual({
+      code: "**literal**",
+      language: undefined,
+    });
+    expect(fenceAt(state, 0)?.language?.ext).toBe("ts");
+  });
+
+  test("an unfinished fence keeps its last body line editable and reads fresh code", () => {
+    const doc = "~~~sh\n  echo hi";
+    const state = EditorState.create({ doc, extensions: markdownLanguage });
+    const edited = state.update({ changes: { from: doc.length, insert: "!" } }).state;
+    expect(render(edited, false).classes).not.toContain("md-code-footer");
+    expect(fenceAt(edited, 0)?.code).toBe("  echo hi!");
+    expect(fenceAt(edited, 0)?.language).toBeUndefined();
+  });
+
+  test("quoted fences preserve indentation and literal greater-than signs", () => {
+    const doc = "> ~~~sh\n>   echo hello > file\n> ~~~";
+    const state = EditorState.create({ doc, extensions: markdownLanguage });
+    expect(render(state, false).hidden.filter(Boolean)).toEqual(["> ", "~~~", "> ", "> ", "~~~"]);
+    expect(fenceAt(state, 2)?.code).toBe("  echo hello > file");
+  });
+
+  test("MDX declarations get both edges and class labels do not enable execution", () => {
+    const doc = 'import Button from "./ui"\n\n~~~{.ts #demo}\nconst x = 1;\n~~~';
+    const state = EditorState.create({ doc, extensions: markdownLanguage });
+    const preview = render(state, false, true);
+    expect(preview.classes).toContain("md-code-start");
+    expect(preview.classes.filter((c) => c === "md-code-end")).toHaveLength(2);
+    expect(preview.classes).toContain("md-code-language");
+    expect(preview.hidden.filter(Boolean)).toEqual(["~~~", "{.", "}", "~~~"]);
+    expect(fenceAt(state, doc.indexOf("~~~"))?.language).toBeUndefined();
   });
 
   test("a checkbox edit changes one source character and undoes", () => {
@@ -118,7 +163,7 @@ describe("Markdown live preview", () => {
       "> ```ts\n> const a = 1;\n> const b = 2;\n> ```",
     ]) {
       const state = EditorState.create({ doc, extensions: markdownLanguage });
-      expect(runnableFence(state, doc.indexOf("```"))?.code).toBe("const a = 1;\nconst b = 2;");
+      expect(fenceAt(state, doc.indexOf("```"))?.code).toBe("const a = 1;\nconst b = 2;");
     }
   });
 

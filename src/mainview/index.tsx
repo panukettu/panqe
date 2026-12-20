@@ -446,9 +446,17 @@ function App() {
     toastTimer.current = setTimeout(() => setToast(undefined), 1600);
   };
 
+  const copyWithFeedback = (text: string) => {
+    void copyText(text).then((ok) => {
+      if (ok) flash(`copied · ${formatStats(text)}`);
+      else setError("could not copy to clipboard.");
+    });
+  };
+
   const previewActions = useMemo(
     () => ({
       openLink: (url: string) => rpc.send.openExternal({ url }),
+      copyCode: copyWithFeedback,
       runCode: (code: string, ext: string, lang: string) => {
         const path = shownPath.current;
         if (!path) return;
@@ -2586,10 +2594,7 @@ function App() {
   const copyAll = () => {
     if (closingRef.current || !editor.current) return;
     const text = editor.current.text();
-    void copyText(text).then((ok) => {
-      if (ok) flash(`copied · ${formatStats(text)}`);
-      else setError("could not copy to clipboard.");
-    });
+    copyWithFeedback(text);
   };
 
   const runMenuAction = (action: MenuAction) => {

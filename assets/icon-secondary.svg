@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#272b46" />
+      <stop offset="100%" stop-color="#101222" />
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4e5682" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#0b0d18" stop-opacity="0.9" />
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#bg)" />
+  <rect x="105" y="105" width="814" height="814" rx="179" fill="none" stroke="url(#rim)" stroke-width="10" />
+  <!-- Sheet pixel drop shadow -->
+  <rect x="252" y="720" width="52" height="26" fill="#070811" />
+  <rect x="304" y="772" width="312" height="26" fill="#070811" />
+  <rect x="616" y="720" width="52" height="26" fill="#070811" />
+  <!-- Rounded violet notepad body -->
+  <rect x="304" y="304" width="312" height="468" fill="#9a8af7" />
+  <rect x="252" y="356" width="416" height="364" fill="#9a8af7" />
+  <!-- Top & left lavender highlights -->
+  <rect x="304" y="304" width="312" height="52" fill="#d2c8ff" />
+  <rect x="252" y="356" width="52" height="312" fill="#d2c8ff" />
+  <!-- Right & bottom deep violet shade -->
+  <rect x="616" y="356" width="52" height="364" fill="#6452c7" />
+  <rect x="252" y="668" width="52" height="52" fill="#6452c7" />
+  <rect x="304" y="720" width="312" height="52" fill="#6452c7" />
+  <!-- Crisp pixel text bars & glowing cyan block cursor -->
+  <rect x="356" y="434" width="208" height="40" fill="#1e1838" />
+  <rect x="356" y="512" width="156" height="40" fill="#1e1838" />
+  <rect x="356" y="590" width="104" height="40" fill="#1e1838" />
+  <rect x="486" y="584" width="52" height="52" fill="#67e8f9" />
+  <rect x="486" y="584" width="26" height="26" fill="#ecfeff" />
+  <!-- Grid-snapped floating pixel cloud shadow -->
+  <rect x="512" y="408" width="156" height="26" fill="#2c2254" />
+  <rect x="668" y="408" width="130" height="26" fill="#070811" />
+  <!-- Chunky grid-snapped pixel cloud-sync sprite -->
+  <rect x="590" y="252" width="130" height="52" fill="#ffffff" />
+  <rect x="538" y="304" width="208" height="52" fill="#e0f2fe" />
+  <rect x="538" y="304" width="156" height="26" fill="#ffffff" />
+  <rect x="512" y="356" width="286" height="52" fill="#bae6fd" />
+  <rect x="746" y="356" width="52" height="52" fill="#60a5fa" />
+  <rect x="512" y="382" width="286" height="26" fill="#60a5fa" />
+  <!-- Signature pixel sparkles -->
+  <rect x="738" y="618" width="16" height="64" fill="#fcd385" />
+  <rect x="714" y="642" width="64" height="16" fill="#fcd385" />
+  <rect x="262" y="216" width="14" height="52" fill="#a5b4fc" />
+  <rect x="243" y="235" width="52" height="14" fill="#a5b4fc" />
+</svg>

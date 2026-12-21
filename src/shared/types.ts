@@ -1,4 +1,5 @@
 import type { RPCSchema } from "electrobun";
+import type { APP_ICONS } from "./app-icons";
 import type { Keybindings, KeybindingsState } from "./keybindings";
 import type { FormatterLanguage } from "./languages";
 import type { SnipsLayerSource, SnipsMap, SnipsState } from "./snips";
@@ -16,6 +17,8 @@ export type {
 };
 
 export type ThemeId = (typeof THEME_IDS)[number];
+export type AppIcon = (typeof APP_ICONS)[number]["id"];
+export type AppearanceChange = { theme: ThemeId } | { appIcon: AppIcon };
 
 /** How the Vim `t`-style multi-char jump motion scopes its search. */
 export type JumpMode = "full" | "directional" | "auto";
@@ -166,6 +169,8 @@ export type Settings = {
   autoSaveDelay: number;
   /** Editor and app colours: one of the overload themes. */
   theme: ThemeId;
+  /** macOS Dock icon while the app is running. */
+  appIcon: AppIcon;
   /** Base font size in pixels for UI chrome (palette, task sidebar, output panel, status indicators). */
   uiFontSize: number;
   /**
@@ -512,9 +517,9 @@ export type AppRPC = {
         params: { path: string; content: string; cursorOffset: number };
         response: CheckResult;
       };
-      /** Persist `theme` to settings.json and broadcast updated settings. */
-      setTheme: {
-        params: { theme: ThemeId };
+      /** Persist a theme or app icon selection and broadcast updated settings. */
+      setAppearance: {
+        params: AppearanceChange;
         response: SettingsState & { settingsContent?: string };
       };
       /**

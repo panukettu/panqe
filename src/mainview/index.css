@@ -316,6 +316,9 @@ body {
 .app[data-header="config"] {
   --header-h: calc(var(--ui-font-size) * 2.167);
 }
+.app:has(.app-icons) {
+  --header-h: max(38px, calc(var(--ui-font-size) * 2.167));
+}
 .app[data-sidebar] {
   --sidebar-w: min(
     var(--sidebar-size, clamp(240px, calc(var(--ui-font-size) * 23), 380px)),
@@ -376,6 +379,33 @@ body {
 }
 .config-bar.has-cloud {
   padding-right: 44px;
+}
+.app-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.app-icons button {
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.app-icons img {
+  display: block;
+  width: 28px;
+  height: 28px;
+}
+.app-icons button:hover {
+  background: var(--bg);
+}
+.app-icons button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.app-icons button:focus-visible {
+  outline: 2px solid var(--focus);
 }
 .config-label {
   flex: none;

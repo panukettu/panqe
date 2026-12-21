@@ -99,6 +99,12 @@
       "default": "overload-violet",
       "description": "Editor and app colour theme."
     },
+    "appIcon": {
+      "type": "string",
+      "enum": ["primary", "secondary", "tertiary"],
+      "default": "primary",
+      "description": "macOS Dock icon while panqe is running. Choose Counterform aperture, Pixel craft or Swiss obsidian."
+    },
     "uiFontSize": {
       "type": "number",
       "minimum": 8,

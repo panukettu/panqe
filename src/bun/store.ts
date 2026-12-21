@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { APP_ICONS } from "../shared/app-icons";
 import { isListedLocalFile, isValidFilename } from "../shared/cloud";
 import defaults from "../shared/default-settings.json";
 import {
@@ -35,6 +36,7 @@ import {
   type Subtask,
 } from "../shared/tasks";
 import type {
+  AppearanceChange,
   CloudLocation,
   DirEntry,
   EditorOptions,
@@ -45,7 +47,6 @@ import type {
   FormatterSettings,
   Settings,
   SettingsState,
-  ThemeId,
 } from "../shared/types";
 
 export {
@@ -250,6 +251,7 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     autoSave,
     autoSaveDelay,
     theme,
+    appIcon,
     uiFontSize,
     fullFrameRate,
     autoUpdate,
@@ -270,6 +272,9 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     throw new Error("autoSaveDelay must be 0 or more milliseconds.");
   }
   if (!THEME_IDS.includes(theme)) throw new Error(`theme must be one of: ${THEME_IDS.join(", ")}.`);
+  if (!APP_ICONS.some(({ id }) => id === appIcon)) {
+    throw new Error("appIcon must be primary, secondary or tertiary.");
+  }
   if (!Number.isFinite(uiFontSize) || uiFontSize < 8 || uiFontSize > 32) {
     throw new Error("uiFontSize must be between 8 and 32 pixels.");
   }
@@ -279,6 +284,7 @@ export const validateSettings = (input: Settings, home: string): Settings => {
     autoSave,
     autoSaveDelay,
     theme,
+    appIcon,
     uiFontSize,
     ...(runOnSave !== undefined && { runOnSave }),
     fullFrameRate,
@@ -375,6 +381,7 @@ const SETTINGS_SHAPE: Shape = {
   autoSave: "boolean",
   autoSaveDelay: "number",
   theme: "string",
+  appIcon: "string",
   uiFontSize: "number",
   fullFrameRate: "boolean",
   autoUpdate: "boolean",
@@ -462,13 +469,14 @@ export const readSettings = async (file: string, home: string): Promise<Settings
 
 /** settings.json as first created: the app keys, and empty appearance sections to fill in. */
 export const seedSettings = (settings: Settings): string => {
-  const { local, autoSave, autoSaveDelay, theme, uiFontSize, fullFrameRate } = settings;
+  const { local, autoSave, autoSaveDelay, theme, appIcon, uiFontSize, fullFrameRate } = settings;
   const seed = {
     $schema: SETTINGS_SCHEMA_URL,
     local,
     autoSave,
     autoSaveDelay,
     theme,
+    appIcon,
     uiFontSize,
     fullFrameRate,
     editor: {},
@@ -529,16 +537,13 @@ export const openKeybindingsFile = async (file: string, keybindings: Keybindings
   return { kind: "keybindings", path: file, content, lastModifiedMs: Date.now() };
 };
 
-/** Persist a new `theme` value into settings.json and return the applied SettingsState. */
-export const updateThemeSetting = async (
+/** Persist a picker selection while retaining the user's other settings. */
+export const updateAppearanceSetting = async (
   file: string,
   previous: Settings,
-  theme: ThemeId,
+  change: AppearanceChange,
   home: string,
 ): Promise<SettingsState & { settingsContent?: string }> => {
-  if (!THEME_IDS.includes(theme)) {
-    throw new Error(`theme must be one of: ${THEME_IDS.join(", ")}.`);
-  }
   const doc = await openSettingsFile(file, previous);
   let parsed: unknown = {};
   if (doc.content.trim()) {
@@ -549,7 +554,8 @@ export const updateThemeSetting = async (
     }
   }
   if (!isPlainObject(parsed)) throw new Error("settings.json: must be a JSON object.");
-  const updated = { ...parsed, theme };
+  const updated =
+    "theme" in change ? { ...parsed, theme: change.theme } : { ...parsed, appIcon: change.appIcon };
   const content = `${JSON.stringify(updated, null, 2)}\n`;
   const next = applySettingsText(content, previous, home);
   if (next.error) throw new Error(next.error);

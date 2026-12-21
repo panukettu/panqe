@@ -65,7 +65,7 @@ src/
 │   └── themes/          # the 25 overload VS Code themes (JSON, MIT); loader.ts loads them on demand and codemirror.ts compiles them
 └── shared/              # RPC types, default-settings.json, theme ids, extension -> language map, cloud paths, shortcuts
 assets/fonts/            # Erisevka subset used by the editor (OFL)
-assets/icon.svg          # app icon source; assets/icon.iconset is rendered from it
+assets/icon.svg          # primary app icon, regenerate assets/icon.iconset with hutch scripts/render-icon.ts
 schemas/                 # JSON Schemas for settings.json, keybindings.json, snips.json, and providers.json
 install.sh               # macOS Apple Silicon installer (downloads latest GitHub Release DMG)
 electrobun.config.ts     # app config; copies the page, CSS, fonts, and themes into the view
@@ -95,6 +95,8 @@ JSON Schemas live in `schemas/settings.schema.json`, `schemas/keybindings.schema
   "$schema": "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/settings.schema.json"
 }
 ```
+
+Choose **App icon** in the settings header to change the macOS Dock icon immediately. The `appIcon` setting accepts `primary` (Counterform aperture, the default), `secondary` (Pixel craft), or `tertiary` (Swiss obsidian). Panqe reapplies the choice at launch. Finder keeps the bundle icon.
 
 ### Markdown preview appearance
 

@@ -4,6 +4,7 @@ import Electrobun, {
   ApplicationMenu,
   BrowserView,
   BrowserWindow,
+  PATHS,
   Updater,
   Utils,
 } from "electrobun/main";
@@ -41,6 +42,7 @@ import {
   type Subtask,
 } from "../shared/tasks";
 import type {
+  AppIcon,
   AppRPC,
   CloudProvider,
   CloudState,
@@ -109,7 +111,7 @@ import {
   settingsPath,
   toggleLocalTaskDone,
   toggleLocalSubtask,
-  updateThemeSetting,
+  updateAppearanceSetting,
   writeLocalFiles,
 } from "./store";
 import { loadWindowFrame, saveWindowFrame } from "./window-state";
@@ -189,6 +191,39 @@ const refreshSnips = async (broadcast = true, skipIfLocalOnly = false): Promise<
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+let appliedIcon: AppIcon | undefined;
+
+/** AppKit restores the bundle icon when passed nil. Only the running app changes. */
+const applyAppIcon = (icon: AppIcon) => {
+  if (process.platform !== "darwin" || icon === appliedIcon) return;
+  try {
+    withPool(() => {
+      const app = send.id(cls("NSApplication"), sel("sharedApplication"));
+      if (!app) throw new Error("NSApplication unavailable");
+      let image = null;
+      if (icon !== "primary") {
+        const path = join(PATHS.VIEWS_FOLDER, "mainview/icons", `${icon}.svg`);
+        const file = send.idWithId(
+          cls("NSString"),
+          sel("stringWithUTF8String:"),
+          Buffer.from(`${path}\0`),
+        );
+        image = send.idWithId(
+          send.id(cls("NSImage"), sel("alloc")),
+          sel("initWithContentsOfFile:"),
+          file,
+        );
+        if (!image) throw new Error(`could not load ${path}`);
+        send.id(image, sel("autorelease"));
+      }
+      onMainThread(app, "setApplicationIconImage:", [{ id: image }]);
+      appliedIcon = icon;
+    });
+  } catch (error) {
+    console.error(`appIcon: ${message(error)}`);
+  }
+};
 
 /** The fullFrameRate value last applied to the window's WKWebView. */
 let frameRate: boolean | undefined;
@@ -1293,6 +1328,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         if (!snipsCloudLoaded) void refreshSnips(true, true);
         // The first open comes from the loaded page, so the WKWebView exists by now.
         applyFrameRate(now.settings.fullFrameRate);
+        applyAppIcon(now.settings.appIcon);
         applyWindowOptions(now.settings);
         appUpdater.setAutoUpdate(now.settings.autoUpdate);
         applyLanguageServer(now.settings);
@@ -1397,6 +1433,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             // A broken edit keeps the last good settings in effect.
             state = applySettingsText(content, (await loadState()).settings, home);
             applyFrameRate(state.settings.fullFrameRate);
+            applyAppIcon(state.settings.appIcon);
             applyWindowOptions(state.settings);
             appUpdater.setAutoUpdate(state.settings.autoUpdate);
             applyLanguageServer(state.settings);
@@ -1429,10 +1466,11 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         if (path !== doc?.path) throw new Error(`Not the open document: ${path}`);
         return checkCode({ path, content, local: doc.kind === "local", cursorOffset });
       },
-      setTheme: async ({ theme }) => {
+      setAppearance: async (change) => {
         const previous = (await loadState()).settings;
-        const next = await updateThemeSetting(settingsFile, previous, theme, home);
+        const next = await updateAppearanceSetting(settingsFile, previous, change, home);
         state = { settings: next.settings, ...(next.error && { error: next.error }) };
+        applyAppIcon(state.settings.appIcon);
         rpc.send.settings(state);
         return next;
       },

@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { APP_ICONS } from "../shared/app-icons";
 import {
   CLOUD_ROOT,
   cloudChangedNotice,
@@ -37,6 +38,8 @@ import {
   type Task,
 } from "../shared/tasks";
 import type {
+  AppearanceChange,
+  AppIcon,
   AutoSave,
   CliAction,
   CloudChange,
@@ -50,7 +53,6 @@ import type {
   Settings,
   SnipsLayerSource,
   SnipsMap,
-  ThemeId,
   UpdateState,
   Workspace,
   WorkspaceChange,
@@ -300,6 +302,7 @@ function App() {
   const shownPath = useRef<string>(undefined);
   const [shownFilePath, setShownFilePath] = useState<string>();
   const settingsRef = useRef<Settings>(undefined);
+  const [appIcon, setAppIcon] = useState<AppIcon>("primary");
   const keybindingsRef = useRef<Keybindings>(DEFAULT_KEYBINDINGS);
   const [keybindings, setKeybindings] = useState<Keybindings>(DEFAULT_KEYBINDINGS);
   const snipsRef = useRef<SnipsMap>({});
@@ -371,7 +374,7 @@ function App() {
   const wordWrapOverrideRef = useRef<boolean | undefined>(undefined);
   const [wordWrapActive, setWordWrapActive] = useState(true);
   const checkSeqRef = useRef(0);
-  const themeSeqRef = useRef(0);
+  const appearanceSeqRef = useRef(0);
   /** Last Markdown fence index run per document, for runOnSave while output is open. */
   const lastFenceIndexRef = useRef(new Map<string, number>());
   const [paletteFiles, setPaletteFiles] = useState<string[]>([]);
@@ -720,6 +723,7 @@ function App() {
       setWorkspaceRoot(nextRoot);
     }
     settingsRef.current = settings;
+    setAppIcon(settings.appIcon);
     setLanguageServerEnabled(settings.editor.languageServer);
     applyAppearance(settings);
     keybindingsRef.current = nextKb;
@@ -2303,33 +2307,37 @@ function App() {
     setThemeOpen(true);
   };
 
-  const selectTheme = async (theme: ThemeId) => {
+  const selectAppearance = async (change: AppearanceChange) => {
     closeThemes(false);
     const currentSettings = settingsRef.current;
     if (!currentSettings) {
       editor.current?.focus();
       return;
     }
-    if (theme === currentSettings.theme) {
-      editor.current?.setTheme(theme);
+    const isTheme = "theme" in change;
+    if (
+      isTheme ? change.theme === currentSettings.theme : change.appIcon === currentSettings.appIcon
+    ) {
+      editor.current?.setTheme(currentSettings.theme);
       editor.current?.focus();
       return;
     }
     if (settingsPath.current && saver.isDirty(settingsPath.current)) {
       editor.current?.setTheme(currentSettings.theme);
-      setError("save settings.json (⌘S) before switching themes with the picker.");
+      setError("save settings.json (⌘S) before changing the theme or app icon.");
       editor.current?.focus();
       return;
     }
-    const seq = ++themeSeqRef.current;
+    const seq = ++appearanceSeqRef.current;
     try {
-      const result = await rpc.request.setTheme({ theme });
-      if (closingRef.current || seq !== themeSeqRef.current) return;
+      const result = await rpc.request.setAppearance(change);
+      if (closingRef.current || seq !== appearanceSeqRef.current) return;
       if (result.error) {
         editor.current?.setTheme(currentSettings.theme);
         setError(result.error);
       } else {
         settingsRef.current = result.settings;
+        setAppIcon(result.settings.appIcon);
         editor.current?.setTheme(result.settings.theme);
         if (
           result.settingsContent &&
@@ -2341,12 +2349,16 @@ function App() {
           saver.show(settingsPath.current, result.settingsContent);
           editor.current.replace(result.settingsContent);
           saver.track(settingsPath.current, editor.current.source());
+          const savedAt = Date.now();
+          lastSavedRef.current.set(settingsPath.current, savedAt);
+          setLastSavedAt(savedAt);
+          setShownDirty(false);
         }
         setError(undefined);
-        flash(`theme · ${theme}`);
+        flash(isTheme ? `theme · ${change.theme}` : `app icon · ${change.appIcon}`);
       }
     } catch (err) {
-      if (closingRef.current || seq !== themeSeqRef.current) return;
+      if (closingRef.current || seq !== appearanceSeqRef.current) return;
       editor.current?.setTheme(currentSettings.theme);
       setError(errorMessage(err));
     } finally {
@@ -3018,6 +3030,7 @@ function App() {
         explorerLoadedKeyRef.current = undefined;
       }
       settingsRef.current = settings;
+      setAppIcon(settings.appIcon);
       setLanguageServerEnabled(settings.editor.languageServer);
       applyAppearance(settings);
       setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
@@ -4008,6 +4021,24 @@ function App() {
           >
             {activeConfigPath}
           </button>
+          {inSettings && (
+            <div className="app-icons" role="group" aria-label="App icon">
+              App icon
+              {APP_ICONS.map(({ id, name }) => (
+                <button
+                  type="button"
+                  key={id}
+                  title={`${name} (${id})`}
+                  aria-label={`${name} (${id})`}
+                  aria-pressed={id === appIcon}
+                  disabled={closing}
+                  onClick={() => void selectAppearance({ appIcon: id })}
+                >
+                  <img src={`icons/${id}.svg`} alt="" />
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             className="config-close"
@@ -4373,7 +4404,7 @@ function App() {
         <ThemePalette
           currentTheme={settingsRef.current.theme}
           onPreview={(theme) => editor.current?.setTheme(theme)}
-          onSelect={(theme) => void selectTheme(theme)}
+          onSelect={(theme) => void selectAppearance({ theme })}
           onClose={() => {
             closeThemes(true);
             editor.current?.focus();

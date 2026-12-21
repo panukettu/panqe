@@ -15,7 +15,7 @@ import {
   scratchPath,
   SETTINGS_SCHEMA_URL,
   settingsPath,
-  updateThemeSetting,
+  updateAppearanceSetting,
   validateSettings,
 } from "../src/bun/store";
 import { languageForPath } from "../src/shared/languages";
@@ -295,6 +295,7 @@ describe("settings file", () => {
       autoSave: false,
       autoSaveDelay: 2000,
       theme: "overload-violet",
+      appIcon: "primary",
       uiFontSize: 12,
       fullFrameRate: true,
       editor: {},
@@ -305,10 +306,26 @@ describe("settings file", () => {
       '{"editor": {"fontSize": 9}}',
     );
   });
-  test("updateThemeSetting persists a new theme while preserving other settings", async () => {
+  test("appIcon defaults to primary, persists and rejects invalid choices", async () => {
+    const file = join(home, "settings.json");
+    await Bun.write(file, '{"autoSave":true}');
+    const { settings } = await readSettings(file, home);
+    expect(settings.appIcon).toBe("primary");
+    for (const appIcon of ["secondary", "tertiary", "primary"] as const) {
+      await updateAppearanceSetting(file, settings, { appIcon }, home);
+      expect((await readSettings(file, home)).settings).toMatchObject({ appIcon, autoSave: true });
+    }
+    expect(() => parseSettings('{"appIcon":"other"}', home)).toThrow("appIcon");
+  });
+  test("updateAppearanceSetting persists a new theme while preserving other settings", async () => {
     const file = join(home, "settings.json");
     await Bun.write(file, JSON.stringify({ autoSave: true, editor: { fontSize: 15 } }));
-    const res = await updateThemeSetting(file, DEFAULT_SETTINGS, "overload-verdigris", home);
+    const res = await updateAppearanceSetting(
+      file,
+      DEFAULT_SETTINGS,
+      { theme: "overload-verdigris" },
+      home,
+    );
     expect(res.settings.theme).toBe("overload-verdigris");
     expect(res.settings.autoSave).toBe(true);
     expect(res.settings.editor.fontSize).toBe(15);

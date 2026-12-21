@@ -77,6 +77,9 @@ export default {
     copy: {
       "src/mainview/index.html": `${view}/index.html`,
       "src/mainview/index.css": `${view}/index.css`,
+      "assets/icon.svg": `${view}/icons/primary.svg`,
+      "assets/icon-secondary.svg": `${view}/icons/secondary.svg`,
+      "assets/icon-tertiary.svg": `${view}/icons/tertiary.svg`,
       // The `panqe` command: run as is by the bundled Bun (src/bun/cli-server.ts writes its shim).
       "src/cli/panqe.ts": "cli/panqe.ts",
       // Keep package-relative references intact, without shipping Bun's documentation.
@@ -104,7 +107,7 @@ export default {
     },
     mac: {
       bundleCEF: false,
-      // Rendered from assets/icon.svg.
+      // Rendered from assets/icon.svg by hutch scripts/render-icon.ts.
       icons: "assets/icon.iconset",
     },
     linux: {

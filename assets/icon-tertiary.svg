@@ -8,10 +8,6 @@
       <stop offset="0%" stop-color="#a88bfa" stop-opacity="0.22" />
       <stop offset="100%" stop-color="#a88bfa" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="rim" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5a4b82" stop-opacity="0.85" />
-      <stop offset="100%" stop-color="#1b152b" stop-opacity="0.9" />
-    </linearGradient>
     <linearGradient id="accent" x1="260" y1="248" x2="788" y2="776" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#ded4ff" />
       <stop offset="100%" stop-color="#8666f7" />
@@ -24,10 +20,18 @@
       <rect width="1024" height="1024" fill="#ffffff" />
       <circle cx="424" cy="686" r="42" fill="#000000" />
     </mask>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#dfcaff" stop-opacity="0.35" />
+      <stop offset="1" stop-color="#dfcaff" stop-opacity="0.13" />
+    </linearGradient>
+    <filter id="shadow">
+      <feGaussianBlur stdDeviation="10.5" />
+    </filter>
   </defs>
+  <rect x="100" y="112" width="824" height="824" rx="184" fill="black" fill-opacity="0.3" filter="url(#shadow)" />
   <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#bg)" />
   <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#glow)" />
-  <rect x="105" y="105" width="814" height="814" rx="179" fill="none" stroke="url(#rim)" stroke-width="10" />
+  <rect x="106" y="106" width="812" height="812" rx="178" fill="none" stroke="url(#rim)" stroke-width="12" />
   <rect x="656" y="248" width="128" height="528" rx="64" fill="url(#accent)" mask="url(#pillarCut)" />
   <rect x="232" y="292" width="466" height="80" rx="40" fill="#f6f3ec" />
   <rect x="232" y="424" width="308" height="80" rx="40" fill="#f6f3ec" />

@@ -1,6 +1,6 @@
 {
   "name": "panqe",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "private": true,
   "description": "panqe - a scratchpad (electrobun)",
   "scripts": {

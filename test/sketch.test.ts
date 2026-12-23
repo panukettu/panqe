@@ -9,7 +9,7 @@ const background = {
   background: "#143254",
   marks: [],
 };
-const drawing = [
+const layers = [
   background,
   {
     id: 1,
@@ -26,10 +26,12 @@ const drawing = [
     marks: [{ color: "#112233", x: 41, y: 62, text: "A & B <script> → &lt;" }],
   },
 ];
+const drawing = { width: 1810, height: 920, layers };
 
 test("SVG preserves layer order, visibility, locks and literal labels across formatting changes", () => {
   const svg = writeSketch(drawing);
   expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+  expect(svg).toContain('viewBox="0 0 1810 920" width="1810" height="920"');
   expect(svg).toContain("<path ");
   expect(svg).toContain('display="none"');
   expect(svg).toContain("A &amp; B &lt;script&gt; → &amp;lt;");
@@ -41,7 +43,7 @@ test("an existing flat sketch opens as a single layer", () => {
 <rect width="100%" height="100%" fill="white"/>
 <path fill="none" stroke="#345678" stroke-width="3" d="M1 2 L3 4"/>
 </svg>`;
-  expect(readSketch(svg)?.map((layer) => layer.marks)).toEqual([[], drawing[1].marks]);
+  expect(readSketch(svg)?.layers.map((layer) => layer.marks)).toEqual([[], layers[1].marks]);
 });
 
 test("unknown SVG stays in the source editor instead of losing content on the next stroke", () => {
@@ -54,18 +56,35 @@ test("unknown SVG stays in the source editor instead of losing content on the ne
 });
 
 test("the base layer owns the SVG fill and text uses Erisevka Term", () => {
-  const svg = writeSketch([{ ...background, hidden: true }, ...drawing.slice(1)]);
+  const svg = writeSketch({
+    ...drawing,
+    layers: [{ ...background, hidden: true }, ...layers.slice(1)],
+  });
   expect(svg).toContain('font-family="Erisevka Term, Erisevka, monospace"');
   expect(svg).toContain(
     '<g id="layer-0" aria-label="Background" display="none">\n<rect width="100%" height="100%" fill="#143254"/>',
   );
   expect(svg).not.toContain('fill="white"');
-  expect(readSketch(svg)?.[0]).toEqual({ ...background, hidden: true });
+  expect(readSketch(svg)?.layers[0]).toEqual({ ...background, hidden: true });
 });
 
-test("blank sketches start with white behind the drawing layer", () => {
-  const layers = readSketch(initialContent("new.sketch.svg"));
-  expect(layers?.map((layer) => layer.background)).toEqual(["#ffffff", undefined]);
+test("blank sketches follow the editor and retain a viewable SVG fill", () => {
+  const doc = readSketch(initialContent("new.sketch.svg"))!;
+  expect(doc.layers[0].followTheme).toBe(true);
+  doc.layers[0].background = "#001122";
+  const svg = writeSketch(doc);
+  expect(svg).toContain('fill="#001122"');
+  expect(readSketch(svg)?.layers[0].followTheme).toBe(true);
+});
+
+test("only untouched old white sheets adopt the theme, not a chosen white fill", () => {
+  const doc = readSketch(initialContent("new.sketch.svg"))!;
+  doc.layers[0].background = "#ffffff";
+  doc.layers[0].followTheme = false;
+  const white = writeSketch(doc);
+  expect(readSketch(white)?.layers[0].background).toBe("#ffffff");
+  const original = white.replace(' data-theme="false"', "");
+  expect(readSketch(original)?.layers[0].followTheme).toBe(true);
 });
 
 test("existing layered files keep their paper when the lowest drawing layer is hidden", () => {
@@ -75,7 +94,7 @@ test("existing layered files keep their paper when the lowest drawing layer is h
 <text fill="#112233" x="41" y="62">Idea</text>
 </g>
 </svg>`;
-  const layers = readSketch(svg);
+  const layers = readSketch(svg)?.layers;
   expect(layers?.[0].background).toBe("#ffffff");
   expect(layers?.[1]).toMatchObject({ name: "notes", hidden: true, marks: [{ text: "Idea" }] });
 });

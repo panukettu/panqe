@@ -99,7 +99,7 @@ import {
   readSketch,
   writeSketch,
   initialContent,
-  type Layer,
+  type SketchDocument,
 } from "../shared/sketch-format";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
 
@@ -405,7 +405,7 @@ function App() {
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(false);
   const taskSidebarOpenRef = useRef(false);
   taskSidebarOpenRef.current = taskSidebarOpen;
-  const [sketch, setSketch] = useState<Layer[]>();
+  const [sketch, setSketch] = useState<SketchDocument>();
   const lastSketch = useRef(new Map<string, string>());
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("tasks");
   const sidebarTabRef = useRef<SidebarTab>("tasks");
@@ -4244,11 +4244,11 @@ function App() {
       {sketch && (
         <Sketch
           key={shownFilePath}
-          layers={sketch}
+          doc={sketch}
           onHistory={(action) => editor.current?.runCommand(`cm:${action}`)}
-          onChange={(layers) => {
+          onChange={(doc) => {
             if (shownFilePath === shownPath.current && !closingRef.current && !hidingRef.current)
-              editor.current?.replace(writeSketch(layers));
+              editor.current?.replace(writeSketch(doc));
           }}
           onExit={exitSketch}
         />

@@ -351,7 +351,8 @@ body {
   background: linear-gradient(90deg, transparent 2px, var(--focus) 2px 4px, transparent 4px);
   outline: none;
 }
-.editor {
+.editor,
+.sketch {
   position: absolute;
   top: var(--header-h, 0px);
   left: var(--sidebar-w, 0px);
@@ -2250,10 +2251,8 @@ body {
 }
 
 .sketch {
-  position: absolute;
-  inset: 0 0 calc(var(--output-h, 0px) + 32px) var(--sidebar-w, 0px);
-  display: flex;
-  flex-direction: column;
+  overflow: hidden;
+  isolation: isolate;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -2263,19 +2262,37 @@ body {
   align-items: center;
   gap: 2px;
 }
-.sketch-tools {
-  justify-content: center;
+.sketch-tools,
+.sketch-layers {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 6px;
+  padding: 4px;
   background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 3px 12px #0003;
+}
+.sketch-tools {
+  top: 12px;
+  justify-content: center;
+  gap: 3px 6px;
+}
+.sketch-tools > div {
+  flex-wrap: wrap;
+  justify-content: center;
 }
 :is(.sketch-tools, .sketch-layers) button {
   display: grid;
   place-items: center;
   height: 26px;
   min-width: 24px;
+  padding-inline: 4px;
   border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
@@ -2299,22 +2316,16 @@ body {
   background: currentColor;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 25%, transparent);
 }
-.sketch-paper {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  place-items: center;
-  margin: 12px;
-  container-type: size;
+.sketch-paper,
+.sketch-paper svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 .sketch-paper svg {
-  width: min(100cqw, 150cqh);
-  aspect-ratio: 3 / 2;
   cursor: crosshair;
   touch-action: none;
   background: radial-gradient(#8390a445 1px, transparent 1px) center / 16px 16px;
-  border-radius: 4px;
-  box-shadow: 0 1px 5px #0002;
 }
 .sketch-paper svg[data-transparent] {
   background: repeating-conic-gradient(#d5d7dc 0 25%, #f6f7fa 0 50%) 0 0 / 20px 20px;
@@ -2322,7 +2333,7 @@ body {
 .sketch-tools .sketch-ink {
   gap: 0;
 }
-.sketch-ink button {
+.sketch-tools .sketch-ink button {
   padding: 0;
   height: 24px;
 }
@@ -2355,20 +2366,19 @@ body {
   gap: 3px;
 }
 .sketch-layers {
-  padding: 3px 6px;
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-  background: var(--panel);
+  bottom: 36px;
+  justify-content: center;
   font-size: var(--ui-font-sm);
 }
 .layer-list {
-  flex: 1 1 210px;
+  flex: 1 1 auto;
+  max-width: min(440px, 100%);
   overflow-x: auto;
   scrollbar-width: thin;
 }
 .layer-actions {
   flex-wrap: wrap;
-  margin-left: auto;
+  justify-content: center;
 }
 .layer-list .layer-name {
   display: flex;

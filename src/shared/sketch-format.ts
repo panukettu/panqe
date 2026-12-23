@@ -12,6 +12,7 @@ export type Layer = {
   locked: boolean;
   marks: Mark[];
   background?: string;
+  followTheme?: boolean;
 };
 
 export const newLayer = (id: number): Layer => ({
@@ -23,19 +24,28 @@ export const newLayer = (id: number): Layer => ({
 });
 
 export const labelSize = 32;
-export const viewBox = "0 0 1200 800";
+export type Size = { width: number; height: number };
+export type SketchDocument = Size & { layers: Layer[] };
+const originalSize = { width: 1200, height: 800 };
+export const viewBox = ({ width, height }: Size) => `0 0 ${width} ${height}`;
 export const labelFont = "Erisevka Term, Erisevka, monospace";
 const backgroundLayer = (): Layer => ({
   ...newLayer(0),
   name: "Background",
   background: "#ffffff",
 });
-const blank = () => [backgroundLayer(), newLayer(1)];
+const blank = (): SketchDocument => ({
+  ...originalSize,
+  layers: [{ ...backgroundLayer(), background: "#14101c", followTheme: true }, newLayer(1)],
+});
 
-const root = (font: string) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="1200" height="800" stroke-linecap="round" stroke-linejoin="round" font-family="${font}" font-size="${labelSize}"`;
-const header = `${root(labelFont)} data-panqe="2">`;
-const paper = (color: string) => `<rect width="100%" height="100%" fill="${color}"/>`;
+const root = (font: string, size: Size) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox(size)}" width="${size.width}" height="${size.height}" stroke-linecap="round" stroke-linejoin="round" font-family="${font}" font-size="${labelSize}"`;
+const header = (size: Size) => `${root(labelFont, size)} data-panqe="2">`;
+function paper(color: string, followTheme?: boolean) {
+  const theme = followTheme === undefined ? "" : ` data-theme="${followTheme}"`;
+  return `<rect width="100%" height="100%" fill="${color}"${theme}/>`;
+}
 
 const escapeText = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -59,14 +69,14 @@ function writeLayer(layer: Layer) {
   const lock = layer.locked ? ' data-locked="true"' : "";
   return [
     `<g id="layer-${layer.id}" aria-label="${name}"${visibility}${lock}>`,
-    ...(layer.background ? [paper(layer.background)] : []),
+    ...(layer.background ? [paper(layer.background, layer.followTheme)] : []),
     ...layer.marks.map(writeMark),
     "</g>",
   ];
 }
 
-export const writeSketch = (layers: readonly Layer[]) =>
-  [header, ...layers.flatMap(writeLayer), "</svg>", ""].join("\n");
+export const writeSketch = (doc: SketchDocument) =>
+  [header(doc), ...doc.layers.flatMap(writeLayer), "</svg>", ""].join("\n");
 
 export const initialContent = (path: string) => (isSketch(path) ? writeSketch(blank()) : "");
 
@@ -110,9 +120,13 @@ function readLayers(lines: string[], flat: boolean) {
       if (!current || ids.has(current.id)) return;
       ids.add(current.id);
     } else if (line.startsWith("<rect ") && !flat) {
-      const match = /^<rect width="100%" height="100%" fill="(#[a-f0-9]{6})"\/>$/.exec(line);
+      const match =
+        /^<rect width="100%" height="100%" fill="(#[a-f0-9]{6}(?:[a-f0-9]{2})?)"(?: data-theme="(true|false)")?\/>$/.exec(
+          line,
+        );
       if (!match || layers.length || current.background || current.marks.length) return;
       current.background = match[1];
+      if (match[2]) current.followTheme = match[2] === "true";
     } else if (line === "</g>" && !flat) {
       layers.push(current);
       current = undefined;
@@ -126,8 +140,13 @@ function readLayers(lines: string[], flat: boolean) {
   if (!current && layers.length) return layers;
 }
 
+const originalBlank = writeSketch({
+  ...originalSize,
+  layers: [backgroundLayer(), newLayer(1)],
+}).trimEnd();
+
 // Accept formatting changes between elements without rewriting unknown SVG.
-export function readSketch(source: string): Layer[] | undefined {
+export function readSketch(source: string): SketchDocument | undefined {
   if (!source) return blank();
   const lines = source
     .trim()
@@ -135,12 +154,19 @@ export function readSketch(source: string): Layer[] | undefined {
     .map((line) => line.trim().replace(/\s+\/>$/, "/>"))
     .filter(Boolean);
   if (lines.at(-1) !== "</svg>") return;
-  if (lines[0] === header) {
+  const dimensions = / viewBox="0 0 ([1-9]\d*) ([1-9]\d*)"/.exec(lines[0]);
+  if (!dimensions) return;
+  const size = { width: Number(dimensions[1]), height: Number(dimensions[2]) };
+  if (lines[0] === header(size)) {
     const layers = readLayers(lines.slice(1, -1), false);
-    if (layers?.[0].background && writeSketch(layers).trimEnd() === lines.join("\n")) return layers;
+    if (!layers?.[0].background) return;
+    const doc = { ...size, layers };
+    const normalized = lines.join("\n");
+    if (normalized === originalBlank) return blank();
+    if (writeSketch(doc).trimEnd() === normalized) return doc;
     return;
   }
-  const oldRoot = root("sans-serif");
+  const oldRoot = root("sans-serif", originalSize);
   const flat = lines[0] === oldRoot + ">";
   if (!flat && lines[0] !== oldRoot + ' data-panqe="1">') return;
   if (lines[1] !== paper("white")) return;
@@ -148,5 +174,5 @@ export function readSketch(source: string): Layer[] | undefined {
   const layers = readLayers(body, flat);
   if (!layers || layers.some((layer) => layer.background || layer.id === 0)) return;
   if (!flat && layers.flatMap(writeLayer).join("\n") !== body.join("\n")) return;
-  return [backgroundLayer(), ...layers];
+  return { ...originalSize, layers: [backgroundLayer(), ...layers] };
 }

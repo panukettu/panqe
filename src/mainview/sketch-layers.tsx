@@ -55,7 +55,35 @@ function Rename({ layer, finish }: { layer: Layer; finish: (name: string) => voi
   );
 }
 
-function LayerActions({ layers, active, onChange, rename }: Props & { rename: () => void }) {
+function Background({ layers, active, onChange }: Props) {
+  if (!active.background) return null;
+  return (
+    <>
+      <input
+        type="color"
+        aria-label="background color"
+        title="background color"
+        value={active.background.slice(0, 7)}
+        disabled={active.locked}
+        onChange={(e) =>
+          onChange(
+            layers.with(0, { ...active, background: e.currentTarget.value, followTheme: false }),
+          )
+        }
+      />
+      <button
+        disabled={active.locked}
+        aria-pressed={!!active.followTheme}
+        title="use editor background"
+        onClick={() => onChange(layers.with(0, { ...active, followTheme: true }))}
+      >
+        theme
+      </button>
+    </>
+  );
+}
+
+function Order({ layers, active, onChange }: Props) {
   const i = layers.indexOf(active);
   const move = (to: number) => {
     const next = layers.toSpliced(i, 1);
@@ -63,23 +91,11 @@ function LayerActions({ layers, active, onChange, rename }: Props & { rename: ()
     onChange(next);
   };
   return (
-    <div className="layer-actions">
-      {active.background && (
-        <input
-          type="color"
-          aria-label="background color"
-          title="background color"
-          value={active.background}
-          disabled={active.locked}
-          onChange={(e) =>
-            onChange(layers.with(i, { ...active, background: e.currentTarget.value }))
-          }
-        />
-      )}
+    <>
       <button
         aria-label="raise layer"
         title="raise layer"
-        disabled={i === 0 || i === layers.length - 1}
+        disabled={i === layers.length - 1}
         onClick={() => move(i + 1)}
       >
         ↑
@@ -92,6 +108,16 @@ function LayerActions({ layers, active, onChange, rename }: Props & { rename: ()
       >
         ↓
       </button>
+    </>
+  );
+}
+
+function LayerActions(props: Props & { rename: () => void }) {
+  const { layers, active, onChange, rename } = props;
+  const i = layers.indexOf(active);
+  return (
+    <div className="layer-actions">
+      {i === 0 ? <Background {...props} /> : <Order {...props} />}
       <button onClick={() => onChange(layers.with(i, { ...active, hidden: !active.hidden }))}>
         {active.hidden ? "show" : "hide"}
       </button>

@@ -1,5 +1,6 @@
 import { memo, useRef, useState, type PointerEvent } from "react";
 import {
+  labelFont,
   labelSize,
   transform,
   viewBox,
@@ -15,6 +16,7 @@ const tools = ["pen", "box", "arrow", "text", "move", "eraser"] as const;
 type Tool = (typeof tools)[number];
 const colors = {
   ink: "#202737",
+  white: "#ffffff",
   blue: "#2563cf",
   red: "#d53c45",
   green: "#088567",
@@ -149,7 +151,7 @@ function LabelInput({ at, onFinish }: LabelProps) {
         aria-label="sketch label"
         defaultValue={at.text}
         onFocus={(e) => e.currentTarget.select()}
-        style={{ color: at.color, fontSize: labelSize }}
+        style={{ color: at.color, fontSize: labelSize, fontFamily: labelFont }}
         onBlur={(e) => onFinish(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
@@ -311,7 +313,9 @@ function Canvas(props: CanvasProps) {
         aria-disabled={active.locked || active.hidden}
         strokeLinecap="round"
         strokeLinejoin="round"
-        fontFamily="sans-serif"
+        style={{ backgroundColor: layers[0].hidden ? undefined : layers[0].background }}
+        data-transparent={layers[0].hidden || undefined}
+        fontFamily={labelFont}
         fontSize={labelSize}
         onPointerDown={begin}
         onPointerMove={draw}

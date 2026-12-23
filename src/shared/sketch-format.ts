@@ -11,6 +11,7 @@ export type Layer = {
   hidden: boolean;
   locked: boolean;
   marks: Mark[];
+  background?: string;
 };
 
 export const newLayer = (id: number): Layer => ({
@@ -23,9 +24,18 @@ export const newLayer = (id: number): Layer => ({
 
 export const labelSize = 32;
 export const viewBox = "0 0 1200 800";
-const root = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="1200" height="800" stroke-linecap="round" stroke-linejoin="round" font-family="sans-serif" font-size="${labelSize}"`;
-const header = `${root} data-panqe="1">`;
-const paper = '<rect width="100%" height="100%" fill="white"/>';
+export const labelFont = "Erisevka Term, Erisevka, monospace";
+const backgroundLayer = (): Layer => ({
+  ...newLayer(0),
+  name: "Background",
+  background: "#ffffff",
+});
+const blank = () => [backgroundLayer(), newLayer(1)];
+
+const root = (font: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="1200" height="800" stroke-linecap="round" stroke-linejoin="round" font-family="${font}" font-size="${labelSize}"`;
+const header = `${root(labelFont)} data-panqe="2">`;
+const paper = (color: string) => `<rect width="100%" height="100%" fill="${color}"/>`;
 
 const escapeText = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -49,15 +59,16 @@ function writeLayer(layer: Layer) {
   const lock = layer.locked ? ' data-locked="true"' : "";
   return [
     `<g id="layer-${layer.id}" aria-label="${name}"${visibility}${lock}>`,
+    ...(layer.background ? [paper(layer.background)] : []),
     ...layer.marks.map(writeMark),
     "</g>",
   ];
 }
 
 export const writeSketch = (layers: readonly Layer[]) =>
-  [header, paper, ...layers.flatMap(writeLayer), "</svg>", ""].join("\n");
+  [header, ...layers.flatMap(writeLayer), "</svg>", ""].join("\n");
 
-export const initialContent = (path: string) => (isSketch(path) ? writeSketch([newLayer(1)]) : "");
+export const initialContent = (path: string) => (isSketch(path) ? writeSketch(blank()) : "");
 
 function readMark(line: string): Mark | undefined {
   const path =
@@ -98,6 +109,10 @@ function readLayers(lines: string[], flat: boolean) {
       current = readLayer(line);
       if (!current || ids.has(current.id)) return;
       ids.add(current.id);
+    } else if (line.startsWith("<rect ") && !flat) {
+      const match = /^<rect width="100%" height="100%" fill="(#[a-f0-9]{6})"\/>$/.exec(line);
+      if (!match || layers.length || current.background || current.marks.length) return;
+      current.background = match[1];
     } else if (line === "</g>" && !flat) {
       layers.push(current);
       current = undefined;
@@ -113,15 +128,25 @@ function readLayers(lines: string[], flat: boolean) {
 
 // Accept formatting changes between elements without rewriting unknown SVG.
 export function readSketch(source: string): Layer[] | undefined {
-  if (!source) return [newLayer(1)];
+  if (!source) return blank();
   const lines = source
     .trim()
     .split(/\r?\n/)
     .map((line) => line.trim().replace(/\s+\/>$/, "/>"))
     .filter(Boolean);
-  const flat = lines[0] === root + ">";
-  if (!flat && lines[0] !== header) return;
-  if (lines[1] !== paper || lines.at(-1) !== "</svg>") return;
-  const layers = readLayers(lines.slice(2, -1), flat);
-  if (layers && (flat || writeSketch(layers).trimEnd() === lines.join("\n"))) return layers;
+  if (lines.at(-1) !== "</svg>") return;
+  if (lines[0] === header) {
+    const layers = readLayers(lines.slice(1, -1), false);
+    if (layers?.[0].background && writeSketch(layers).trimEnd() === lines.join("\n")) return layers;
+    return;
+  }
+  const oldRoot = root("sans-serif");
+  const flat = lines[0] === oldRoot + ">";
+  if (!flat && lines[0] !== oldRoot + ' data-panqe="1">') return;
+  if (lines[1] !== paper("white")) return;
+  const body = lines.slice(2, -1);
+  const layers = readLayers(body, flat);
+  if (!layers || layers.some((layer) => layer.background || layer.id === 0)) return;
+  if (!flat && layers.flatMap(writeLayer).join("\n") !== body.join("\n")) return;
+  return [backgroundLayer(), ...layers];
 }

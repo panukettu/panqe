@@ -29,6 +29,7 @@ function LayerName({ layer, selected, onSelect, onRename }: NameProps) {
       onClick={onSelect}
       onDoubleClick={onRename}
     >
+      {layer.background && <i style={{ backgroundColor: layer.background }} />}
       <span>{layer.name}</span>
       {layer.hidden && <small>hidden</small>}
       {layer.locked && <small>locked</small>}
@@ -63,10 +64,22 @@ function LayerActions({ layers, active, onChange, rename }: Props & { rename: ()
   };
   return (
     <div className="layer-actions">
+      {active.background && (
+        <input
+          type="color"
+          aria-label="background color"
+          title="background color"
+          value={active.background}
+          disabled={active.locked}
+          onChange={(e) =>
+            onChange(layers.with(i, { ...active, background: e.currentTarget.value }))
+          }
+        />
+      )}
       <button
         aria-label="raise layer"
         title="raise layer"
-        disabled={i === layers.length - 1}
+        disabled={i === 0 || i === layers.length - 1}
         onClick={() => move(i + 1)}
       >
         ↑
@@ -74,7 +87,7 @@ function LayerActions({ layers, active, onChange, rename }: Props & { rename: ()
       <button
         aria-label="lower layer"
         title="lower layer"
-        disabled={i === 0}
+        disabled={i <= 1}
         onClick={() => move(i - 1)}
       >
         ↓
@@ -87,7 +100,7 @@ function LayerActions({ layers, active, onChange, rename }: Props & { rename: ()
       </button>
       <button onClick={rename}>rename</button>
       <button
-        disabled={layers.length === 1 || active.locked}
+        disabled={i === 0 || active.locked}
         aria-label="delete layer"
         onClick={() => onChange(layers.toSpliced(i, 1))}
       >

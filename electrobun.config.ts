@@ -94,6 +94,7 @@ export default {
       ),
       // TypeScript 7's native compiler, run as the editor's language server (src/bun/lsp.ts), and its lib .d.ts files.
       "node_modules/@typescript/typescript-darwin-arm64/lib": "typescript",
+      "assets/fonts/erisevka/ErisevkaTerm-Regular.woff2": `${view}/fonts/ErisevkaTerm-Regular.woff2`,
       "assets/fonts/OFL.txt": `${view}/fonts/OFL.txt`,
       ...Object.fromEntries(
         fonts.map((style) => [

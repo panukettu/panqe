@@ -1,5 +1,12 @@
 /* Erisevka (custom Iosevka build), SIL OFL 1.1: see fonts/OFL.txt */
 @font-face {
+  font-family: "Erisevka Term";
+  src: url("fonts/ErisevkaTerm-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "Erisevka";
   src: url("fonts/Erisevka-SemiLight.woff2") format("woff2");
   font-weight: 350;
@@ -2283,7 +2290,9 @@ body {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 15%, var(--bg));
 }
-.sketch-tools i {
+.sketch-tools i,
+.layer-name i {
+  flex: none;
   width: 13px;
   height: 13px;
   border-radius: 50%;
@@ -2303,16 +2312,30 @@ body {
   aspect-ratio: 3 / 2;
   cursor: crosshair;
   touch-action: none;
-  background: radial-gradient(#dde2ea 1px, transparent 1px) center / 16px 16px white;
+  background: radial-gradient(#8390a445 1px, transparent 1px) center / 16px 16px;
   border-radius: 4px;
   box-shadow: 0 1px 5px #0002;
+}
+.sketch-paper svg[data-transparent] {
+  background: repeating-conic-gradient(#d5d7dc 0 25%, #f6f7fa 0 50%) 0 0 / 20px 20px;
+}
+.layer-actions input[type="color"] {
+  width: 26px;
+  height: 24px;
+  padding: 1px;
+  cursor: pointer;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.sketch-paper foreignObject {
+  background: inherit;
 }
 .sketch-paper input {
   width: 100%;
   box-sizing: border-box;
-  font-family: sans-serif;
   border: 1px solid var(--accent);
-  background: white;
+  background: transparent;
   user-select: text;
   -webkit-user-select: text;
 }

@@ -1,3 +1,4 @@
+import { initialContent } from "../shared/sketch-format";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -615,9 +616,11 @@ export const openDoc = async (path: string): Promise<Doc> => {
   let info = await localFileInfo(path);
   if (!info) {
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, "", { flag: "wx" }).catch((err: NodeJS.ErrnoException) => {
-      if (err.code !== "EEXIST") throw err;
-    });
+    try {
+      await writeFile(path, initialContent(path), { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
     info = await localFileInfo(path);
     if (!info) throw new Error(`${path} disappeared while opening it.`);
   }

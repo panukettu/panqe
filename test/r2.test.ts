@@ -246,3 +246,12 @@ describe("cloudflare r2", () => {
     expect(calls[1]!.url.pathname).toBe("/my-bucket/panqe/sub/notes/new/");
   });
 });
+
+test("new R2 sketches start with the SVG stored in the bucket", async () => {
+  const { r2, calls } = setup(
+    ({ method }) => new Response(null, { status: method === "GET" ? 404 : 200 }),
+  );
+  const opened = await r2.openWithContent!(location("plans.sketch.svg"));
+  expect(opened.content).toStartWith("<svg ");
+  expect(calls[1].body).toBe(opened.content);
+});

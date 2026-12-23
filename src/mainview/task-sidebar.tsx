@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fileName } from "../shared/cloud";
 import { isValidTaskSegment, type TaskList, type Subtask, type Task } from "../shared/tasks";
 import { FileExplorer, type WorkspaceFileProps } from "./file-explorer";
-import { isSketch, sketchSuffix } from "./sketch-format";
+import { isSketch, sketchSuffix } from "../shared/sketch-format";
 import { setExpanded, type TaskExpansion } from "./task-navigation";
 
 const tabs = ["tasks", "files", "sketch"] as const;
@@ -119,9 +119,9 @@ export function TaskSidebar(props: TaskSidebarProps) {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             e.preventDefault();
             const step = e.key === "ArrowRight" ? 1 : -1;
-            const index = (tabs.indexOf(tab) + step + tabs.length) % tabs.length;
-            e.currentTarget.querySelectorAll("button")[index].focus();
-            onSelectTab(tabs[index]);
+            const buttons = Array.from(e.currentTarget.querySelectorAll("button"));
+            const current = buttons.findIndex((button) => button === e.target);
+            buttons[(current + step + buttons.length) % buttons.length].focus();
           }}
         >
           {tabs.map((name) => (

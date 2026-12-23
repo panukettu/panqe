@@ -1,3 +1,4 @@
+import { initialContent } from "../shared/sketch-format";
 import { cloudFolders, cloudPath } from "../shared/cloud";
 import type {
   AccessTokens,
@@ -102,6 +103,15 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
     return parent;
   };
 
+  const upload = async (id: string, content: string, mimeType: string) =>
+    (
+      await json<{ md5Checksum?: string }>(`${UPLOAD}/${id}?uploadType=media&fields=md5Checksum`, {
+        method: "PATCH",
+        headers: { "content-type": mimeType },
+        body: content,
+      })
+    ).md5Checksum ?? "";
+
   return {
     open: async (location: CloudLocation): Promise<CloudFile> => {
       const { workingDirectory, defaultFilename: name } = location;
@@ -114,6 +124,8 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
         );
       }
       const file = plain ?? (await create({ name, mimeType: NEW_FILE_TYPE, parents: [parent] }));
+      const seed = plain ? "" : initialContent(name);
+      if (seed) await upload(file.id, seed, file.mimeType);
       const parsedMod = file.modifiedTime ? Date.parse(file.modifiedTime) : NaN;
       return {
         id: file.id,
@@ -195,17 +207,7 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
 
     download: async (id: string) => (await call(`${FILES}/${id}?alt=media`)).text(),
 
-    upload: async (id: string, content: string, mimeType: string) =>
-      (
-        await json<{ md5Checksum?: string }>(
-          `${UPLOAD}/${id}?uploadType=media&fields=md5Checksum`,
-          {
-            method: "PATCH",
-            headers: { "content-type": mimeType },
-            body: content,
-          },
-        )
-      ).md5Checksum ?? "",
+    upload,
 
     rename: async (file: CloudFile, newName: string): Promise<CloudFile> => {
       const pathSlash = file.path.lastIndexOf("/");

@@ -1,3 +1,4 @@
+import { initialContent } from "../shared/sketch-format";
 import { createHash, createHmac } from "node:crypto";
 import { cloudFolders, cloudPath, fileName } from "../shared/cloud";
 import type { CloudFile, CloudLocation, DirEntry, Drive, R2Config } from "../shared/types";
@@ -196,12 +197,13 @@ export const createR2 = (
         };
       }
       if (head.status !== 404) throw new Error(`Cloudflare R2: ${await describe(head)}`);
-      // Create empty object only if another client didn't create it in the meantime.
+      // Create object only if another client didn't create it in the meantime.
+      const content = initialContent(key);
       const put = await send(
         "PUT",
         url,
         { "content-type": NEW_FILE_TYPE, "if-none-match": "*" },
-        "",
+        content,
       );
       if (!put.ok && put.status !== 412) {
         throw new Error(`Cloudflare R2: ${await describe(put)}`);
@@ -236,11 +238,12 @@ export const createR2 = (
         };
       }
       if (res.status !== 404) throw new Error(`Cloudflare R2: ${await describe(res)}`);
+      const content = initialContent(key);
       const put = await send(
         "PUT",
         url,
         { "content-type": NEW_FILE_TYPE, "if-none-match": "*" },
-        "",
+        content,
       );
       if (!put.ok && put.status !== 412) {
         throw new Error(`Cloudflare R2: ${await describe(put)}`);
@@ -265,7 +268,8 @@ export const createR2 = (
         };
       }
       const md5 =
-        stripEtag(put.headers.get("etag")) || createHash("md5").update("", "utf8").digest("hex");
+        stripEtag(put.headers.get("etag")) ||
+        createHash("md5").update(content, "utf8").digest("hex");
       return {
         file: {
           id: key,
@@ -274,7 +278,7 @@ export const createR2 = (
           lastModifiedMs: Date.now(),
         },
         md5,
-        content: "",
+        content,
       };
     },
 

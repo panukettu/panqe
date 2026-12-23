@@ -435,3 +435,9 @@ describe("languageForPath", () => {
     expect(languageForPath("/x/notes.txt")).toBe("plaintext");
   });
 });
+
+test("opening a new sketch creates a viewable blank SVG", async () => {
+  const doc = await openDoc(join(home, "ideas.sketch.svg"));
+  expect(doc.content).toStartWith("<svg ");
+  expect((await Bun.file(doc.path).text()).trim()).toEndWith("</svg>");
+});

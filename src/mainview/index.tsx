@@ -93,8 +93,14 @@ import {
   type TaskExpansion,
   type TaskRow,
 } from "./task-navigation";
-import { finishSketchLabel, Sketch } from "./sketch";
-import { isSketch, readSketch, writeSketch, type Mark } from "./sketch-format";
+import { finishSketchInput, Sketch } from "./sketch";
+import {
+  isSketch,
+  readSketch,
+  writeSketch,
+  initialContent,
+  type Layer,
+} from "../shared/sketch-format";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
@@ -399,7 +405,7 @@ function App() {
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(false);
   const taskSidebarOpenRef = useRef(false);
   taskSidebarOpenRef.current = taskSidebarOpen;
-  const [sketch, setSketch] = useState<Mark[]>();
+  const [sketch, setSketch] = useState<Layer[]>();
   const lastSketch = useRef(new Map<string, string>());
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("tasks");
   const sidebarTabRef = useRef<SidebarTab>("tasks");
@@ -573,7 +579,7 @@ function App() {
         const isCloud = isCloudPath(path);
         const cursorAtSave = path === shownPath.current ? (editor.current?.cursorOffset() ?? 0) : 0;
         const { saved } = await withCloudOp(isCloud, () =>
-          rpc.request.save({ path, content, manual }),
+          rpc.request.save({ path, content: content || initialContent(path), manual }),
         );
         if (saved) {
           const savedAt = Date.now();
@@ -949,7 +955,7 @@ function App() {
       });
     }
     const task = async () => {
-      finishSketchLabel();
+      finishSketchInput();
       switching.current = true;
       try {
         // Autosave on: land pending edits (and so settings changes) first.
@@ -1113,6 +1119,12 @@ function App() {
         void refreshTasks();
       } else {
         if (doc.kind === "local" || doc.kind === "cloud") {
+          const key = workspaceCacheKey(
+            doc.kind,
+            cloudProviderFromPath(doc.path),
+            workspaceRootRef.current,
+          );
+          if (lastSketch.current.get(key) === fileName(oldPath)) lastSketch.current.delete(key);
           rememberFile(
             doc.path,
             workspaceRootRef.current,
@@ -2204,7 +2216,7 @@ function App() {
   const hideCurrentView = (): Promise<void> => {
     if (closingRef.current || hidingRef.current) return hidePending.current;
     const task = async () => {
-      finishSketchLabel();
+      finishSketchInput();
       hidingRef.current = true;
       try {
         await switchPending.current;
@@ -2824,7 +2836,7 @@ function App() {
   useEffect(() => {
     let mounted = true;
     const stopClose = onPrepareClose(async () => {
-      finishSketchLabel();
+      finishSketchInput();
       closingRef.current = true;
       setClosing(true);
       closePalette();
@@ -3035,7 +3047,7 @@ function App() {
       if (editorEl.current?.hidden) {
         if (matchesKeybinding(kb["file.save"], e))
           return hit(() => {
-            finishSketchLabel();
+            finishSketchInput();
             void saver.save(true);
           });
         if (!(e.target instanceof HTMLInputElement)) {
@@ -4232,11 +4244,11 @@ function App() {
       {sketch && (
         <Sketch
           key={shownFilePath}
-          marks={sketch}
+          layers={sketch}
           onHistory={(action) => editor.current?.runCommand(`cm:${action}`)}
-          onChange={(marks) => {
+          onChange={(layers) => {
             if (shownFilePath === shownPath.current && !closingRef.current && !hidingRef.current)
-              editor.current?.replace(writeSketch(marks));
+              editor.current?.replace(writeSketch(layers));
           }}
           onExit={exitSketch}
         />

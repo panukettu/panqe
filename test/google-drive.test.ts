@@ -163,3 +163,9 @@ describe("google drive", () => {
     ).rejects.toThrow("already exists");
   });
 });
+
+test("new Drive sketches start with a blank SVG", async () => {
+  const { drive, calls } = setup(() => []);
+  await drive.open(location("notes.sketch.svg"));
+  expect(calls.find((c) => c.method === "PATCH")?.body).toStartWith("<svg ");
+});

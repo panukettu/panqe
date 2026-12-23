@@ -28,6 +28,8 @@
   "view.toggleTasks": "Opt+B",
   "view.toggleSketch": "Opt+S",
   "sketch.pen": "P",
+  "sketch.brush": "B",
+  "sketch.smoothing": "S",
   "sketch.box": "R",
   "sketch.ellipse": "O",
   "sketch.triangle": "Y",

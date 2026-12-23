@@ -2350,6 +2350,18 @@ body {
   padding: 0;
   height: 24px;
 }
+.sketch-tools input[type="range"] {
+  width: clamp(62px, 11cqw, 104px);
+  margin: 0 3px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.sketch-width {
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  margin-right: 3px;
+}
 .sketch input[type="color"] {
   width: 26px;
   height: 24px;
@@ -2365,8 +2377,13 @@ body {
 .sketch-paper input {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--accent);
+  appearance: none;
+  padding: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
   background: transparent;
+  caret-color: currentColor;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -2518,7 +2535,7 @@ body {
     max-height: 46px;
   }
 }
-@container (width < 620px) {
+@container (width < 730px) {
   .sketch-tools > div,
   .layer-actions {
     gap: 1px;

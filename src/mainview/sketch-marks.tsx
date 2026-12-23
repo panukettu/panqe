@@ -10,8 +10,10 @@ import {
 } from "../shared/sketch-format";
 
 export function Shape({ mark }: { mark: Mark }) {
-  if ("d" in mark)
+  if ("d" in mark) {
+    if (mark.width === undefined) return <path fill={mark.color} d={mark.d} />;
     return <path fill="none" stroke={mark.color} strokeWidth={mark.width} d={mark.d} />;
+  }
   return (
     <text fill={mark.color} x={mark.x} y={mark.y}>
       {mark.text}

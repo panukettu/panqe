@@ -3051,7 +3051,11 @@ function App() {
             finishSketchInput();
             void saver.save(true);
           });
-        if (!(e.target instanceof HTMLInputElement) || e.target.type === "color") {
+        if (
+          !(e.target instanceof HTMLInputElement) ||
+          e.target.type === "color" ||
+          e.target.type === "range"
+        ) {
           if (matchesKeybinding(kb["edit.undo"], e))
             return hit(() => editor.current?.runCommand("cm:undo"));
           if (matchesKeybinding(kb["edit.redo"], e))

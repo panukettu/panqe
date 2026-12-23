@@ -11,6 +11,7 @@ import {
   type Size,
   type SketchDocument,
 } from "../shared/sketch-format";
+import { inkStroke, type Ink, type Sample } from "./sketch-ink";
 import { LayerBar } from "./sketch-layers";
 import { Drawing, Shape } from "./sketch-marks";
 import { colors, History, Toolbar, type Brush, type Controls } from "./sketch-tools";
@@ -20,13 +21,12 @@ type Props = Controls & {
   onChange: (doc: SketchDocument, action: string) => void;
 };
 
-type Drag = {
-  id: number;
-  start: Point;
-  reach: Point;
-  stroke: Stroke;
-  tool: Exclude<Brush["tool"], "move" | "eraser" | "text">;
+type ShapeDrag = {
+  color: string;
+  width: number;
+  tool: Exclude<Brush["tool"], Ink["tool"] | "move" | "eraser" | "text">;
 };
+type Drag = { id: number; start: Point; reach: Point } & (Ink | ShapeDrag);
 type Move = { id: number; start: Point; index: number; reach: Point };
 type Preview = { stroke: Stroke; tool: Drag["tool"] } | { marks: Mark[]; moving: number };
 type Editing = { label: Label; index?: number };
@@ -43,7 +43,7 @@ function point(e: CanvasEvent, sample = e.nativeEvent): Point {
   };
 }
 
-function path({ start, tool, stroke }: Drag, { x, y }: Point) {
+function path({ start, tool, width }: Drag, { x, y }: Point) {
   const from = `M${start.x} ${start.y}`;
   if (tool === "box") return `${from} H${x} V${y} H${start.x} Z`;
   const cx = (start.x + x) / 2;
@@ -56,9 +56,8 @@ function path({ start, tool, stroke }: Drag, { x, y }: Point) {
   if (tool === "diamond") return `M${cx} ${start.y} L${x} ${cy} L${cx} ${y} L${start.x} ${cy} Z`;
   const end = `L${x} ${y}`;
   if (tool === "line") return `${from} ${end}`;
-  if (tool === "pen") return `${stroke.d} ${end}`;
   const angle = Math.atan2(y - start.y, x - start.x);
-  const size = Math.min(16 + stroke.width, Math.hypot(y - start.y, x - start.x) / 2);
+  const size = Math.min(16 + width, Math.hypot(y - start.y, x - start.x) / 2);
   const wings = [-0.5, 0.5].map(
     (offset) =>
       `${Math.round(x - size * Math.cos(angle + offset))} ${Math.round(y - size * Math.sin(angle + offset))}`,
@@ -102,7 +101,7 @@ type CanvasProps = {
 };
 
 function validDrag({ start, tool }: Drag, end: Point) {
-  if (tool === "pen") return true;
+  if (tool === "pen" || tool === "brush") return true;
   const dx = Math.abs(start.x - end.x);
   const dy = Math.abs(start.y - end.y);
   return tool === "arrow" || tool === "line" ? Math.hypot(dx, dy) >= 3 : Math.min(dx, dy) >= 3;
@@ -123,19 +122,36 @@ function moveMark(mark: Mark, start: Point, end: Point, size: Size): Mark {
   };
 }
 
-function extend(drag: Drag, event: CanvasEvent) {
-  const samples = drag.tool === "pen" ? event.nativeEvent.getCoalescedEvents?.() : undefined;
-  for (const sample of samples?.length ? samples : [event.nativeEvent]) {
-    const end = point(event, sample);
-    drag.stroke = { ...drag.stroke, d: path(drag, end) };
-    const previous = drag.tool === "pen" ? drag.reach : drag.start;
-    drag.reach = { x: Math.max(previous.x, end.x), y: Math.max(previous.y, end.y) };
+function inkSample(pos: Point, event: globalThis.PointerEvent): Sample {
+  return event.pointerType === "pen" ? { ...pos, pressure: event.pressure } : pos;
+}
+
+function extend(drag: Drag, event: CanvasEvent, end: Point): Stroke {
+  if (!("samples" in drag)) {
+    drag.reach = { x: Math.max(drag.start.x, end.x), y: Math.max(drag.start.y, end.y) };
+    return { color: drag.color, width: drag.width, d: path(drag, end) };
   }
-  return drag.stroke;
+  const coalesced = event.nativeEvent.getCoalescedEvents?.() ?? [];
+  for (const sample of [...coalesced, event.nativeEvent]) {
+    const pos = sample === event.nativeEvent ? end : point(event, sample);
+    const previous = drag.samples[drag.samples.length - 1];
+    if (previous.x === pos.x && previous.y === pos.y) continue;
+    drag.samples.push(inkSample(pos, sample));
+    drag.reach = { x: Math.max(drag.reach.x, pos.x), y: Math.max(drag.reach.y, pos.y) };
+  }
+  return inkStroke(drag);
 }
 
 function markIndex(target: EventTarget) {
   return Number((target as Element).closest("[data-mark]")?.getAttribute("data-mark"));
+}
+
+function startMove(e: CanvasEvent, start: Point, index: number): Move {
+  const box = (e.target as SVGGraphicsElement).getBoundingClientRect();
+  const reach = new DOMPoint(box.right, box.bottom).matrixTransform(
+    e.currentTarget.getScreenCTM()!.inverse(),
+  );
+  return { id: e.pointerId, start, index, reach };
 }
 
 function usePointer({ active, brush, update, size }: CanvasProps) {
@@ -166,14 +182,12 @@ function usePointer({ active, brush, update, size }: CanvasProps) {
     if (tool === "move" && !mark) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     if (tool === "move") {
-      const box = (e.target as SVGGraphicsElement).getBoundingClientRect();
-      const reach = new DOMPoint(box.right, box.bottom).matrixTransform(
-        e.currentTarget.getScreenCTM()!.inverse(),
-      );
-      drag.current = { id: e.pointerId, start, index, reach };
+      drag.current = startMove(e, start, index);
+    } else if (tool === "pen" || tool === "brush") {
+      const samples = [inkSample(start, e.nativeEvent)];
+      drag.current = { ...brush, id: e.pointerId, start, reach: start, tool, samples };
     } else {
-      const stroke = { color, width, d: `M${start.x} ${start.y}` };
-      drag.current = { id: e.pointerId, start, stroke, tool, reach: start };
+      drag.current = { id: e.pointerId, start, reach: start, tool, width, color };
     }
   };
   return { editing, edit, drag, preview, setPreview, begin };
@@ -200,7 +214,7 @@ function useDrawing(props: CanvasProps) {
           marks: active.marks.with(current.index, moveMark(mark, current.start, end, props.size)),
         };
     } else if (validDrag(current, end)) {
-      next = { stroke: extend(current, e), tool: current.tool };
+      next = { stroke: extend(current, e, end), tool: current.tool };
     }
     if (e.type === "pointermove") return setPreview(next);
     if (next && "marks" in next) {
@@ -208,7 +222,9 @@ function useDrawing(props: CanvasProps) {
         x: current.reach.x + end.x - current.start.x,
         y: current.reach.y + end.y - current.start.y,
       });
-    } else if (next) update([...active.marks, next.stroke], next.tool, current.reach);
+    } else if (next) {
+      update([...active.marks, next.stroke], next.tool, current.reach);
+    }
     cancel(e);
   };
   const doubleClick = (e: React.MouseEvent) => {
@@ -331,7 +347,7 @@ function useSketchColors(doc: SketchDocument) {
   return {
     layers,
     background: theme.background,
-    brush: brush ?? { tool: "pen" as const, color: ink, width: 4 },
+    brush: brush ?? { tool: "pen" as const, color: ink, width: 4, smoothing: false },
     select,
   };
 }
@@ -355,10 +371,11 @@ export function Sketch(props: Props) {
   const { active, disabled, setSelected } = useActiveLayer(layers);
   const update = (marks: Mark[], action: string, reach?: Point) => {
     if (disabled) return;
+    const margin = Math.max(8, brush.width);
     onChange(
       {
-        width: reach && reach.x + 8 > doc.width ? size.width : doc.width,
-        height: reach && reach.y + 8 > doc.height ? size.height : doc.height,
+        width: reach && reach.x + margin > doc.width ? size.width : doc.width,
+        height: reach && reach.y + margin > doc.height ? size.height : doc.height,
         layers: layers.with(layers.indexOf(active), { ...active, marks }),
       },
       action,

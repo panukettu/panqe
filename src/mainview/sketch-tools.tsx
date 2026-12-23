@@ -5,9 +5,9 @@ import type { SketchHistory } from "./editor";
 import { Icon, IconButton } from "./sketch-icons";
 
 const shapes = ["box", "ellipse", "triangle", "diamond", "line"] as const;
-const tools = ["pen", ...shapes, "arrow", "text", "move", "eraser"] as const;
+const tools = ["pen", "brush", ...shapes, "arrow", "text", "move", "eraser"] as const;
 type Tool = (typeof tools)[number];
-export type Brush = { tool: Tool; color: string; width: number };
+export type Brush = { tool: Tool; color: string; width: number; smoothing: boolean };
 type BrushProps = { brush: Brush; select: (brush: Brush) => void };
 export type Controls = {
   keybindings: Keybindings;
@@ -60,15 +60,16 @@ function useToolKeys({ brush, select, keybindings, toggleGrid }: ToolbarProps) {
       if (
         event.target instanceof Element &&
         event.target.closest(
-          "input:not([type=color]), textarea, select, [contenteditable=true], .palette, [role=dialog]",
+          "input:not([type=color],[type=range]), textarea, select, [contenteditable=true], .palette, [role=dialog]",
         )
       )
         return;
-      for (const tool of [...tools, "grid"] as const) {
+      for (const tool of [...tools, "grid", "smoothing"] as const) {
         const binding = keybindings[`sketch.${tool}`];
         if (!binding || !matchesShortcut(parseStroke(binding, true), event)) continue;
         event.preventDefault();
         if (tool === "grid") toggleGrid();
+        else if (tool === "smoothing") select({ ...brush, smoothing: !brush.smoothing });
         else select({ ...brush, tool });
         return;
       }
@@ -137,13 +138,14 @@ function Tools(props: ToolbarProps) {
   const { brush, select, keybindings } = props;
   return (
     <div>
-      {(["pen", "shapes", "arrow", "text", "move", "eraser"] as const).map((tool) =>
+      {(["pen", "brush", "shapes", "arrow", "text", "move", "eraser"] as const).map((tool) =>
         tool === "shapes" ? (
           <ShapePicker key={tool} {...props} />
         ) : (
           <IconButton
             key={tool}
             icon={tool}
+            label={tool === "brush" ? "artistic pen" : tool}
             shortcut={keybindings[`sketch.${tool}`]}
             aria-pressed={tool === brush.tool}
             onClick={() => select({ ...brush, tool })}
@@ -195,17 +197,24 @@ export function Toolbar(props: ToolbarProps) {
       <Tools {...props} />
       <Ink brush={brush} select={select} />
       <div>
-        {[2, 4, 8].map((width) => (
-          <button
-            key={width}
-            aria-label={`stroke width ${width}`}
-            title={`stroke width ${width}`}
-            aria-pressed={brush.width === width}
-            onClick={() => select({ ...brush, width })}
-          >
-            <i style={{ width, height: width }} />
-          </button>
-        ))}
+        <input
+          type="range"
+          min="1"
+          max="40"
+          step="1"
+          aria-label="stroke width"
+          title={`stroke width · ${brush.width}`}
+          value={brush.width}
+          onChange={(e) => select({ ...brush, width: e.currentTarget.valueAsNumber })}
+        />
+        <span className="sketch-width">{brush.width}</span>
+        <IconButton
+          icon="smoothing"
+          title="smooth freehand strokes"
+          shortcut={props.keybindings["sketch.smoothing"]}
+          aria-pressed={brush.smoothing}
+          onClick={() => select({ ...brush, smoothing: !brush.smoothing })}
+        />
       </div>
       <Utilities {...props} />
     </div>

@@ -2,7 +2,7 @@ export const sketchSuffix = ".sketch.svg";
 export const isSketch = (path?: string) => !!path?.endsWith(sketchSuffix);
 
 export type Point = { x: number; y: number };
-export type Stroke = { color: string; width: number; d: string; offset?: Point };
+export type Stroke = { color: string; width?: number; d: string; offset?: Point };
 export type Label = Point & { color: string; text: string };
 export type Mark = Stroke | Label;
 export type Layer = {
@@ -58,6 +58,7 @@ export const transform = (mark: Stroke) =>
 function writeMark(mark: Mark) {
   if ("d" in mark) {
     const offset = mark.offset ? ` transform="${transform(mark)}"` : "";
+    if (mark.width === undefined) return `<path fill="${mark.color}" d="${mark.d}"${offset}/>`;
     return `<path fill="none" stroke="${mark.color}" stroke-width="${mark.width}" d="${mark.d}"${offset}/>`;
   }
   return `<text fill="${mark.color}" x="${mark.x}" y="${mark.y}">${escapeText(mark.text)}</text>`;
@@ -82,12 +83,13 @@ export const initialContent = (path: string) => (isSketch(path) ? writeSketch(bl
 
 function readMark(line: string): Mark | undefined {
   const path =
-    /^<path fill="none" stroke="(#[\da-f]{6})" stroke-width="(\d+)" d="([MLHVZA\d .-]+)"(?: transform="translate\((-?\d+) (-?\d+)\)")?\/>$/.exec(
+    /^<path fill="(?:(#[\da-f]{6})|none" stroke="(#[\da-f]{6})" stroke-width="(\d+))" d="([MLHVZAQ\d .-]+)"(?: transform="translate\((-?\d+) (-?\d+)\)")?\/>$/.exec(
       line,
     );
   if (path) {
-    const stroke: Stroke = { color: path[1], width: Number(path[2]), d: path[3] };
-    if (path[4]) stroke.offset = { x: Number(path[4]), y: Number(path[5]) };
+    const stroke: Stroke = { color: path[1] ?? path[2], d: path[4] };
+    if (path[3]) stroke.width = Number(path[3]);
+    if (path[5]) stroke.offset = { x: Number(path[5]), y: Number(path[6]) };
     return stroke;
   }
   const label = /^<text fill="(#[\da-f]{6})" x="(\d+)" y="(\d+)">([^<>]*)<\/text>$/.exec(line);

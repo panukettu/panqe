@@ -150,6 +150,16 @@
       "default": "P",
       "description": "Select the pen tool while sketching."
     },
+    "sketch.brush": {
+      "type": "string",
+      "default": "B",
+      "description": "Select the variable-width artistic pen while sketching."
+    },
+    "sketch.smoothing": {
+      "type": "string",
+      "default": "S",
+      "description": "Toggle smoothing for new freehand strokes."
+    },
     "sketch.box": {
       "type": "string",
       "default": "R",

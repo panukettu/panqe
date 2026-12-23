@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { inkStroke } from "../src/mainview/sketch-ink";
 import { initialContent, readSketch, writeSketch } from "../src/shared/sketch-format";
 
 const background = {
@@ -107,4 +108,24 @@ test("fills follow their layers when reordered, removed or drawn over with an el
   expect(readSketch(writeSketch(ordered))).toEqual(ordered);
   const transparent = { ...drawing, layers: [layers[1]] };
   expect(readSketch(writeSketch(transparent))).toEqual(transparent);
+});
+
+test("smooth ink and moved brush outlines reopen without adding a frame to labels", () => {
+  const ink = {
+    samples: Array.from({ length: 50 }, (_, i) => ({ x: 5 + i * 4, y: 30 + (i % 2) * 2 })),
+    width: 13,
+    smoothing: true,
+    color: "#abcdef",
+  };
+  const marks = [
+    inkStroke({ ...ink, tool: "pen" }),
+    { ...inkStroke({ ...ink, tool: "brush" }), offset: { x: 7, y: -3 } },
+    { color: "#abc123", x: 30, y: 90, text: "idea" },
+  ];
+  const doc = { ...drawing, layers: [{ ...layers[1], marks }] };
+  const svg = writeSketch(doc);
+  expect(svg).toMatch(/stroke-width="13" d="M5 30 Q.* L201 32"/);
+  expect(svg).toMatch(/<path fill="#abcdef" d="M.* Z" transform="translate\(7 -3\)"\/>/);
+  expect(svg).not.toMatch(/<rect|<foreignObject|<input/);
+  expect(readSketch(svg)).toEqual(doc);
 });

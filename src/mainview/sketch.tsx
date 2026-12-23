@@ -1,8 +1,7 @@
-import { memo, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import {
   labelFont,
   labelSize,
-  transform,
   viewBox,
   type Label,
   type Layer,
@@ -13,22 +12,12 @@ import {
   type SketchDocument,
 } from "../shared/sketch-format";
 import { LayerBar } from "./sketch-layers";
+import { Drawing, Shape } from "./sketch-marks";
+import { colors, History, Toolbar, type Brush, type Controls } from "./sketch-tools";
 
-const tools = ["pen", "box", "arrow", "text", "move", "eraser"] as const;
-type Tool = (typeof tools)[number];
-const colors = {
-  ink: "#202737",
-  white: "#ffffff",
-  blue: "#2563cf",
-  red: "#d53c45",
-  green: "#088567",
-  purple: "#8644bf",
-};
-type Props = {
+type Props = Controls & {
   doc: SketchDocument;
-  onChange: (doc: SketchDocument) => void;
-  onHistory: (action: "undo" | "redo") => void;
-  onExit: () => void;
+  onChange: (doc: SketchDocument, action: string) => void;
 };
 
 type Drag = {
@@ -36,10 +25,10 @@ type Drag = {
   start: Point;
   reach: Point;
   stroke: Stroke;
-  tool: "pen" | "box" | "arrow";
+  tool: Exclude<Brush["tool"], "move" | "eraser" | "text">;
 };
 type Move = { id: number; start: Point; index: number; reach: Point };
-type Preview = { stroke: Stroke } | { marks: Mark[] };
+type Preview = { stroke: Stroke; tool: Drag["tool"] } | { marks: Mark[]; moving: number };
 type Editing = { label: Label; index?: number };
 type CanvasEvent = PointerEvent<SVGSVGElement>;
 
@@ -57,7 +46,16 @@ function point(e: CanvasEvent, sample = e.nativeEvent): Point {
 function path({ start, tool, stroke }: Drag, { x, y }: Point) {
   const from = `M${start.x} ${start.y}`;
   if (tool === "box") return `${from} H${x} V${y} H${start.x} Z`;
+  const cx = (start.x + x) / 2;
+  const cy = (start.y + y) / 2;
+  if (tool === "ellipse") {
+    const arc = `A${Math.abs(cx - x)} ${Math.abs(cy - y)} 0 1 0`;
+    return `M${start.x} ${cy} ${arc} ${x} ${cy} ${arc} ${start.x} ${cy} Z`;
+  }
+  if (tool === "triangle") return `M${cx} ${start.y} L${x} ${y} H${start.x} Z`;
+  if (tool === "diamond") return `M${cx} ${start.y} L${x} ${cy} L${cx} ${y} L${start.x} ${cy} Z`;
   const end = `L${x} ${y}`;
+  if (tool === "line") return `${from} ${end}`;
   if (tool === "pen") return `${stroke.d} ${end}`;
   const angle = Math.atan2(y - start.y, x - start.x);
   const size = Math.min(16 + stroke.width, Math.hypot(y - start.y, x - start.x) / 2);
@@ -66,95 +64,6 @@ function path({ start, tool, stroke }: Drag, { x, y }: Point) {
       `${Math.round(x - size * Math.cos(angle + offset))} ${Math.round(y - size * Math.sin(angle + offset))}`,
   );
   return `${from} ${end} M${wings[0]} ${end} L${wings[1]}`;
-}
-
-function Shape({ mark }: { mark: Mark }) {
-  if ("d" in mark)
-    return <path fill="none" stroke={mark.color} strokeWidth={mark.width} d={mark.d} />;
-  return (
-    <text fill={mark.color} x={mark.x} y={mark.y}>
-      {mark.text}
-    </text>
-  );
-}
-
-const Drawing = memo(function Drawing({ marks }: Pick<Layer, "marks">) {
-  return marks.map((mark, i) => (
-    <g key={i} data-mark={i} transform={"d" in mark ? transform(mark) : undefined}>
-      <Shape mark={mark} />
-      {"d" in mark && <path fill="none" d={mark.d} stroke="transparent" strokeWidth="16" />}
-    </g>
-  ));
-});
-
-type Brush = { tool: Tool; color: string; width: number };
-type BrushProps = { brush: Brush; select: (brush: Brush) => void };
-
-function Ink({ brush, select }: BrushProps) {
-  return (
-    <div className="sketch-ink">
-      <input
-        type="color"
-        aria-label="foreground color"
-        title="foreground color"
-        value={brush.color}
-        onChange={(e) => select({ ...brush, color: e.currentTarget.value })}
-      />
-      {Object.entries(colors).map(([name, value]) => (
-        <button
-          key={name}
-          aria-label={name}
-          title={name}
-          aria-pressed={brush.color === value}
-          onClick={() => select({ ...brush, color: value })}
-        >
-          <i style={{ background: value }} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-type ToolbarProps = Pick<Props, "onHistory" | "onExit"> &
-  BrushProps & { clear: () => void; disabled: boolean };
-
-function Toolbar({ brush, select, onHistory, clear, disabled, onExit }: ToolbarProps) {
-  return (
-    <div className="sketch-tools" role="group" aria-label="drawing tools">
-      <div>
-        {tools.map((tool) => (
-          <button
-            key={tool}
-            aria-pressed={tool === brush.tool}
-            onClick={() => select({ ...brush, tool })}
-          >
-            {tool}
-          </button>
-        ))}
-      </div>
-      <Ink brush={brush} select={select} />
-      <div>
-        {[2, 4, 8].map((width) => (
-          <button
-            key={width}
-            aria-label={`stroke width ${width}`}
-            aria-pressed={brush.width === width}
-            onClick={() => select({ ...brush, width })}
-          >
-            <i style={{ width, height: width }} />
-          </button>
-        ))}
-      </div>
-      <div>
-        <button onClick={() => onHistory("undo")}>undo</button>
-        <button onClick={() => onHistory("redo")}>redo</button>
-        <button disabled={disabled} title="clear active layer" onClick={clear}>
-          clear
-        </button>
-        <button onClick={onExit}>done</button>
-      </div>
-    </div>
-  );
 }
 
 type LabelProps = { width: number; at: Label; onFinish: (text: string) => void };
@@ -188,14 +97,15 @@ type CanvasProps = {
   size: Size;
   active: Layer;
   brush: Brush;
-  update: (marks: Mark[], reach?: Point) => void;
+  grid: boolean;
+  update: (marks: Mark[], action: string, reach?: Point) => void;
 };
 
 function validDrag({ start, tool }: Drag, end: Point) {
   if (tool === "pen") return true;
   const dx = Math.abs(start.x - end.x);
   const dy = Math.abs(start.y - end.y);
-  return tool === "box" ? Math.min(dx, dy) >= 3 : Math.hypot(dx, dy) >= 3;
+  return tool === "arrow" || tool === "line" ? Math.hypot(dx, dy) >= 3 : Math.min(dx, dy) >= 3;
 }
 
 function moveMark(mark: Mark, start: Point, end: Point, size: Size): Mark {
@@ -239,7 +149,7 @@ function usePointer({ active, brush, update, size }: CanvasProps) {
     const start = point(e);
     const { tool, color, width } = brush;
     if (tool === "eraser") {
-      if (mark) update(active.marks.toSpliced(index, 1));
+      if (mark) update(active.marks.toSpliced(index, 1), "erase");
       return;
     }
     if (tool === "text") {
@@ -286,18 +196,19 @@ function useDrawing(props: CanvasProps) {
       const mark = active.marks[current.index];
       if (mark && (current.start.x !== end.x || current.start.y !== end.y))
         next = {
+          moving: current.index,
           marks: active.marks.with(current.index, moveMark(mark, current.start, end, props.size)),
         };
     } else if (validDrag(current, end)) {
-      next = { stroke: extend(current, e) };
+      next = { stroke: extend(current, e), tool: current.tool };
     }
     if (e.type === "pointermove") return setPreview(next);
     if (next && "marks" in next) {
-      update(next.marks, {
+      update(next.marks, "move", {
         x: current.reach.x + end.x - current.start.x,
         y: current.reach.y + end.y - current.start.y,
       });
-    } else if (next) update([...active.marks, next.stroke], current.reach);
+    } else if (next) update([...active.marks, next.stroke], next.tool, current.reach);
     cancel(e);
   };
   const doubleClick = (e: React.MouseEvent) => {
@@ -309,15 +220,22 @@ function useDrawing(props: CanvasProps) {
   return { editing, edit, preview, begin, draw, cancel, doubleClick };
 }
 
-type StackProps = Pick<CanvasProps, "active" | "layers"> & { preview?: Preview };
+type StackProps = Pick<CanvasProps, "active" | "layers"> & { preview?: Preview; editing?: number };
 
-function Stack({ layers, active, preview }: StackProps) {
+function Stack({ layers, active, preview, editing }: StackProps) {
   return layers.map((layer) => {
     if (layer.hidden) return null;
     const draft = layer === active ? preview : undefined;
     return (
       <g key={layer.id} aria-label={layer.name} pointerEvents={layer === active ? "auto" : "none"}>
-        <Drawing marks={draft && "marks" in draft ? draft.marks : layer.marks} />
+        {layer.background && (
+          <rect width="100%" height="100%" fill={layer.background} pointerEvents="none" />
+        )}
+        <Drawing
+          marks={draft && "marks" in draft ? draft.marks : layer.marks}
+          moving={draft && "moving" in draft ? draft.moving : undefined}
+          editing={layer === active ? editing : undefined}
+        />
         {draft && "stroke" in draft && <Shape mark={draft.stroke} />}
       </g>
     );
@@ -335,10 +253,13 @@ function Canvas(props: CanvasProps) {
       editing.index === undefined
         ? [...active.marks, label]
         : active.marks.with(editing.index, label);
-    update(next, { x: label.x + (text.length * labelSize) / 2, y: label.y });
+    update(next, editing.index === undefined ? "text" : "edit text", {
+      x: label.x + (text.length * labelSize) / 2,
+      y: label.y,
+    });
   };
   return (
-    <div className="sketch-paper" data-tool={props.brush.tool}>
+    <div className="sketch-paper" data-tool={props.brush.tool} data-grid={props.grid || undefined}>
       <svg
         viewBox={viewBox(props.size)}
         preserveAspectRatio="xMinYMin meet"
@@ -346,8 +267,7 @@ function Canvas(props: CanvasProps) {
         aria-disabled={active.locked || active.hidden}
         strokeLinecap="round"
         strokeLinejoin="round"
-        style={{ backgroundColor: layers[0].hidden ? undefined : layers[0].background }}
-        data-transparent={layers[0].hidden || undefined}
+        data-transparent={!layers.some((l) => !l.hidden && l.background) || undefined}
         fontFamily={labelFont}
         fontSize={labelSize}
         onPointerDown={begin}
@@ -356,7 +276,7 @@ function Canvas(props: CanvasProps) {
         onLostPointerCapture={cancel}
         onDoubleClick={doubleClick}
       >
-        <Stack active={active} layers={layers} preview={preview} />
+        <Stack active={active} layers={layers} preview={preview} editing={editing?.index} />
         {editing && <LabelInput width={props.size.width} at={editing.label} onFinish={finish} />}
       </svg>
     </div>
@@ -390,9 +310,9 @@ function editorColors() {
 }
 
 function themedLayers(layers: Layer[], background: string) {
-  const base = layers[0];
-  if (!base.followTheme || base.background === background) return layers;
-  return layers.with(0, { ...base, background });
+  return layers.map((layer) =>
+    layer.followTheme && layer.background !== background ? { ...layer, background } : layer,
+  );
 }
 
 function useSketchColors(doc: SketchDocument) {
@@ -404,7 +324,10 @@ function useSketchColors(doc: SketchDocument) {
   }, []);
   const layers = themedLayers(doc.layers, theme.background);
   const [brush, select] = useState<Brush>();
-  const ink = layers[0].followTheme ? theme.ink : colors.ink;
+  const fill = layers.findLast((layer) => !layer.hidden && layer.background)?.background;
+  const rgb = parseInt((fill ?? "#ffffff").slice(1, 7), 16);
+  const light = (rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114 > 128000;
+  const ink = light ? colors.ink : theme.ink;
   return {
     layers,
     background: theme.background,
@@ -413,46 +336,53 @@ function useSketchColors(doc: SketchDocument) {
   };
 }
 
-export function Sketch(props: Props) {
-  const { doc, onChange } = props;
-  const { ref, size } = useCanvasSize(doc);
-  const { layers, background, brush, select } = useSketchColors(doc);
+function useActiveLayer(layers: Layer[]) {
   const available =
     layers.findLast((layer) => !layer.hidden && !layer.locked) ?? layers[layers.length - 1];
   const [selected, setSelected] = useState(available.id);
   const active = layers.find((layer) => layer.id === selected) ?? available;
   const disabled = active.locked || active.hidden;
-  const update = (marks: Mark[], reach?: Point) => {
+  return { active, disabled, setSelected };
+}
+
+export function Sketch(props: Props) {
+  const { doc, onChange } = props;
+  const { ref, size } = useCanvasSize(doc);
+  useLayoutEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+  }, [ref]);
+  const { layers, background, brush, select } = useSketchColors(doc);
+  const { active, disabled, setSelected } = useActiveLayer(layers);
+  const update = (marks: Mark[], action: string, reach?: Point) => {
     if (disabled) return;
-    onChange({
-      width: reach && reach.x + 8 > doc.width ? size.width : doc.width,
-      height: reach && reach.y + 8 > doc.height ? size.height : doc.height,
-      layers: layers.with(layers.indexOf(active), { ...active, marks }),
-    });
+    onChange(
+      {
+        width: reach && reach.x + 8 > doc.width ? size.width : doc.width,
+        height: reach && reach.y + 8 > doc.height ? size.height : doc.height,
+        layers: layers.with(layers.indexOf(active), { ...active, marks }),
+      },
+      action,
+    );
   };
   return (
-    <section ref={ref} className="sketch" aria-label="sketch">
+    <section ref={ref} tabIndex={-1} className="sketch" aria-label="sketch">
       <Toolbar
         {...props}
         brush={brush}
         select={select}
         disabled={disabled || !active.marks.length}
-        clear={() => update([])}
+        clear={() => update([], "clear")}
       />
+      <History history={props.history} onHistory={props.onHistory} />
       <LayerBar
+        theme={background}
+        size={size}
         layers={layers}
         active={active}
-        onChange={(next) => onChange({ ...doc, layers: themedLayers(next, background) })}
+        onChange={(next, action) => onChange({ ...doc, layers: next }, action)}
         select={setSelected}
       />
-      <Canvas
-        size={size}
-        key={active.id}
-        layers={layers}
-        active={active}
-        brush={brush}
-        update={update}
-      />
+      <Canvas key={active.id} {...{ size, layers, active, brush, update }} grid={props.grid} />
     </section>
   );
 }

@@ -20,11 +20,13 @@ import {
   moveLineDown,
   moveLineUp,
   redo,
+  redoDepth,
   selectAll,
   selectLine,
   toggleBlockComment,
   toggleComment,
   undo,
+  undoDepth,
 } from "@codemirror/commands";
 import {
   bracketMatching,
@@ -402,6 +404,30 @@ export const versionHistory = invertedEffects.of((tr) =>
   tr.docChanged ? [restoreVersion.of(tr.startState.field(versions))] : [],
 );
 
+export type SketchHistory = { actions: string[]; position: number };
+const sketchAction = Annotation.define<string>();
+const sketchActions = StateField.define<string[]>({
+  create: () => [],
+  update(actions, tr) {
+    const action = tr.annotation(sketchAction);
+    if (!action) return actions;
+    const position = undoDepth(tr.startState);
+    const next = actions.slice(0, position);
+    next[position] = action;
+    return next.slice(-undoDepth(tr.state));
+  },
+});
+
+function sketchHistory(state: EditorState): SketchHistory {
+  const position = undoDepth(state);
+  const labels = state.field(sketchActions);
+  const actions = Array.from(
+    { length: position + redoDepth(state) },
+    (_, i) => labels[i] ?? "edit",
+  );
+  return { actions, position };
+}
+
 /** The common start and end of two texts: the one change that turns `from` into `to`. */
 const diff = (from: string, to: string) => {
   const max = Math.min(from.length, to.length);
@@ -623,7 +649,8 @@ export type ScratchEditor = {
   /** Re-key the currently open document after a rename, preserving text, undo history, and scroll. */
   rename: (oldPath: string, newPath: string) => void;
   /** New text for the shown file from elsewhere: one undoable edit, cursor and scroll kept. */
-  replace: (content: string) => void;
+  replace: (content: string, action?: string) => void;
+  sketchHistory: () => SketchHistory;
   /** The shown file's text, unsaved edits included. */
   text: () => string;
   /** Caret offset of the main selection head. */
@@ -1266,6 +1293,7 @@ export const createEditor = async (
     history(),
     versions,
     versionHistory,
+    sketchActions,
     EditorView.domEventHandlers({
       focus() {
         previewWasActive = false;
@@ -1399,7 +1427,7 @@ export const createEditor = async (
     emitSelection(view.state);
   };
 
-  const replace = (content: string) => {
+  const replace = (content: string, action?: string) => {
     const current = view.state.doc.toString();
     if (current === content) return;
     const changes = view.state.changes(diff(current, content));
@@ -1407,7 +1435,9 @@ export const createEditor = async (
     const scroll = view.scrollSnapshot().map(changes);
     view.dispatch({
       changes,
-      annotations: isolateHistory.of("full"),
+      annotations: action
+        ? [isolateHistory.of("full"), sketchAction.of(action)]
+        : isolateHistory.of("full"),
       userEvent: "input.replace",
       effects: scroll ? [scroll] : [],
     });
@@ -1561,6 +1591,7 @@ export const createEditor = async (
 
   return {
     mountPreview,
+    sketchHistory: () => sketchHistory(view.state),
     open,
     rename,
     replace,

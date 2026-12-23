@@ -145,6 +145,61 @@
       "default": "Opt+S",
       "description": "Open the sketch sidebar and a drawing, or return to scratch."
     },
+    "sketch.pen": {
+      "type": "string",
+      "default": "P",
+      "description": "Select the pen tool while sketching."
+    },
+    "sketch.box": {
+      "type": "string",
+      "default": "R",
+      "description": "Select the box tool while sketching."
+    },
+    "sketch.ellipse": {
+      "type": "string",
+      "default": "O",
+      "description": "Select the ellipse tool while sketching."
+    },
+    "sketch.triangle": {
+      "type": "string",
+      "default": "Y",
+      "description": "Select the triangle tool while sketching."
+    },
+    "sketch.diamond": {
+      "type": "string",
+      "default": "D",
+      "description": "Select the diamond tool while sketching."
+    },
+    "sketch.line": {
+      "type": "string",
+      "default": "L",
+      "description": "Select the line tool while sketching."
+    },
+    "sketch.arrow": {
+      "type": "string",
+      "default": "A",
+      "description": "Select the arrow tool while sketching."
+    },
+    "sketch.text": {
+      "type": "string",
+      "default": "T",
+      "description": "Select the text tool while sketching."
+    },
+    "sketch.move": {
+      "type": "string",
+      "default": "V",
+      "description": "Select the move tool while sketching."
+    },
+    "sketch.eraser": {
+      "type": "string",
+      "default": "E",
+      "description": "Select the eraser tool while sketching."
+    },
+    "sketch.grid": {
+      "type": "string",
+      "default": "G",
+      "description": "Toggle the sketch grid."
+    },
     "nav.next": {
       "type": "string",
       "default": "Opt+J",

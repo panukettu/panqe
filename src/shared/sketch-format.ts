@@ -82,7 +82,7 @@ export const initialContent = (path: string) => (isSketch(path) ? writeSketch(bl
 
 function readMark(line: string): Mark | undefined {
   const path =
-    /^<path fill="none" stroke="(#[\da-f]{6})" stroke-width="(\d+)" d="([MLHVZ\d .-]+)"(?: transform="translate\((-?\d+) (-?\d+)\)")?\/>$/.exec(
+    /^<path fill="none" stroke="(#[\da-f]{6})" stroke-width="(\d+)" d="([MLHVZA\d .-]+)"(?: transform="translate\((-?\d+) (-?\d+)\)")?\/>$/.exec(
       line,
     );
   if (path) {
@@ -124,7 +124,7 @@ function readLayers(lines: string[], flat: boolean) {
         /^<rect width="100%" height="100%" fill="(#[a-f0-9]{6}(?:[a-f0-9]{2})?)"(?: data-theme="(true|false)")?\/>$/.exec(
           line,
         );
-      if (!match || layers.length || current.background || current.marks.length) return;
+      if (!match || current.background || current.marks.length) return;
       current.background = match[1];
       if (match[2]) current.followTheme = match[2] === "true";
     } else if (line === "</g>" && !flat) {
@@ -159,7 +159,7 @@ export function readSketch(source: string): SketchDocument | undefined {
   const size = { width: Number(dimensions[1]), height: Number(dimensions[2]) };
   if (lines[0] === header(size)) {
     const layers = readLayers(lines.slice(1, -1), false);
-    if (!layers?.[0].background) return;
+    if (!layers) return;
     const doc = { ...size, layers };
     const normalized = lines.join("\n");
     if (normalized === originalBlank) return blank();

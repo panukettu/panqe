@@ -1,6 +1,6 @@
 import defaults from "./default-keybindings.json";
 import { isPlainObject } from "./objects";
-import { parseChord, parseShortcut, toCodeMirrorKey } from "./shortcut";
+import { parseChord, parseStroke, toCodeMirrorKey } from "./shortcut";
 
 export const KEYBINDINGS_SCHEMA_URL =
   "https://raw.githubusercontent.com/panukettu/panqe/main/schemas/keybindings.schema.json";
@@ -36,7 +36,7 @@ const validateBinding = (id: KeybindingId, raw: unknown): string => {
       parseChord(trimmed);
     } else {
       if (/\s/.test(trimmed)) throw new Error("must be a single keystroke, not a chord.");
-      parseShortcut(trimmed);
+      parseStroke(trimmed, id.startsWith("sketch."));
     }
   } catch (error) {
     throw new Error(`${id}: ${message(error)}`);

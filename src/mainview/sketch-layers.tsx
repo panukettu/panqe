@@ -1,21 +1,26 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { newLayer, type Layer } from "../shared/sketch-format";
+import { newLayer, type Layer, type Size } from "../shared/sketch-format";
+import { Icon, IconButton } from "./sketch-icons";
+import { Thumbnail } from "./sketch-marks";
 
 type Props = {
+  size: Size;
+  theme: string;
   layers: Layer[];
   active: Layer;
   select: (id: number) => void;
-  onChange: (layers: Layer[]) => void;
+  onChange: (layers: Layer[], action: string) => void;
 };
 
 type NameProps = {
+  size: Size;
   layer: Layer;
   selected: boolean;
   onSelect: () => void;
   onRename: () => void;
 };
 
-function LayerName({ layer, selected, onSelect, onRename }: NameProps) {
+function LayerName({ size, layer, selected, onSelect, onRename }: NameProps) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (selected) button.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -24,15 +29,18 @@ function LayerName({ layer, selected, onSelect, onRename }: NameProps) {
     <button
       ref={button}
       className="layer-name"
-      title={layer.name}
+      title={[layer.name, layer.hidden && "hidden", layer.locked && "locked"]
+        .filter(Boolean)
+        .join(" · ")}
+      aria-label={layer.name}
       aria-pressed={selected}
       onClick={onSelect}
       onDoubleClick={onRename}
     >
-      {layer.background && <i style={{ backgroundColor: layer.background }} />}
+      <Thumbnail layer={layer} size={size} />
       <span>{layer.name}</span>
-      {layer.hidden && <small>hidden</small>}
-      {layer.locked && <small>locked</small>}
+      {layer.hidden && <Icon name="show" />}
+      {layer.locked && <Icon name="unlock" />}
     </button>
   );
 }
@@ -55,30 +63,35 @@ function Rename({ layer, finish }: { layer: Layer; finish: (name: string) => voi
   );
 }
 
-function Background({ layers, active, onChange }: Props) {
-  if (!active.background) return null;
+function Fill({ layers, active, onChange, theme }: Props) {
+  const change = (background?: string, followTheme?: boolean) => {
+    const next = { ...active, background, followTheme };
+    onChange(layers.with(layers.indexOf(active), next), background ? "layer fill" : "remove fill");
+  };
   return (
     <>
       <input
         type="color"
         aria-label="background color"
-        title="background color"
-        value={active.background.slice(0, 7)}
+        title="layer fill"
+        value={(active.background ?? theme).slice(0, 7)}
         disabled={active.locked}
-        onChange={(e) =>
-          onChange(
-            layers.with(0, { ...active, background: e.currentTarget.value, followTheme: false }),
-          )
-        }
+        onChange={(e) => change(e.currentTarget.value, false)}
       />
-      <button
+      <IconButton
+        icon="theme"
+        title="use editor background"
         disabled={active.locked}
         aria-pressed={!!active.followTheme}
-        title="use editor background"
-        onClick={() => onChange(layers.with(0, { ...active, followTheme: true }))}
-      >
-        theme
-      </button>
+        onClick={() => change(theme, true)}
+      />
+      <IconButton
+        icon="transparent"
+        title="remove layer fill"
+        disabled={active.locked}
+        aria-pressed={!active.background}
+        onClick={() => change()}
+      />
     </>
   );
 }
@@ -88,26 +101,17 @@ function Order({ layers, active, onChange }: Props) {
   const move = (to: number) => {
     const next = layers.toSpliced(i, 1);
     next.splice(to, 0, active);
-    onChange(next);
+    onChange(next, to > i ? "raise layer" : "lower layer");
   };
   return (
     <>
-      <button
-        aria-label="raise layer"
-        title="raise layer"
+      <IconButton
+        icon="raise"
+        label="raise layer"
         disabled={i === layers.length - 1}
         onClick={() => move(i + 1)}
-      >
-        ↑
-      </button>
-      <button
-        aria-label="lower layer"
-        title="lower layer"
-        disabled={i <= 1}
-        onClick={() => move(i - 1)}
-      >
-        ↓
-      </button>
+      />
+      <IconButton icon="lower" label="lower layer" disabled={i === 0} onClick={() => move(i - 1)} />
     </>
   );
 }
@@ -117,21 +121,33 @@ function LayerActions(props: Props & { rename: () => void }) {
   const i = layers.indexOf(active);
   return (
     <div className="layer-actions">
-      {i === 0 ? <Background {...props} /> : <Order {...props} />}
-      <button onClick={() => onChange(layers.with(i, { ...active, hidden: !active.hidden }))}>
-        {active.hidden ? "show" : "hide"}
-      </button>
-      <button onClick={() => onChange(layers.with(i, { ...active, locked: !active.locked }))}>
-        {active.locked ? "unlock" : "lock"}
-      </button>
-      <button onClick={rename}>rename</button>
-      <button
-        disabled={i === 0 || active.locked}
-        aria-label="delete layer"
-        onClick={() => onChange(layers.toSpliced(i, 1))}
-      >
-        delete
-      </button>
+      <Fill {...props} />
+      <Order {...props} />
+      <IconButton
+        icon={active.hidden ? "show" : "hide"}
+        onClick={() =>
+          onChange(
+            layers.with(i, { ...active, hidden: !active.hidden }),
+            active.hidden ? "show layer" : "hide layer",
+          )
+        }
+      />
+      <IconButton
+        icon={active.locked ? "unlock" : "lock"}
+        onClick={() =>
+          onChange(
+            layers.with(i, { ...active, locked: !active.locked }),
+            active.locked ? "unlock layer" : "lock layer",
+          )
+        }
+      />
+      <IconButton icon="rename" onClick={rename} />
+      <IconButton
+        icon="delete"
+        label="delete layer"
+        disabled={layers.length === 1 || active.locked}
+        onClick={() => onChange(layers.toSpliced(i, 1), "delete layer")}
+      />
     </div>
   );
 }
@@ -141,14 +157,12 @@ export function LayerBar(props: Props) {
   const [renaming, setRenaming] = useState<number>();
   const add = () => {
     const layer = newLayer(Math.max(...layers.map((l) => l.id)) + 1);
-    onChange([...layers, layer]);
+    onChange([...layers, layer], "add layer");
     select(layer.id);
   };
   return (
     <div className="sketch-layers" role="group" aria-label="layers">
-      <button aria-label="add layer" title="add layer" onClick={add}>
-        + layer
-      </button>
+      <IconButton icon="add" label="add layer" onClick={add} />
       <div className="layer-list">
         {layers.toReversed().map((layer) =>
           renaming === layer.id ? (
@@ -158,11 +172,12 @@ export function LayerBar(props: Props) {
               finish={(name) => {
                 setRenaming(undefined);
                 if (name && name !== layer.name)
-                  onChange(layers.with(layers.indexOf(layer), { ...layer, name }));
+                  onChange(layers.with(layers.indexOf(layer), { ...layer, name }), "rename layer");
               }}
             />
           ) : (
             <LayerName
+              size={props.size}
               key={layer.id}
               layer={layer}
               selected={layer === active}

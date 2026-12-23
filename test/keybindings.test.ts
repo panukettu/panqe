@@ -154,3 +154,10 @@ describe("shortcut helpers for keybindings", () => {
     ).toBe(false);
   });
 });
+
+test("sketch tools accept single letters without allowing global typing shortcuts", () => {
+  const bindings = parseKeybindings('{"sketch.pen":"Q","sketch.grid":""}');
+  expect(bindings["sketch.pen"]).toBe("Q");
+  expect(bindings["sketch.grid"]).toBe("");
+  expect(() => parseKeybindings('{"file.save":"Q"}')).toThrow("needs Cmd");
+});

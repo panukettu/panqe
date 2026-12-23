@@ -42,7 +42,7 @@ const NAMED_KEYS: Record<string, string> = {
   period: ".",
 };
 
-const parseStroke = (text: string, allowBare: boolean): Shortcut => {
+export const parseStroke = (text: string, allowBare: boolean): Shortcut => {
   const parts = text.split("+").map((part) => part.trim());
   const name = parts.pop() ?? "";
   const shortcut: Shortcut = { cmd: false, ctrl: false, alt: false, shift: false, key: "" };

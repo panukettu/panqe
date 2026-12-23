@@ -98,3 +98,13 @@ test("existing layered files keep their paper when the lowest drawing layer is h
   expect(layers?.[0].background).toBe("#ffffff");
   expect(layers?.[1]).toMatchObject({ name: "notes", hidden: true, marks: [{ text: "Idea" }] });
 });
+
+test("fills follow their layers when reordered, removed or drawn over with an ellipse", () => {
+  const ellipse = { color: "#123456", width: 4, d: "M0 5 A9 5 0 1 0 18 5 A9 5 0 1 0 0 5 Z" };
+  const top = { ...background, marks: [ellipse] };
+  const bottom = { ...layers[1], background: "#567890" };
+  const ordered = { ...drawing, layers: [bottom, top] };
+  expect(readSketch(writeSketch(ordered))).toEqual(ordered);
+  const transparent = { ...drawing, layers: [layers[1]] };
+  expect(readSketch(writeSketch(transparent))).toEqual(transparent);
+});

@@ -1,0 +1,60 @@
+import { memo } from "react";
+import {
+  labelFont,
+  labelSize,
+  transform,
+  viewBox,
+  type Layer,
+  type Mark,
+  type Size,
+} from "../shared/sketch-format";
+
+export function Shape({ mark }: { mark: Mark }) {
+  if ("d" in mark)
+    return <path fill="none" stroke={mark.color} strokeWidth={mark.width} d={mark.d} />;
+  return (
+    <text fill={mark.color} x={mark.x} y={mark.y}>
+      {mark.text}
+    </text>
+  );
+}
+
+type DrawingProps = Pick<Layer, "marks"> & {
+  thumbnail?: boolean;
+  editing?: number;
+  moving?: number;
+};
+export const Drawing = memo(function Drawing({ marks, thumbnail, editing, moving }: DrawingProps) {
+  return marks.map((mark, i) => (
+    <g
+      key={i}
+      data-moving={i === moving || undefined}
+      visibility={i === editing ? "hidden" : undefined}
+      data-mark={thumbnail ? undefined : i}
+      transform={"d" in mark ? transform(mark) : undefined}
+    >
+      <Shape mark={mark} />
+      {!thumbnail && "d" in mark && (
+        <path fill="none" d={mark.d} stroke="transparent" strokeWidth="16" />
+      )}
+    </g>
+  ));
+});
+
+type ThumbnailProps = { layer: Layer; size: Size };
+export function Thumbnail({ layer, size }: ThumbnailProps) {
+  return (
+    <svg
+      className="layer-preview"
+      aria-hidden="true"
+      viewBox={viewBox(size)}
+      fontFamily={labelFont}
+      fontSize={labelSize}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ background: layer.background }}
+    >
+      <Drawing marks={layer.marks} thumbnail />
+    </svg>
+  );
+}

@@ -406,6 +406,7 @@ function App() {
   const taskSidebarOpenRef = useRef(false);
   taskSidebarOpenRef.current = taskSidebarOpen;
   const [sketch, setSketch] = useState<SketchDocument>();
+  const [sketchGrid, setSketchGrid] = useState(true);
   const lastSketch = useRef(new Map<string, string>());
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("tasks");
   const sidebarTabRef = useRef<SidebarTab>("tasks");
@@ -630,7 +631,7 @@ function App() {
     for (const path of lastSavedRef.current.keys()) {
       if (!kept.has(path)) lastSavedRef.current.delete(path);
     }
-    editor.current?.retain(retained);
+    editor.current?.retain([...retained, ...lastSketch.current.values()]);
     forgetLanguageExtensions((path) => !kept.has(path));
     rpc.send.retainDocuments({ paths: retained });
   };
@@ -723,7 +724,7 @@ function App() {
     const rel = scratchFilePath(path, root);
     if (!isSketch(rel)) lastScratchFileRef.current.set(workspaceKey(target, provider), rel);
     else if (!rel.includes("/"))
-      lastSketch.current.set(workspaceCacheKey(target, provider, root), rel);
+      lastSketch.current.set(workspaceCacheKey(target, provider, root), path);
   };
 
   const show = async ({
@@ -1124,7 +1125,7 @@ function App() {
             cloudProviderFromPath(doc.path),
             workspaceRootRef.current,
           );
-          if (lastSketch.current.get(key) === fileName(oldPath)) lastSketch.current.delete(key);
+          if (lastSketch.current.get(key) === oldPath) lastSketch.current.delete(key);
           rememberFile(
             doc.path,
             workspaceRootRef.current,
@@ -1278,7 +1279,7 @@ function App() {
         activeTaskProvider(),
         workspaceRootRef.current,
       );
-      openWorkspaceFile(lastSketch.current.get(key) ?? "scratch.sketch.svg");
+      openWorkspaceFile(fileName(lastSketch.current.get(key) ?? "scratch.sketch.svg"));
     }
   };
 
@@ -1421,7 +1422,7 @@ function App() {
       if (lastTask && removed(`${root}/${lastTask}`)) lastTaskRelPathRef.current.delete(wsKey);
       const sketchKey = workspaceCacheKey(change.kind, provider, root);
       const drawing = lastSketch.current.get(sketchKey);
-      if (drawing && removed(`${root}/${drawing}`)) lastSketch.current.delete(sketchKey);
+      if (drawing && removed(drawing)) lastSketch.current.delete(sketchKey);
       const lastScratch = lastScratchFileRef.current.get(wsKey);
       if (
         lastScratch &&
@@ -3050,7 +3051,7 @@ function App() {
             finishSketchInput();
             void saver.save(true);
           });
-        if (!(e.target instanceof HTMLInputElement)) {
+        if (!(e.target instanceof HTMLInputElement) || e.target.type === "color") {
           if (matchesKeybinding(kb["edit.undo"], e))
             return hit(() => editor.current?.runCommand("cm:undo"));
           if (matchesKeybinding(kb["edit.redo"], e))
@@ -4245,10 +4246,14 @@ function App() {
         <Sketch
           key={shownFilePath}
           doc={sketch}
-          onHistory={(action) => editor.current?.runCommand(`cm:${action}`)}
-          onChange={(doc) => {
+          keybindings={keybindings}
+          grid={sketchGrid}
+          toggleGrid={() => setSketchGrid((value) => !value)}
+          history={editor.current!.sketchHistory()}
+          onHistory={(action) => editor.current?.runCommand(`cm:${action}`) ?? false}
+          onChange={(doc, action) => {
             if (shownFilePath === shownPath.current && !closingRef.current && !hidingRef.current)
-              editor.current?.replace(writeSketch(doc));
+              editor.current?.replace(writeSketch(doc), action);
           }}
           onExit={exitSketch}
         />

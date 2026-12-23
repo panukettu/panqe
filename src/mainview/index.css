@@ -2319,7 +2319,14 @@ body {
 .sketch-paper svg[data-transparent] {
   background: repeating-conic-gradient(#d5d7dc 0 25%, #f6f7fa 0 50%) 0 0 / 20px 20px;
 }
-.layer-actions input[type="color"] {
+.sketch-tools .sketch-ink {
+  gap: 0;
+}
+.sketch-ink button {
+  padding: 0;
+  height: 24px;
+}
+.sketch input[type="color"] {
   width: 26px;
   height: 24px;
   padding: 1px;

@@ -83,7 +83,14 @@ type BrushProps = { brush: Brush; select: (brush: Brush) => void };
 
 function Ink({ brush, select }: BrushProps) {
   return (
-    <div>
+    <div className="sketch-ink">
+      <input
+        type="color"
+        aria-label="foreground color"
+        title="foreground color"
+        value={brush.color}
+        onChange={(e) => select({ ...brush, color: e.currentTarget.value })}
+      />
       {Object.entries(colors).map(([name, value]) => (
         <button
           key={name}

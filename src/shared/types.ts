@@ -318,6 +318,7 @@ export type MenuAction =
   | "open-snips"
   | "open-tasks"
   | "toggle-tasks"
+  | "toggle-sketch"
   | "toggle-explorer"
   | "toggle-cloud"
   | "toggle-preview"

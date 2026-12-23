@@ -79,3 +79,21 @@ test("empty sidebar offers a daily list and a named list once loaded", () => {
   expect(html).toContain("start today");
   expect(html).toContain('aria-label="new task list"');
 });
+
+test("sketch tab lists only drawings with a named sketch creator", () => {
+  const html = renderToStaticMarkup(
+    <TaskSidebar
+      {...defaults}
+      tab="sketch"
+      workspace="local"
+      lists={[]}
+      files={["map.sketch.svg", "icon.svg", "notes.md"]}
+      sketchShortcut="⌥S"
+    />,
+  );
+  expect(html).toContain('title="sketch (⌥S)"');
+  expect(html).toContain('aria-label="new sketch name"');
+  expect(html).toContain("map.sketch.svg");
+  expect(html).not.toContain("icon.svg");
+  expect(html).not.toContain("notes.md");
+});

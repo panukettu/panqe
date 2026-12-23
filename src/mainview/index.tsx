@@ -93,6 +93,8 @@ import {
   type TaskExpansion,
   type TaskRow,
 } from "./task-navigation";
+import { finishSketchLabel, Sketch } from "./sketch";
+import { isSketch, readSketch, writeSketch, type Mark } from "./sketch-format";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
@@ -112,6 +114,11 @@ const applyAppearance = (settings: Settings) => {
 };
 
 const isConfigKind = isConfigDocKind;
+
+function availableWhileDrawing({ id }: PaletteCommand) {
+  if (id.startsWith("cm:")) return id === "cm:undo" || id === "cm:redo";
+  return !id.startsWith("edit:") && !id.startsWith("editor:");
+}
 
 /** Keep a CLI file's full path if the workspace can't address it by relative name. */
 const scratchFilePath = (path: string, root: string | undefined): string => {
@@ -392,6 +399,8 @@ function App() {
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(false);
   const taskSidebarOpenRef = useRef(false);
   taskSidebarOpenRef.current = taskSidebarOpen;
+  const [sketch, setSketch] = useState<Mark[]>();
+  const lastSketch = useRef(new Map<string, string>());
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("tasks");
   const sidebarTabRef = useRef<SidebarTab>("tasks");
   sidebarTabRef.current = sidebarTab;
@@ -684,8 +693,11 @@ function App() {
       );
       if (seq !== explorerSeqRef.current || targetKey !== currentKey) return files;
       explorerLoadedKeyRef.current = targetKey;
-      setExplorerFiles(files);
-      return files;
+      const current = workspaceFileName(shownPath.current, workspaceRootRef.current);
+      const listed =
+        current && isSketch(current) && !files.includes(current) ? [current, ...files] : files;
+      setExplorerFiles(listed);
+      return listed;
     } catch {
       if (seq === explorerSeqRef.current && explorerLoadedKeyRef.current !== targetKey) {
         setExplorerFiles([]);
@@ -694,6 +706,18 @@ function App() {
     } finally {
       if (seq === explorerSeqRef.current) setExplorerLoading(false);
     }
+  };
+
+  const rememberFile = (
+    path: string,
+    root: string | undefined,
+    target: Workspace,
+    provider?: CloudProvider,
+  ) => {
+    const rel = scratchFilePath(path, root);
+    if (!isSketch(rel)) lastScratchFileRef.current.set(workspaceKey(target, provider), rel);
+    else if (!rel.includes("/"))
+      lastSketch.current.set(workspaceCacheKey(target, provider, root), rel);
   };
 
   const show = async ({
@@ -776,6 +800,7 @@ function App() {
             saver.change(changedPath, src);
             if (changedPath === shownPath.current) {
               setShownDirty(saver.isDirty(changedPath));
+              if (isSketch(changedPath)) setSketch(readSketch(src.text()));
             }
             // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` or `<task>.md` directly.
             const ctx = parseTaskContext(changedPath, workspaceRootRef.current);
@@ -807,6 +832,7 @@ function App() {
       void editor.current.setOptions(effectiveOptions(latest.editor));
     }
     saver.track(doc.path, editor.current.source());
+    setSketch(isSketch(doc.path) ? readSketch(content) : undefined);
     if (previewOpenRef.current) setPreviewDocument((n) => n + 1);
     if (doc.kind === "local" || doc.kind === "cloud") {
       const wsProvider = doc.kind === "cloud" ? nextProvider : undefined;
@@ -857,7 +883,7 @@ function App() {
         }
         if (
           taskSidebarOpenRef.current &&
-          sidebarTabRef.current === "files" &&
+          sidebarTabRef.current !== "tasks" &&
           explorerLoadedKeyRef.current !== cacheKey
         ) {
           void refreshExplorerFiles(doc.kind, wsProvider);
@@ -865,7 +891,7 @@ function App() {
       } else {
         const openedName = fileName(doc.path);
         const openedRel = scratchFilePath(doc.path, resolvedRoot);
-        lastScratchFileRef.current.set(wsKey, openedRel);
+        rememberFile(doc.path, resolvedRoot, doc.kind, wsProvider);
         // The explorer lists the workspace root only.
         setExplorerFiles((prev) =>
           explorerLoadedKeyRef.current === cacheKey &&
@@ -884,7 +910,7 @@ function App() {
         }
         if (
           taskSidebarOpenRef.current &&
-          sidebarTabRef.current === "files" &&
+          sidebarTabRef.current !== "tasks" &&
           explorerLoadedKeyRef.current !== cacheKey
         ) {
           void refreshExplorerFiles(doc.kind, wsProvider);
@@ -923,6 +949,7 @@ function App() {
       });
     }
     const task = async () => {
+      finishSketchLabel();
       switching.current = true;
       try {
         // Autosave on: land pending edits (and so settings changes) first.
@@ -1070,6 +1097,7 @@ function App() {
       );
       if (closingRef.current || shownPath.current !== oldPath) return;
       editor.current.rename(oldPath, doc.path);
+      setSketch(isSketch(doc.path) ? readSketch(editor.current.text()) : undefined);
       saver.rename(oldPath, doc.path, doc.content);
       const prevSaved = lastSavedRef.current.get(oldPath);
       lastSavedRef.current.delete(oldPath);
@@ -1085,16 +1113,14 @@ function App() {
         void refreshTasks();
       } else {
         if (doc.kind === "local" || doc.kind === "cloud") {
-          const wsKey = workspaceKey(
+          rememberFile(
+            doc.path,
+            workspaceRootRef.current,
             doc.kind,
-            doc.kind === "cloud" ? cloudProviderFromPath(doc.path) : undefined,
-          );
-          lastScratchFileRef.current.set(
-            wsKey,
-            scratchFilePath(doc.path, workspaceRootRef.current),
+            cloudProviderFromPath(doc.path),
           );
         }
-        if (taskSidebarOpenRef.current && sidebarTabRef.current === "files") {
+        if (taskSidebarOpenRef.current && sidebarTabRef.current !== "tasks") {
           void refreshExplorerFiles();
         } else {
           explorerLoadedKeyRef.current = undefined;
@@ -1185,10 +1211,14 @@ function App() {
     }
     const target = workspaceRef.current;
     const provider = activeTaskProvider();
-    const files =
+    const allFiles =
       explorerLoadedKeyRef.current === workspaceCacheKey(target, provider, workspaceRootRef.current)
         ? explorerFilesRef.current
         : await refreshExplorerFiles(target, provider);
+    const files =
+      taskSidebarOpenRef.current && sidebarTabRef.current === "sketch"
+        ? allFiles.filter(isSketch)
+        : allFiles;
     const current = workspaceFileName(shownPath.current, workspaceRootRef.current);
     const index = current ? files.indexOf(current) : -1;
     const next = index === -1 ? files[0] : files[index + step];
@@ -1219,6 +1249,7 @@ function App() {
     if (explorerLoadedKeyRef.current !== cacheKey) {
       void refreshExplorerFiles(target, provider);
     }
+    if (tab === "sketch") return;
     // Load local tasks cheaply for the `tasks/ N` footer link; avoid eager cloud task scans when browsing Files.
     if (target === "local" && taskLoadedKeyRef.current !== cacheKey) {
       void refreshTasks(target, provider);
@@ -1229,6 +1260,14 @@ function App() {
     setSidebarTab(tab);
     sidebarTabRef.current = tab;
     ensureSidebarData(tab);
+    if (tab === "sketch" && !isSketch(shownPath.current)) {
+      const key = workspaceCacheKey(
+        workspaceRef.current,
+        activeTaskProvider(),
+        workspaceRootRef.current,
+      );
+      openWorkspaceFile(lastSketch.current.get(key) ?? "scratch.sketch.svg");
+    }
   };
 
   /**
@@ -1368,6 +1407,9 @@ function App() {
       }
       const lastTask = lastTaskRelPathRef.current.get(wsKey);
       if (lastTask && removed(`${root}/${lastTask}`)) lastTaskRelPathRef.current.delete(wsKey);
+      const sketchKey = workspaceCacheKey(change.kind, provider, root);
+      const drawing = lastSketch.current.get(sketchKey);
+      if (drawing && removed(`${root}/${drawing}`)) lastSketch.current.delete(sketchKey);
       const lastScratch = lastScratchFileRef.current.get(wsKey);
       if (
         lastScratch &&
@@ -1394,6 +1436,24 @@ function App() {
     if (workspaceRef.current !== change.kind || activeTaskProvider() !== provider) return;
     void refreshTasks(change.kind, provider);
     void refreshExplorerFiles(change.kind, provider);
+  };
+
+  const exitSketch = () => {
+    if (sidebarTabRef.current === "sketch") {
+      sidebarUserToggledRef.current = false;
+      setTaskSidebarOpen(false);
+    }
+    void openLastScratch(workspaceRef.current, activeTaskProvider());
+  };
+
+  const toggleSketch = () => {
+    if (closingRef.current || hidingRef.current) return;
+    closePalette();
+    closeThemes(true);
+    if (isSketch(shownPath.current)) return exitSketch();
+    sidebarUserToggledRef.current = true;
+    setTaskSidebarOpen(window.innerWidth >= 520);
+    selectSidebarTab("sketch");
   };
 
   const toggleExplorerSidebar = () => {
@@ -2144,6 +2204,7 @@ function App() {
   const hideCurrentView = (): Promise<void> => {
     if (closingRef.current || hidingRef.current) return hidePending.current;
     const task = async () => {
+      finishSketchLabel();
       hidingRef.current = true;
       try {
         await switchPending.current;
@@ -2226,6 +2287,7 @@ function App() {
         exitTaskView();
         break;
       case "hide-window":
+        if (isSketch(shownPath.current)) return exitSketch();
         void hideCurrentView();
         break;
     }
@@ -2639,6 +2701,9 @@ function App() {
       case "toggle-tasks":
         void toggleTasks();
         break;
+      case "toggle-sketch":
+        toggleSketch();
+        break;
       case "toggle-explorer":
         toggleExplorerSidebar();
         break;
@@ -2667,6 +2732,7 @@ function App() {
         void checkShown();
         break;
       case "wrap-fence":
+        if (editorEl.current?.hidden) return;
         editor.current?.wrapCodeBlock();
         editor.current?.focus();
         break;
@@ -2758,6 +2824,7 @@ function App() {
   useEffect(() => {
     let mounted = true;
     const stopClose = onPrepareClose(async () => {
+      finishSketchLabel();
       closingRef.current = true;
       setClosing(true);
       closePalette();
@@ -2913,6 +2980,7 @@ function App() {
       if (matchesKeybinding(kb["view.toggleTasks"], e)) {
         return hit(() => void toggleTasks());
       }
+      if (matchesKeybinding(kb["view.toggleSketch"], e)) return hit(toggleSketch);
       if (matchesKeybinding(kb["view.toggleExplorer"], e)) {
         return hit(() => toggleExplorerSidebar());
       }
@@ -2964,6 +3032,19 @@ function App() {
       if (matchesKeybinding(kb["view.zoomOut"], e)) return hit(() => applyZoom(-1));
       if (matchesKeybinding(kb["view.zoomReset"], e)) return hit(() => applyZoom("reset"));
       if (paletteModeRef.current !== null || themeOpenRef.current) return;
+      if (editorEl.current?.hidden) {
+        if (matchesKeybinding(kb["file.save"], e))
+          return hit(() => {
+            finishSketchLabel();
+            void saver.save(true);
+          });
+        if (!(e.target instanceof HTMLInputElement)) {
+          if (matchesKeybinding(kb["edit.undo"], e))
+            return hit(() => editor.current?.runCommand("cm:undo"));
+          if (matchesKeybinding(kb["edit.redo"], e))
+            return hit(() => editor.current?.runCommand("cm:redo"));
+        }
+      }
       if (
         matchesKeybinding(kb["tasks.toggleExpanded"], e) &&
         !isConfigKind(kindRef.current) &&
@@ -3004,7 +3085,7 @@ function App() {
         !active ||
         active === document.body ||
         !active.closest(
-          ".editor, .palette, .cm-panels, .output, .preview, .config-bar, .task-sidebar",
+          ".editor, .sketch, .palette, .cm-panels, .output, .preview, .config-bar, .task-sidebar",
         )
       ) {
         editor.current?.focus();
@@ -3411,7 +3492,7 @@ function App() {
               editor.current?.focus();
             },
           },
-          ...(inConfig || activeTaskList
+          ...(inConfig || activeTaskList || sketch
             ? [
                 {
                   id: "file:close",
@@ -3421,6 +3502,7 @@ function App() {
                   run: () => {
                     closePalette();
                     if (isConfigKind(kindRef.current)) void returnToWorkspace();
+                    else if (sketch) exitSketch();
                     else exitTaskView();
                   },
                 } satisfies PaletteCommand,
@@ -3445,6 +3527,15 @@ function App() {
             current: !!activeTaskList && taskSidebarOpen && sidebarTab === "tasks",
             currentLabel: "open",
             run: () => void toggleTasks(),
+          },
+          {
+            id: "view:toggle-sketch",
+            label: "view: toggle sketch",
+            keywords: "draw brainstorm whiteboard canvas svg sidebar",
+            shortcut: kbBadge("view.toggleSketch"),
+            current: !!sketch,
+            currentLabel: "open",
+            run: toggleSketch,
           },
           {
             id: "nav:next",
@@ -3964,6 +4055,7 @@ function App() {
 
   const appStyle = {
     ...(runs.run && outputHeight ? { "--output-h": `${outputHeight}px` } : {}),
+    ...(sidebarTab === "sketch" ? { "--sidebar-size": "210px" } : {}),
     ...(sidebarWidth ? { "--sidebar-size": `${sidebarWidth}px` } : {}),
     ...(previewVisible && !previewFull
       ? { "--preview-w": `calc((100vw - var(--sidebar-w, 0px)) * ${previewWidthPct / 100})` }
@@ -4090,6 +4182,7 @@ function App() {
           exitShortcut={kbBadge("file.close")}
           sidebarShortcut={kbBadge("view.toggleTasks")}
           explorerShortcut={kbBadge("view.toggleExplorer")}
+          sketchShortcut={kbBadge("view.toggleSketch")}
           openTasksShortcut={kbBadge("tasks.open")}
           toggleDoneShortcut={kbBadge("tasks.toggleDone")}
           onSelectList={(name) => {
@@ -4135,7 +4228,19 @@ function App() {
           }}
         />
       )}
-      <div ref={editorEl} className="editor" />
+      <div ref={editorEl} className="editor" hidden={!!sketch} />
+      {sketch && (
+        <Sketch
+          key={shownFilePath}
+          marks={sketch}
+          onHistory={(action) => editor.current?.runCommand(`cm:${action}`)}
+          onChange={(marks) => {
+            if (shownFilePath === shownPath.current && !closingRef.current && !hidingRef.current)
+              editor.current?.replace(writeSketch(marks));
+          }}
+          onExit={exitSketch}
+        />
+      )}
       {previewVisible && !previewFull && (
         <div
           className="preview-resize"
@@ -4344,7 +4449,7 @@ function App() {
           }
           activeWorkspaceFile={activeWorkspaceFile}
           dirtyNames={dirtyNames}
-          commands={paletteCommands}
+          commands={sketch ? paletteCommands.filter(availableWhileDrawing) : paletteCommands}
           symbols={symbols}
           taskLists={taskLists}
           activeTaskListName={

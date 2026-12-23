@@ -140,6 +140,11 @@
       "default": "Opt+B",
       "description": "Open the tasks sidebar and your last task list, or (when already there) close both and return to the scratch file."
     },
+    "view.toggleSketch": {
+      "type": "string",
+      "default": "Opt+S",
+      "description": "Open the sketch sidebar and a drawing, or return to scratch."
+    },
     "nav.next": {
       "type": "string",
       "default": "Opt+J",

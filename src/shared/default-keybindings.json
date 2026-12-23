@@ -26,6 +26,7 @@
   "view.markdownPreview": "Cmd+Shift+V",
   "view.toggleExplorer": "Cmd+Shift+E",
   "view.toggleTasks": "Opt+B",
+  "view.toggleSketch": "Opt+S",
   "nav.next": "Opt+J",
   "nav.previous": "Opt+K",
   "view.toggleWordWrap": "Opt+Z",

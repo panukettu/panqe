@@ -19,6 +19,7 @@ export type WorkspaceFileProps = {
 
 type FileExplorerProps = WorkspaceFileProps & {
   visible: boolean;
+  sketches?: boolean;
   activeRelPath?: string;
   taskListCount: number;
   onShowTasks: () => void;
@@ -26,6 +27,7 @@ type FileExplorerProps = WorkspaceFileProps & {
 
 export function FileExplorer({
   visible,
+  sketches,
   workspace,
   cloudProvider,
   files,
@@ -141,8 +143,8 @@ export function FileExplorer({
         <input
           ref={filterRef}
           className="task-quick-input"
-          aria-label="filter files"
-          placeholder="filter files…"
+          aria-label={sketches ? "filter sketches" : "filter files"}
+          placeholder={sketches ? "filter sketches…" : "filter files…"}
           title="↓ ↑ browse files · enter opens first · esc clears"
           spellCheck={false}
           autoComplete="off"
@@ -237,8 +239,8 @@ export function FileExplorer({
         <input
           className="task-quick-input"
           value={newFileName}
-          placeholder="+ new file…"
-          aria-label="new file name"
+          placeholder={sketches ? "+ new sketch…" : "+ new file…"}
+          aria-label={sketches ? "new sketch name" : "new file name"}
           spellCheck={false}
           autoComplete="off"
           onChange={(e) => setNewFileName(e.target.value)}

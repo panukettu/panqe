@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { fileName } from "../shared/cloud";
 import { isValidTaskSegment, type TaskList, type Subtask, type Task } from "../shared/tasks";
 import { FileExplorer, type WorkspaceFileProps } from "./file-explorer";
+import { isSketch, sketchSuffix } from "./sketch-format";
 import { setExpanded, type TaskExpansion } from "./task-navigation";
 
-export type SidebarTab = "tasks" | "files";
+const tabs = ["tasks", "files", "sketch"] as const;
+export type SidebarTab = (typeof tabs)[number];
+const labels = { tasks: "task lists", files: "workspace files", sketch: "sketches" };
 
 type TaskSidebarProps = WorkspaceFileProps & {
   tab: SidebarTab;
@@ -26,6 +29,7 @@ type TaskSidebarProps = WorkspaceFileProps & {
   exitShortcut?: string;
   sidebarShortcut?: string;
   explorerShortcut?: string;
+  sketchShortcut?: string;
   openTasksShortcut?: string;
   toggleDoneShortcut?: string;
   // Task handlers
@@ -55,10 +59,6 @@ const todayIsoDate = (): string => {
   return `${y}-${m}-${d}`;
 };
 
-/**
- * Unified left sidebar with `Tasks` (checklist + live sub-tasks from `<task>.md`)
- * and `Files` (lightweight workspace file explorer) tabs.
- */
 export function TaskSidebar(props: TaskSidebarProps) {
   const {
     tab,
@@ -71,6 +71,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
     exitShortcut,
     sidebarShortcut,
     explorerShortcut,
+    sketchShortcut,
     openTasksShortcut,
     onCreateList,
     onOpenTaskSwitcher,
@@ -105,14 +106,10 @@ export function TaskSidebar(props: TaskSidebarProps) {
     ? `switch or create task list (${openTasksShortcut})`
     : "switch or create task list";
   const exitTitle = exitShortcut ? `back to scratch (${exitShortcut})` : "back to scratch file";
-  const closeTitle =
-    tab === "files" && explorerShortcut
-      ? `hide sidebar (${explorerShortcut})`
-      : sidebarShortcut
-        ? `hide sidebar (${sidebarShortcut})`
-        : "hide sidebar";
+  const shortcuts = { tasks: sidebarShortcut, files: explorerShortcut, sketch: sketchShortcut };
+  const closeTitle = shortcuts[tab] ? `hide sidebar (${shortcuts[tab]})` : "hide sidebar";
   return (
-    <aside className="task-sidebar" aria-label={tab === "files" ? "workspace files" : "task lists"}>
+    <aside className="task-sidebar" aria-label={labels[tab]}>
       <header className="task-sidebar-header">
         <div
           className="sidebar-tabs"
@@ -121,41 +118,34 @@ export function TaskSidebar(props: TaskSidebarProps) {
           onKeyDown={(e) => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             e.preventDefault();
-            const next = tab === "tasks" ? "files" : "tasks";
-            e.currentTarget.querySelector<HTMLButtonElement>('[aria-selected="false"]')?.focus();
-            onSelectTab(next);
+            const step = e.key === "ArrowRight" ? 1 : -1;
+            const index = (tabs.indexOf(tab) + step + tabs.length) % tabs.length;
+            e.currentTarget.querySelectorAll("button")[index].focus();
+            onSelectTab(tabs[index]);
           }}
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "tasks"}
-            tabIndex={tab === "tasks" ? 0 : -1}
-            className={tab === "tasks" ? "sidebar-tab active" : "sidebar-tab"}
-            title={sidebarShortcut ? `tasks (${sidebarShortcut})` : "tasks"}
-            onClick={() => onSelectTab("tasks")}
-          >
-            <span>tasks</span>
-            {totalCount > 0 && (
-              <span
-                className={allDone ? "task-progress done" : "task-progress"}
-                title={`${doneCount} of ${totalCount} tasks done across all lists`}
-              >
-                {doneCount}/{totalCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "files"}
-            tabIndex={tab === "files" ? 0 : -1}
-            className={tab === "files" ? "sidebar-tab active" : "sidebar-tab"}
-            title={explorerShortcut ? `files (${explorerShortcut})` : "files"}
-            onClick={() => onSelectTab("files")}
-          >
-            <span>files</span>
-          </button>
+          {tabs.map((name) => (
+            <button
+              type="button"
+              role="tab"
+              key={name}
+              aria-selected={tab === name}
+              tabIndex={tab === name ? 0 : -1}
+              className={tab === name ? "sidebar-tab active" : "sidebar-tab"}
+              title={shortcuts[name] ? `${name} (${shortcuts[name]})` : name}
+              onClick={() => onSelectTab(name)}
+            >
+              <span>{name}</span>
+              {name === "tasks" && totalCount > 0 && (
+                <span
+                  className={allDone ? "task-progress done" : "task-progress"}
+                  title={`${doneCount} of ${totalCount} tasks done across all lists`}
+                >
+                  {doneCount}/{totalCount}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
         {(tab === "tasks" ? loading : filesLoading) && (
           <span className="task-sidebar-loading" aria-live="polite">
@@ -310,6 +300,17 @@ export function TaskSidebar(props: TaskSidebarProps) {
         taskListCount={lists.length}
         onShowTasks={() => onSelectTab("tasks")}
       />
+      {tab === "sketch" && (
+        <FileExplorer
+          {...props}
+          visible
+          sketches
+          files={props.files.filter(isSketch)}
+          taskListCount={0}
+          onShowTasks={() => onSelectTab("tasks")}
+          onCreateFile={(name) => props.onCreateFile(isSketch(name) ? name : name + sketchSuffix)}
+        />
+      )}
       <SidebarResize onResize={props.onResize} />
     </aside>
   );

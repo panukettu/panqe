@@ -19,11 +19,13 @@ function corner(a: Point, b: Point, c: Point) {
     y = b.y - a.y;
   const dx = c.x - b.x,
     dy = c.y - b.y;
+  if (x * x + y * y <= 2 && dx * dx + dy * dy <= 2) return false;
   return x * dx + y * dy < 0.3 * Math.hypot(x, y) * Math.hypot(dx, dy);
 }
 
 function smooth({ samples, width, smoothing }: Ink) {
-  const spacing = Math.min(14, 6 + width / 2) * 2 * smoothing;
+  const { rx, ry } = loopBounds(samples);
+  const spacing = Math.min(14, 6 + width / 2, Math.max(rx, ry) / 4) * 2 * smoothing;
   const weight = smoothing / (1 + 2 * smoothing);
   const points = [samples[0]];
   for (let i = 1; i < samples.length - 1; i++) {
@@ -98,34 +100,71 @@ function loopBounds(samples: Sample[]) {
   };
 }
 
+function span(samples: Sample[], angle: number) {
+  const dx = Math.cos(angle),
+    dy = Math.sin(angle);
+  let min = Infinity,
+    max = -Infinity;
+  for (const { x, y } of samples) {
+    const projection = x * dx + y * dy;
+    min = Math.min(min, projection);
+    max = Math.max(max, projection);
+  }
+  return max - min;
+}
+
+function roundLoop(samples: Sample[], { cx, cy, rx, ry }: ReturnType<typeof loopBounds>) {
+  const first = samples[0],
+    last = samples.at(-1)!;
+  const gap = Math.hypot(first.x - cx, first.y - cy) - Math.hypot(last.x - cx, last.y - cy);
+  if (Math.abs(gap) > (rx + ry) * 0.16) return false;
+  let far = first,
+    max = 0;
+  for (const point of samples) {
+    const distance = (point.x - cx) ** 2 + (point.y - cy) ** 2;
+    if (distance < max) continue;
+    max = distance;
+    far = point;
+  }
+  // Measure along the longest radius and diagonals to catch rotated ovals and boxes.
+  const axis = Math.atan2(far.y - cy, far.x - cx);
+  const widths = [0, 1, 2, 3].map((i) => span(samples, axis + (i * Math.PI) / 4));
+  return Math.max(...widths) <= Math.min(...widths) * 1.37;
+}
+
 function circlePath(samples: Sample[]) {
-  if (samples.length < 8) return;
-  const { cx, cy, rx, ry } = loopBounds(samples);
+  if (samples.length < 6) return;
+  const bounds = loopBounds(samples);
+  const { cx, cy, rx, ry } = bounds;
   const radius = (rx + ry) / 2;
-  if (radius < 4 || Math.abs(rx - ry) > radius * 0.22) return;
+  if (radius < 4 || Math.abs(rx - ry) > radius * 0.34) return;
 
   let turn = 0;
   let travel = 0;
   let squaredError = 0;
   let prevX = samples[0].x - cx,
     prevY = samples[0].y - cy;
+  let previousError = 0;
   for (const point of samples) {
     const x = point.x - cx,
       y = point.y - cy;
     const deviation = Math.hypot(x, y) / radius - 1;
-    if (Math.abs(deviation) > 0.24) return;
+    if (Math.abs(deviation) > 0.35) return;
     const angle = Math.atan2(prevX * y - prevY * x, prevX * x + prevY * y);
-    if (Math.abs(angle) > Math.PI / 3) return;
+    if (Math.abs(angle) >= Math.PI / 2) return;
     turn += angle;
     travel += Math.abs(angle);
-    squaredError += deviation * deviation;
+    // Weight by angle so lingering over one part of the loop doesn't skew the fit.
+    const error = deviation * deviation;
+    squaredError += (Math.abs(angle) * (previousError + error)) / 2;
+    previousError = error;
     prevX = x;
     prevY = y;
   }
-  // Allow a 30° gap or overshoot, but reject retraced loops.
-  const revolution = 2 * Math.PI;
-  if (Math.abs(Math.abs(turn) - revolution) > revolution / 12) return;
-  if (travel > 1.3 * revolution || Math.sqrt(squaredError / samples.length) > 0.1) return;
+  const turns = Math.abs(turn) / (2 * Math.PI);
+  if (turns < 0.82 || turns > 1.25) return;
+  if (travel > 1.4 * 2 * Math.PI || Math.sqrt(squaredError / travel) > 0.15) return;
+  if (!roundLoop(samples, bounds)) return;
   const r = Math.min(rx, ry);
   return ellipsePath({ x: cx - r, y: cy - r }, { x: cx + r, y: cy + r });
 }

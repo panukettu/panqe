@@ -19,23 +19,32 @@ function rowOverflow(list: HTMLElement, position: number) {
 
 function usePanelScroll(position: number, count: Props["count"], expanded: boolean) {
   const list = useRef<HTMLDivElement>(null);
+  const observer = useRef<ResizeObserver>(null);
+  const selection = useRef({ position, follow: true });
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
-    let follow = true;
     const trackScroll = () => {
-      follow = Math.abs(rowOverflow(el, position)) <= 1;
+      selection.current.follow = Math.abs(rowOverflow(el, selection.current.position)) <= 1;
     };
-    const observer = new ResizeObserver(() => {
-      if (follow) el.scrollTop += rowOverflow(el, position);
+    observer.current = new ResizeObserver(() => {
+      const current = selection.current;
+      if (current.follow) el.scrollTop += rowOverflow(el, current.position);
     });
     el.addEventListener("scroll", trackScroll);
-    observer.observe(el);
-    observer.observe(el.children[position]);
+    observer.current.observe(el);
     return () => {
-      observer.disconnect();
+      observer.current?.disconnect();
+      observer.current = null;
       el.removeEventListener("scroll", trackScroll);
     };
+  }, [expanded]);
+  useLayoutEffect(() => {
+    const row = list.current?.children[position];
+    if (!row) return;
+    selection.current = { position, follow: true };
+    observer.current?.observe(row);
+    return () => observer.current?.unobserve(row);
   }, [position, count, expanded]);
   return list;
 }

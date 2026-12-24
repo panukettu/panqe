@@ -130,6 +130,70 @@ test("smooth ink and moved brush outlines reopen without adding a frame to label
   expect(readSketch(svg)).toEqual(doc);
 });
 
+test("smoothing keeps small loops visible and softens one-pixel steps", () => {
+  const ink = { tool: "pen" as const, color: "#123456", width: 4 };
+  const samples = Array.from({ length: 33 }, (_, i) => ({
+    x: Math.round(30 + 8 * Math.cos((i * Math.PI) / 16)),
+    y: Math.round(30 + 8 * Math.sin((i * Math.PI) / 16)),
+  }));
+  const draft = inkStroke({ ...ink, samples, smoothing: 1 }, "preview");
+  expect(draft.d).toContain("Q");
+  const steps = [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+    { x: 2, y: 1 },
+  ];
+  expect(inkStroke({ ...ink, samples: steps, smoothing: 0.05 }).d).toContain("Q");
+});
+
+test("quick loops snap despite a gap or overshoot, but square corners stay freehand", () => {
+  const ink = { tool: "pen" as const, smoothing: 1, color: "#123456", width: 4 };
+  const quick = [
+    { x: 157, y: 102 },
+    { x: 129, y: 142 },
+    { x: 74, y: 138 },
+    { x: 43, y: 95 },
+    { x: 75, y: 53 },
+    { x: 132, y: 63 },
+  ];
+  expect(inkStroke({ ...ink, samples: quick }).d).toContain("A");
+  const overshoot = [...quick, { x: 164, y: 104 }, { x: 133, y: 148 }];
+  expect(inkStroke({ ...ink, samples: overshoot }).d).toContain("A");
+  const square = [
+    { x: 0, y: 0 },
+    { x: 50, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 50 },
+    { x: 100, y: 100 },
+    { x: 50, y: 100 },
+    { x: 0, y: 100 },
+    { x: 0, y: 50 },
+    { x: 0, y: 0 },
+  ];
+  expect(inkStroke({ ...ink, samples: square }).d).not.toContain("A");
+});
+
+test("tilted boxes, tilted ovals and spirals stay freehand at full smoothing", () => {
+  const ink = { tool: "pen" as const, smoothing: 1, color: "#123456", width: 4 };
+  for (const shape of ["box", "oval", "spiral"]) {
+    const samples = Array.from({ length: 81 }, (_, i) => {
+      const angle = (i * Math.PI) / 40;
+      const radius = shape === "spiral" ? 40 + i / 4 : 50;
+      const scale =
+        shape === "box" ? Math.max(Math.abs(Math.cos(angle)), Math.abs(Math.sin(angle))) : 1;
+      const x = (radius * Math.cos(angle) * (shape === "oval" ? 1.5 : 1)) / scale;
+      const y = (radius * Math.sin(angle)) / scale;
+      const tilt = Math.PI / 8;
+      return {
+        x: Math.round(100 + x * Math.cos(tilt) - y * Math.sin(tilt)),
+        y: Math.round(100 + x * Math.sin(tilt) + y * Math.cos(tilt)),
+      };
+    });
+    expect(inkStroke({ ...ink, samples }).d).not.toContain("A");
+  }
+});
+
 test("only a single near-circular loop at maximum smoothing saves as a circle", () => {
   const samples = Array.from({ length: 62 }, (_, i) => {
     const angle = (i * Math.PI) / 32;

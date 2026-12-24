@@ -23,6 +23,31 @@ export const checkSketchPanels = `
   await wait(() => toggle.getAttribute("aria-pressed") === "true");
   editor.key({ key: "Escape", code: "Escape" });
   await wait(() => !level());
+  const canvas = document.querySelector(".sketch-paper svg");
+  const bounds = canvas.getBoundingClientRect();
+  const sample = (x, y) => ({
+    clientX: bounds.x + x, clientY: bounds.y + y, pointerId: 7, isPrimary: true,
+    bubbles: true, buttons: 1, pointerType: "mouse",
+  });
+  const point = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, sample(x, y)));
+  // Synthetic pointers have no OS capture.
+  canvas.setPointerCapture = () => {};
+  point("pointerdown", 50, 50);
+  point("pointermove", 95, 55);
+  point("pointercancel", 95, 55);
+  point("pointerdown", 50, 80);
+  const drag = new PointerEvent("pointermove", sample(120, 80));
+  Object.defineProperty(drag, "getCoalescedEvents", {value: () => [sample(85, 145)]});
+  canvas.dispatchEvent(drag);
+  point("pointerup", 120, 80);
+  delete canvas.setPointerCapture;
+  await wait(() => canvas.querySelector("[data-mark]"));
+  await delay(50);
+  const paths = canvas.querySelectorAll("path");
+  if (paths.length !== 1 || paths[0].getBBox().height < 25)
+    throw new Error("Cancelled preview leaked or the final stroke lost its intermediate point");
+  button("undo").click();
+  await wait(() => !canvas.querySelector("[data-mark]"));
   toggle.click();
   await wait(() => toggle.getAttribute("aria-pressed") === "false");
   const panel = document.querySelector(".sketch-panels");
@@ -39,6 +64,8 @@ export const checkSketchPanels = `
     await wait(() => layers.children.length === i + 3);
   }
   await wait(() => log.scrollTop > 0);
+  editor.key({ key: "s", code: "KeyS", metaKey: true });
+  await wait(() => document.querySelector(".save-status:not(.dirty):not(.syncing)"));
   const sketch = document.querySelector(".sketch");
   sketch.style.height = "260px";
   await wait(() => panel.scrollHeight > panel.clientHeight);
@@ -63,6 +90,14 @@ export const checkSketchPanels = `
   await wait(() => document.querySelector(".sketch-history .panel-list"));
   document.querySelector(".sketch-history .panel-list button").click();
   await wait(() => button("undo").disabled);
+  button("layers").click();
+  await wait(() => document.querySelectorAll(".sketch-layers .panel-list button").length === 2);
+  editor.setValue(editor.getValue().replace("Layer 1", "Imported"));
+  await wait(() => button("Imported"));
+  const current = document.querySelector('.sketch-history [aria-current="true"]');
+  if (current.title !== "edit") throw new Error("Discarded redo label survived a replacement");
+  editor.key({ key: "s", code: "KeyS", metaKey: true });
+  await wait(() => document.querySelector(".save-status:not(.dirty):not(.syncing)"));
   button("done").click();
   await wait(() => editor.path().endsWith("/scratch.ts"));
   return true;

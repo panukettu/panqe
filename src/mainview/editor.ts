@@ -63,6 +63,7 @@ import {
   StateField,
   type Extension,
   type StateCommand,
+  type Text,
   Transaction,
 } from "@codemirror/state";
 import {
@@ -97,6 +98,7 @@ import {
   type InlineFormatMarker,
 } from "../shared/markdown-edit";
 import { matchesShortcut, parseChord, toCodeMirrorKey } from "../shared/shortcut";
+import { writeSketch, type SketchDocument } from "../shared/sketch-format";
 import { findAdjacentPlaceholder, PLACEHOLDER_RE } from "../shared/templates";
 import type {
   DocKind,
@@ -405,15 +407,23 @@ export const versionHistory = invertedEffects.of((tr) =>
 );
 
 export type SketchHistory = { actions: string[]; position: number };
-const sketchAction = Annotation.define<string>();
+type SketchEdit = { doc: SketchDocument; action: string };
+const sketchEdit = Annotation.define<SketchEdit>();
 const sketchActions = StateField.define<string[]>({
   create: () => [],
   update(actions, tr) {
-    const action = tr.annotation(sketchAction);
-    if (!action) return actions;
+    if (
+      !tr.docChanged ||
+      tr.isUserEvent("undo") ||
+      tr.isUserEvent("redo") ||
+      tr.annotation(Transaction.addToHistory) === false
+    )
+      return actions;
+    const edit = tr.annotation(sketchEdit);
+    if (!edit && !actions.length) return actions;
     const position = undoDepth(tr.startState);
     const next = actions.slice(0, position);
-    next[position] = action;
+    next[position] = edit?.action ?? "edit";
     return next.slice(-undoDepth(tr.state));
   },
 });
@@ -649,7 +659,7 @@ export type ScratchEditor = {
   /** Re-key the currently open document after a rename, preserving text, undo history, and scroll. */
   rename: (oldPath: string, newPath: string) => void;
   /** New text for the shown file from elsewhere: one undoable edit, cursor and scroll kept. */
-  replace: (content: string, action?: string) => void;
+  replace: (content: string | SketchEdit) => void;
   sketchHistory: () => SketchHistory;
   /** The shown file's text, unsaved edits included. */
   text: () => string;
@@ -700,7 +710,7 @@ export type ScratchEditor = {
 };
 
 export type EditorEvents = {
-  change: (path: string, source: TextSource) => void;
+  change: (path: string, source: TextSource, content: Text | SketchDocument) => void;
   save: () => void;
   selection?: (selected: string) => void;
   cursorLine?: (line: number) => void;
@@ -1300,7 +1310,10 @@ export const createEditor = async (
       },
     }),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged) on.change(path, source());
+      if (update.docChanged) {
+        const edit = update.transactions.at(-1)?.annotation(sketchEdit);
+        on.change(path, source(), edit?.doc ?? update.state.doc);
+      }
       if (update.selectionSet || update.docChanged) emitSelection(update.state);
     }),
   ];
@@ -1427,7 +1440,8 @@ export const createEditor = async (
     emitSelection(view.state);
   };
 
-  const replace = (content: string, action?: string) => {
+  const replace = (value: string | SketchEdit) => {
+    const content = typeof value === "string" ? value : writeSketch(value.doc);
     const current = view.state.doc.toString();
     if (current === content) return;
     const changes = view.state.changes(diff(current, content));
@@ -1435,9 +1449,10 @@ export const createEditor = async (
     const scroll = view.scrollSnapshot().map(changes);
     view.dispatch({
       changes,
-      annotations: action
-        ? [isolateHistory.of("full"), sketchAction.of(action)]
-        : isolateHistory.of("full"),
+      annotations:
+        typeof value === "string"
+          ? isolateHistory.of("full")
+          : [isolateHistory.of("full"), sketchEdit.of(value)],
       userEvent: "input.replace",
       effects: scroll ? [scroll] : [],
     });

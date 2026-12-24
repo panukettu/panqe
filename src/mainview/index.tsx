@@ -1,3 +1,4 @@
+import type { Text as EditorText } from "@codemirror/state";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { APP_ICONS } from "../shared/app-icons";
@@ -94,13 +95,7 @@ import {
   type TaskRow,
 } from "./task-navigation";
 import { finishSketchInput, Sketch } from "./sketch";
-import {
-  isSketch,
-  readSketch,
-  writeSketch,
-  initialContent,
-  type SketchDocument,
-} from "../shared/sketch-format";
+import { isSketch, readSketch, initialContent, type SketchDocument } from "../shared/sketch-format";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
@@ -405,7 +400,11 @@ function App() {
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(false);
   const taskSidebarOpenRef = useRef(false);
   taskSidebarOpenRef.current = taskSidebarOpen;
-  const [sketch, setSketch] = useState<SketchDocument>();
+  const [sketchSource, setSketch] = useState<SketchDocument | EditorText>();
+  const sketch = useMemo(() => {
+    if (!sketchSource || "layers" in sketchSource) return sketchSource;
+    return readSketch(sketchSource.toString());
+  }, [sketchSource]);
   const [sketchGrid, setSketchGrid] = useState(true);
   const lastSketch = useRef(new Map<string, string>());
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("tasks");
@@ -585,10 +584,7 @@ function App() {
         if (saved) {
           const savedAt = Date.now();
           lastSavedRef.current.set(path, savedAt);
-          if (path === shownPath.current) {
-            setLastSavedAt(savedAt);
-            setShownDirty(saver.isDirty(path));
-          }
+          if (path === shownPath.current) setLastSavedAt(savedAt);
           // Written over the cloud change: its notice is done.
           setError((shown) => (shown === cloudChangedNotice(path) ? undefined : shown));
           setPendingCloudChange((pending) => (pending?.path === path ? undefined : pending));
@@ -596,7 +592,10 @@ function App() {
         }
         return saved;
       },
-      onDirty: (dirty) => rpc.send.dirty({ dirty }),
+      onDirty: (dirty) => {
+        setShownDirty(dirty);
+        rpc.send.dirty({ dirty });
+      },
       onError: (message) => {
         rpc.send.log({ level: "error", message });
         setError(message);
@@ -783,12 +782,13 @@ function App() {
     saver.configure(autoSaveFor(settings, doc.kind, doc.path));
     // Unsaved text from before a switch wins over the file's.
     const content = saver.show(doc.path, doc.content);
-    const dirtyNow = saver.isDirty(doc.path);
-    if (doc.lastModifiedMs !== undefined && (!lastSavedRef.current.has(doc.path) || !dirtyNow)) {
+    if (
+      doc.lastModifiedMs !== undefined &&
+      (!lastSavedRef.current.has(doc.path) || !saver.isDirty(doc.path))
+    ) {
       lastSavedRef.current.set(doc.path, doc.lastModifiedMs);
     }
     setLastSavedAt(lastSavedRef.current.get(doc.path));
-    setShownDirty(dirtyNow);
     if (editor.current) {
       editor.current.open(doc.path, content, doc.kind);
       editor.current.setKeybindings(nextKb);
@@ -803,12 +803,9 @@ function App() {
         nextKb,
         {
           languageServer: languageServerFor,
-          change: (changedPath, src) => {
+          change: (changedPath, src, next) => {
             saver.change(changedPath, src);
-            if (changedPath === shownPath.current) {
-              setShownDirty(saver.isDirty(changedPath));
-              if (isSketch(changedPath)) setSketch(readSketch(src.text()));
-            }
+            if (changedPath === shownPath.current && isSketch(changedPath)) setSketch(next);
             // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` or `<task>.md` directly.
             const ctx = parseTaskContext(changedPath, workspaceRootRef.current);
             const update = ctx && taskEdit(ctx, src.text, taskListsRef.current);
@@ -1111,7 +1108,6 @@ function App() {
       const nextSaved = doc.lastModifiedMs ?? prevSaved ?? Date.now();
       lastSavedRef.current.set(doc.path, nextSaved);
       setLastSavedAt(nextSaved);
-      setShownDirty(saver.isDirty(doc.path));
       shownPath.current = doc.path;
       setShownFilePath(doc.path);
       if (doc.kind === "local" || doc.kind === "cloud") lastPath.current[doc.kind] = doc.path;
@@ -4257,7 +4253,7 @@ function App() {
           onHistory={(action) => editor.current?.runCommand(`cm:${action}`) ?? false}
           onChange={(doc, action) => {
             if (shownFilePath === shownPath.current && !closingRef.current && !hidingRef.current)
-              editor.current?.replace(writeSketch(doc), action);
+              editor.current?.replace({ doc, action });
           }}
           onExit={exitSketch}
         />

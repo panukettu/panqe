@@ -74,7 +74,12 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
         file.savedVersion = source === file.current ? version : undefined;
         file.versionSource = typeof file.current === "string" ? undefined : file.current;
         // A model may have been replaced while this write was in flight.
-        if (!disposed && typeof file.current !== "string" && text(file) === content) {
+        if (
+          !disposed &&
+          typeof file.current !== "string" &&
+          file.current.version() !== file.savedVersion &&
+          text(file) === content
+        ) {
           file.savedVersion = file.current.version();
         }
         if (path === shown && !disposed) {
@@ -155,7 +160,11 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
       if (!file) return;
       const previousVersion = file.versionSource === source ? file.savedVersion : undefined;
       file.current = source;
-      file.savedVersion = source.text() === file.saved ? source.version() : previousVersion;
+      const current = source.text();
+      const unchanged =
+        current === file.saved ||
+        (file.saved.includes("\r") && current === file.saved.replace(/\r\n?/g, "\n"));
+      file.savedVersion = unchanged ? source.version() : previousVersion;
       file.versionSource = source;
       report();
     },

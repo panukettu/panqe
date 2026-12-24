@@ -19,6 +19,18 @@ const setup = (autoSave: boolean, autoSaveDelay = 5) => {
 const later = () => Bun.sleep(25);
 
 describe("autosave on", () => {
+  test("opening a CRLF sketch in the LF editor leaves the original file untouched", async () => {
+    const { saver, writes, dirty } = setup(true);
+    const path = "/a.sketch.svg";
+    const disk = "<svg>\r\n</svg>\r\n";
+    saver.show(path, disk);
+    saver.track(path, { text: () => disk.replaceAll("\r\n", "\n"), version: () => 1 });
+    await saver.autoSaveNow();
+    expect(dirty).toEqual([false]);
+    expect(writes).toEqual([]);
+    expect(saver.isSaved(path, disk)).toBe(true);
+  });
+
   test("writes the last change once, autoSaveDelay ms after it", async () => {
     const { saver, writes, dirty } = setup(true);
     saver.show("/a.md", "");

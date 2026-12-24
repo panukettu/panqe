@@ -23,23 +23,33 @@ export function Shape({ mark }: { mark: Mark }) {
 
 type DrawingProps = Pick<Layer, "marks"> & {
   thumbnail?: boolean;
+  hitArea?: boolean;
   editing?: number;
-  moving?: number;
 };
-export const Drawing = memo(function Drawing({ marks, thumbnail, editing, moving }: DrawingProps) {
-  return marks.map((mark, i) => (
+type MarkProps = { mark: Mark; index?: number; hidden: boolean; hitArea?: boolean };
+const DrawnMark = memo(function DrawnMark({ mark, index, hidden, hitArea }: MarkProps) {
+  return (
     <g
-      key={i}
-      data-moving={i === moving || undefined}
-      visibility={i === editing ? "hidden" : undefined}
-      data-mark={thumbnail ? undefined : i}
+      visibility={hidden ? "hidden" : undefined}
+      data-mark={index}
       transform={"d" in mark ? transform(mark) : undefined}
     >
       <Shape mark={mark} />
-      {!thumbnail && "d" in mark && (
+      {hitArea && "d" in mark && (
         <path fill="none" d={mark.d} stroke="transparent" strokeWidth="16" />
       )}
     </g>
+  );
+});
+export const Drawing = memo(function Drawing({ marks, thumbnail, editing, hitArea }: DrawingProps) {
+  return marks.map((mark, i) => (
+    <DrawnMark
+      key={i}
+      mark={mark}
+      index={thumbnail ? undefined : i}
+      hidden={i === editing}
+      hitArea={hitArea}
+    />
   ));
 });
 

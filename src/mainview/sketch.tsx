@@ -26,17 +26,25 @@ type ShapeDrag = {
   width: number;
   tool: Exclude<Brush["tool"], Ink["tool"] | "move" | "eraser" | "text">;
 };
-type Drag = { id: number; start: Point; reach: Point } & (Ink | ShapeDrag);
-type Move = { id: number; start: Point; index: number; reach: Point };
-type Preview = { stroke: Stroke; tool: Drag["tool"] } | { marks: Mark[]; moving: number };
+type InkDrag = Ink & { frame?: number; line?: string };
+type Drag = { id: number; start: Point; reach: Point } & (InkDrag | ShapeDrag);
+type Move = {
+  id: number;
+  start: Point;
+  index: number;
+  min: Point;
+  reach: Point;
+  group: SVGGElement;
+};
 type Editing = { label: Label; index?: number };
 type CanvasEvent = PointerEvent<SVGSVGElement>;
 
-function point(e: CanvasEvent, sample = e.nativeEvent): Point {
-  const { width, height } = e.currentTarget.viewBox.baseVal;
-  const pos = new DOMPoint(sample.clientX, sample.clientY).matrixTransform(
-    e.currentTarget.getScreenCTM()!.inverse(),
-  );
+function point(
+  sample: globalThis.PointerEvent,
+  inverse: DOMMatrix,
+  { width, height }: Size,
+): Point {
+  const pos = new DOMPoint(sample.clientX, sample.clientY).matrixTransform(inverse);
   return {
     x: Math.round(Math.max(0, Math.min(width, pos.x))),
     y: Math.round(Math.max(0, Math.min(height, pos.y))),
@@ -104,62 +112,132 @@ function validDrag({ start, tool }: Drag, end: Point) {
   return tool === "arrow" || tool === "line" ? Math.hypot(dx, dy) >= 3 : Math.min(dx, dy) >= 3;
 }
 
-function moveMark(mark: Mark, start: Point, end: Point, size: Size): Mark {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  if ("d" in mark) {
-    const x = (mark.offset?.x ?? 0) + dx;
-    const y = (mark.offset?.y ?? 0) + dy;
-    return { ...mark, offset: { x, y } };
-  }
+function clampMove(delta: number, min: number, max: number) {
+  return Math.max(Math.min(0, Math.ceil(min)), Math.min(Math.max(0, Math.floor(max)), delta));
+}
+
+function moveDelta({ start, min, reach }: Move, end: Point, size: Size) {
   return {
-    ...mark,
-    x: Math.max(0, Math.min(size.width - 70, mark.x + dx)),
-    y: Math.max(labelSize, Math.min(size.height, mark.y + dy)),
+    x: clampMove(end.x - start.x, -min.x, size.width - reach.x),
+    y: clampMove(end.y - start.y, -min.y, size.height - reach.y),
   };
+}
+
+function moveMark(mark: Mark, { x, y }: Point): Mark {
+  if (!("d" in mark)) return { ...mark, x: mark.x + x, y: mark.y + y };
+  return { ...mark, offset: { x: (mark.offset?.x ?? 0) + x, y: (mark.offset?.y ?? 0) + y } };
+}
+
+function move(current: Move, end: Point, props: CanvasProps, finish: boolean) {
+  const { active, size, update } = props;
+  const { index, group, reach } = current;
+  const mark = active.marks[index];
+  const delta = moveDelta(current, end, size);
+  if (!finish) {
+    group.dataset["moving"] = "true";
+    group.style.translate = `${delta.x}px ${delta.y}px`;
+    return;
+  }
+  if (!delta.x && !delta.y) return;
+  update(active.marks.with(index, moveMark(mark, delta)), "move", {
+    x: reach.x + delta.x,
+    y: reach.y + delta.y,
+  });
 }
 
 function inkSample(pos: Point, event: globalThis.PointerEvent): Sample {
   return event.pointerType === "pen" ? { ...pos, pressure: event.pressure } : pos;
 }
 
-function extend(drag: Drag, event: CanvasEvent, end: Point): Stroke {
-  if (!("samples" in drag)) {
-    drag.reach = { x: Math.max(drag.start.x, end.x), y: Math.max(drag.start.y, end.y) };
-    return { color: drag.color, width: drag.width, d: path(drag, end) };
+function appendSample(drag: Drag & InkDrag, sample: globalThis.PointerEvent, pos: Point) {
+  const previous = drag.samples[drag.samples.length - 1];
+  if (previous.x === pos.x && previous.y === pos.y) return;
+  if (drag.tool === "pen" && !drag.smoothing) {
+    drag.line ??= `M${previous.x} ${previous.y}`;
+    drag.line += ` L${pos.x} ${pos.y}`;
   }
-  const coalesced = event.nativeEvent.getCoalescedEvents?.() ?? [];
-  for (const sample of [...coalesced, event.nativeEvent]) {
-    const pos = sample === event.nativeEvent ? end : point(event, sample);
-    const previous = drag.samples[drag.samples.length - 1];
-    if (previous.x === pos.x && previous.y === pos.y) continue;
-    drag.samples.push(inkSample(pos, sample));
-    drag.reach = { x: Math.max(drag.reach.x, pos.x), y: Math.max(drag.reach.y, pos.y) };
-  }
-  return inkStroke(drag, event.type === "pointermove" ? "preview" : "finish");
+  drag.samples.push(inkSample(pos, sample));
+  drag.reach = { x: Math.max(drag.reach.x, pos.x), y: Math.max(drag.reach.y, pos.y) };
+}
+
+function release(current: Drag | Move | null) {
+  if (!current) return;
+  if ("index" in current) {
+    current.group.style.removeProperty("translate");
+    delete current.group.dataset["moving"];
+  } else if ("samples" in current && current.frame !== undefined)
+    cancelAnimationFrame(current.frame);
 }
 
 function markIndex(target: EventTarget) {
   return Number((target as Element).closest("[data-mark]")?.getAttribute("data-mark"));
 }
 
-function startMove(e: CanvasEvent, start: Point, index: number): Move {
-  const box = (e.target as SVGGraphicsElement).getBoundingClientRect();
-  const reach = new DOMPoint(box.right, box.bottom).matrixTransform(
-    e.currentTarget.getScreenCTM()!.inverse(),
-  );
-  return { id: e.pointerId, start, index, reach };
+function startMove(
+  e: CanvasEvent,
+  start: Point,
+  index: number,
+  inverse: DOMMatrix,
+  mark: Mark,
+): Move {
+  const group = (e.target as Element).closest<SVGGElement>("[data-mark]")!;
+  const box = group.getBoundingClientRect();
+  const min = new DOMPoint(box.left, box.top).matrixTransform(inverse);
+  const reach = new DOMPoint(box.right, box.bottom).matrixTransform(inverse);
+  if ("d" in mark) {
+    const pad = (mark.width ?? 0) / 2;
+    min.x -= pad;
+    min.y -= pad;
+    reach.x += pad;
+    reach.y += pad;
+  } else {
+    min.y = Math.min(min.y, mark.y - labelSize);
+    reach.x = Math.max(reach.x, mark.x + 70);
+  }
+  group.setPointerCapture(e.pointerId);
+  return { id: e.pointerId, start, index, min, reach, group };
 }
 
-function usePointer({ active, brush, update, size }: CanvasProps) {
+function usePointer({ active, brush }: CanvasProps) {
   const [editing, edit] = useState<Editing>();
   const drag = useRef<Drag | Move | null>(null);
-  const [preview, setPreview] = useState<Preview>();
-  const begin = (e: CanvasEvent) => {
-    if (e.button !== 0 || drag.current || editing || active.locked || active.hidden) return;
+  const [preview, setPreview] = useState<Stroke>();
+  const reset = () => {
+    release(drag.current);
+    drag.current = null;
+    setPreview(undefined);
+  };
+  useLayoutEffect(() => {
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("blur", reset);
+      if (drag.current) reset();
+    };
+  }, [active.marks, active.hidden, active.locked]);
+  const cancel = (e: CanvasEvent) => {
+    if (drag.current?.id === e.pointerId) reset();
+  };
+  const doubleClick = (e: React.MouseEvent) => {
+    if (active.locked || active.hidden || brush.tool !== "move") return;
     const index = markIndex(e.target);
     const mark = active.marks[index];
-    const start = point(e);
+    if (mark && !("d" in mark)) edit({ label: mark, index });
+  };
+  return { editing, edit, drag, preview, setPreview, cancel, doubleClick };
+}
+
+function pointerDown(
+  { active, brush, update, size }: CanvasProps,
+  { editing, edit, drag }: ReturnType<typeof usePointer>,
+) {
+  return (e: CanvasEvent) => {
+    if (!e.isPrimary || e.button !== 0 || drag.current || editing || active.locked || active.hidden)
+      return;
+    const index = markIndex(e.target);
+    const mark = active.marks[index];
+    const inverse = e.currentTarget.getScreenCTM()?.inverse();
+    if (!inverse) return;
+    const start = point(e.nativeEvent, inverse, size);
     const { tool, color, width } = brush;
     if (tool === "eraser") {
       if (mark) update(active.marks.toSpliced(index, 1), "erase");
@@ -176,12 +254,13 @@ function usePointer({ active, brush, update, size }: CanvasProps) {
       };
       return edit({ label });
     }
-    if (tool === "move" && !mark) return;
-    (e.target as Element).setPointerCapture(e.pointerId);
-    const stroke = { id: e.pointerId, start, reach: start, color, width };
     if (tool === "move") {
-      drag.current = startMove(e, start, index);
-    } else if (tool === "pen" || tool === "brush") {
+      if (mark) drag.current = startMove(e, start, index, inverse, mark);
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const stroke = { id: e.pointerId, start, reach: start, color, width };
+    if (tool === "pen" || tool === "brush") {
       const samples = [inkSample(start, e.nativeEvent)];
       const smoothing = brush.smoothing ? brush.smoothingLevel / 100 : 0;
       drag.current = { ...stroke, tool, samples, smoothing };
@@ -189,69 +268,91 @@ function usePointer({ active, brush, update, size }: CanvasProps) {
       drag.current = { ...stroke, tool };
     }
   };
-  return { editing, edit, drag, preview, setPreview, begin };
+}
+
+function freehand(drag: InkDrag, phase: "preview" | "finish") {
+  if (drag.line) return { color: drag.color, width: drag.width, d: drag.line };
+  return inkStroke(drag, phase);
+}
+
+function drawStroke(
+  current: Drag,
+  end: Point,
+  props: CanvasProps,
+  finish: boolean,
+  preview: (stroke?: Stroke) => void,
+) {
+  const { active, update } = props;
+  if (!validDrag(current, end)) return preview();
+  let stroke: Stroke;
+  if ("samples" in current) {
+    if (!finish) {
+      current.frame ??= requestAnimationFrame(() => {
+        current.frame = undefined;
+        preview(freehand(current, "preview"));
+      });
+      return;
+    }
+    stroke = freehand(current, "finish");
+  } else {
+    current.reach = { x: Math.max(current.start.x, end.x), y: Math.max(current.start.y, end.y) };
+    stroke = { color: current.color, width: current.width, d: path(current, end) };
+  }
+  if (finish) update([...active.marks, stroke], current.tool, current.reach);
+  else preview(stroke);
 }
 
 function useDrawing(props: CanvasProps) {
-  const { active, update, brush } = props;
-  const { editing, edit, drag, preview, setPreview, begin } = usePointer(props);
-  const cancel = (e: CanvasEvent) => {
-    if (drag.current?.id !== e.pointerId) return;
-    drag.current = null;
-    setPreview(undefined);
-  };
+  const pointer = usePointer(props);
+  const begin = pointerDown(props, pointer);
+  const { editing, edit, drag, preview, setPreview, cancel, doubleClick } = pointer;
   const draw = (e: CanvasEvent) => {
     const current = drag.current;
     if (!current || current.id !== e.pointerId) return;
-    const end = point(e);
-    let next: Preview | undefined;
-    if ("index" in current) {
-      const mark = active.marks[current.index];
-      if (mark && (current.start.x !== end.x || current.start.y !== end.y))
-        next = {
-          moving: current.index,
-          marks: active.marks.with(current.index, moveMark(mark, current.start, end, props.size)),
-        };
-    } else if (validDrag(current, end)) {
-      next = { stroke: extend(current, e, end), tool: current.tool };
+    const finish = e.type === "pointerup";
+    const inverse = e.currentTarget.getScreenCTM()?.inverse();
+    if (!inverse || (!finish && !e.buttons)) return cancel(e);
+    const end = point(e.nativeEvent, inverse, props.size);
+    if ("samples" in current) {
+      const count = current.samples.length;
+      for (const sample of e.nativeEvent.getCoalescedEvents?.() ?? [])
+        appendSample(current, sample, point(sample, inverse, props.size));
+      appendSample(current, e.nativeEvent, end);
+      if (!finish && count === current.samples.length) return;
     }
-    if (e.type === "pointermove") return setPreview(next);
-    if (next && "marks" in next) {
-      update(next.marks, "move", {
-        x: current.reach.x + end.x - current.start.x,
-        y: current.reach.y + end.y - current.start.y,
-      });
-    } else if (next) {
-      update([...active.marks, next.stroke], next.tool, current.reach);
-    }
-    cancel(e);
-  };
-  const doubleClick = (e: React.MouseEvent) => {
-    if (active.locked || active.hidden || brush.tool !== "move") return;
-    const index = markIndex(e.target);
-    const mark = active.marks[index];
-    if (mark && !("d" in mark)) edit({ label: mark, index });
+    if ("index" in current) move(current, end, props, finish);
+    else drawStroke(current, end, props, finish, setPreview);
+    if (finish) cancel(e);
   };
   return { editing, edit, preview, begin, draw, cancel, doubleClick };
 }
 
-type StackProps = Pick<CanvasProps, "active" | "layers"> & { preview?: Preview; editing?: number };
+type StackProps = Pick<CanvasProps, "active" | "layers"> & {
+  tool: Brush["tool"];
+  preview?: Stroke;
+  editing?: number;
+};
 
-function Stack({ layers, active, preview, editing }: StackProps) {
+function Stack({ layers, active, preview, editing, tool }: StackProps) {
+  const hitArea = tool === "move" || tool === "eraser";
   return layers.map((layer) => {
     if (layer.hidden) return null;
     const draft = layer === active ? preview : undefined;
     return (
-      <g key={layer.id} aria-label={layer.name} pointerEvents={layer === active ? "auto" : "none"}>
+      <g
+        key={layer.id}
+        aria-label={layer.name}
+        pointerEvents={layer === active && (hitArea || tool === "text") ? "auto" : "none"}
+      >
         {layer.background && (
           <rect width="100%" height="100%" fill={layer.background} pointerEvents="none" />
         )}
         <Drawing
-          marks={draft && "marks" in draft ? draft.marks : layer.marks}
-          moving={draft && "moving" in draft ? draft.moving : undefined}
+          marks={layer.marks}
+          hitArea={layer === active && hitArea}
           editing={layer === active ? editing : undefined}
         />
-        {draft && "stroke" in draft && <Shape mark={draft.stroke} />}
+        {draft && <Shape mark={draft} />}
       </g>
     );
   });
@@ -288,10 +389,11 @@ function Canvas(props: CanvasProps) {
         onPointerDown={begin}
         onPointerMove={draw}
         onPointerUp={draw}
+        onPointerCancel={cancel}
         onLostPointerCapture={cancel}
         onDoubleClick={doubleClick}
       >
-        <Stack active={active} layers={layers} preview={preview} editing={editing?.index} />
+        <Stack {...{ active, layers, preview }} tool={props.brush.tool} editing={editing?.index} />
         {editing && <LabelInput width={props.size.width} at={editing.label} onFinish={finish} />}
       </svg>
     </div>

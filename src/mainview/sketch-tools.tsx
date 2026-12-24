@@ -256,7 +256,7 @@ export function History(props: HistoryProps) {
           title={label}
         >
           <span>{i}</span>
-          {label}
+          <span>{label}</span>
         </button>
       ))}
     </SketchPanel>

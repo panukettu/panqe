@@ -10,18 +10,39 @@ type Props = {
   footer?: ReactNode;
 };
 
-export function SketchPanel({ name, count, position, actions, children, footer }: Props) {
-  const [expanded, setExpanded] = useState(true);
+function rowOverflow(list: HTMLElement, position: number) {
+  const row = list.children[position].getBoundingClientRect();
+  const box = list.getBoundingClientRect();
+  if (row.top < box.top) return row.top - box.top;
+  return Math.max(0, row.bottom - box.bottom);
+}
+
+function usePanelScroll(position: number, count: Props["count"], expanded: boolean) {
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
-    const observer = new ResizeObserver(() =>
-      el.children[position]?.scrollIntoView({ block: "nearest" }),
-    );
+    let follow = true;
+    const trackScroll = () => {
+      follow = Math.abs(rowOverflow(el, position)) <= 1;
+    };
+    const observer = new ResizeObserver(() => {
+      if (follow) el.scrollTop += rowOverflow(el, position);
+    });
+    el.addEventListener("scroll", trackScroll);
     observer.observe(el);
-    return () => observer.disconnect();
+    observer.observe(el.children[position]);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", trackScroll);
+    };
   }, [position, count, expanded]);
+  return list;
+}
+
+export function SketchPanel({ name, count, position, actions, children, footer }: Props) {
+  const [expanded, setExpanded] = useState(true);
+  const list = usePanelScroll(position, count, expanded);
   return (
     <section className={`sketch-${name}`} aria-label={name}>
       <header>
@@ -34,7 +55,7 @@ export function SketchPanel({ name, count, position, actions, children, footer }
           <Icon name={name} />
           {expanded && <span>{count}</span>}
         </button>
-        {expanded && actions}
+        {(expanded || name === "history") && actions}
       </header>
       {expanded && (
         <>

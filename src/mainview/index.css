@@ -2266,12 +2266,12 @@ body {
 }
 .sketch-overlays {
   position: absolute;
-  inset: 12px 12px 36px;
+  inset: 32px 12px;
   pointer-events: none;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 8px;
   z-index: 1;
 }
 .sketch-tools,
@@ -2391,6 +2391,7 @@ body {
 }
 .sketch-panels {
   place-self: center end;
+  width: clamp(148px, 16ch + 30px, 212px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2399,10 +2400,14 @@ body {
   scrollbar-width: thin;
   font-size: var(--ui-font-sm);
 }
+.sketch-panels:not(:has(.panel-list)) {
+  width: max-content;
+  flex-direction: row;
+}
 .sketch-panels section {
   display: contents;
 }
-.sketch-panels section + section header {
+.sketch-panels:has(.panel-list) section + section header {
   margin-top: 2px;
   padding-top: 4px;
   border-top: 1px solid var(--border);
@@ -2417,11 +2422,16 @@ body {
   gap: 6px;
   white-space: nowrap;
 }
+.sketch-panels header svg {
+  flex: none;
+}
 .sketch-panels header span {
   color: var(--muted);
 }
 .sketch-panels .panel-list {
   overflow-y: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
   scrollbar-width: thin;
   min-height: var(--row-height);
 }
@@ -2433,6 +2443,7 @@ body {
   grid-template-columns: repeat(5, 26px);
   gap: 2px;
   align-items: center;
+  justify-content: space-between;
   border-top: 1px solid var(--border);
   padding-top: 4px;
   margin-top: 2px;
@@ -2441,9 +2452,7 @@ body {
   grid-column: 5;
 }
 .sketch-layers .panel-list {
-  --row-height: 29px;
-  min-width: 0;
-  width: 138px;
+  --row-height: max(29px, 1.25em);
   height: calc(6 * var(--row-height));
 }
 .sketch-layers .layer-name {
@@ -2451,7 +2460,9 @@ body {
   width: 100%;
   gap: 5px;
 }
-.layer-name span {
+.sketch-panels header span,
+.layer-name span,
+.sketch-history .panel-list span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2503,6 +2514,9 @@ body {
 .sketch button:focus-visible {
   outline: 2px solid var(--focus);
 }
+.sketch-panels button:focus-visible {
+  outline-offset: -2px;
+}
 .shape-picker {
   position: relative;
 }
@@ -2524,7 +2538,7 @@ body {
   max-width: 80cqw;
 }
 .sketch-history .panel-list {
-  --row-height: 23px;
+  --row-height: max(23px, 1.25em);
   height: calc(5 * var(--row-height));
 }
 .sketch-history .panel-list button {
@@ -2532,9 +2546,10 @@ body {
   gap: 7px;
   font-size: var(--ui-font-sm);
   width: 100%;
-  white-space: nowrap;
+  line-height: 1;
 }
-.sketch-history .panel-list span {
+.sketch-history .panel-list span:first-child {
+  flex: none;
   color: var(--muted);
   min-width: 2ch;
   text-align: right;
@@ -2546,15 +2561,15 @@ body {
 .sketch-history [data-future] {
   opacity: 0.55;
 }
-@container (height < 552px) {
+@container (height < 566px) {
   .sketch-layers .panel-list {
-    --row-height: 26px;
+    --row-height: max(24px, 1.25em);
   }
   .layer-name .layer-preview {
     height: 18px;
   }
   .sketch-history .panel-list {
-    --row-height: 20px;
+    --row-height: max(20px, 1.2em);
   }
 }
 @container (width < 730px) {
@@ -2589,5 +2604,24 @@ body {
   .sketch-tools > div:nth-child(3) {
     padding-inline-start: 0;
     border: 0;
+  }
+}
+@container (width < 286px) {
+  .sketch-overlays {
+    inset-inline: 6px;
+  }
+  .sketch-tools {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .sketch-tools > div {
+    flex: none;
+  }
+  .shape-options {
+    position: fixed;
+    inset: auto 6px 82px auto;
+    overflow-x: auto;
   }
 }

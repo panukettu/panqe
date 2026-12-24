@@ -8,6 +8,7 @@ import { dialogs } from "../src/bun/dialogs";
 import { cls, sel, send } from "../src/bun/objc";
 import { THEME_IDS } from "../src/shared/themes";
 import type { CloseChoice } from "../src/shared/types";
+import { checkSketchPanels } from "../test/sketch-panels";
 
 const output = process.env["PANQE_CHECK_OUTPUT"];
 if (!output) throw new Error("Use scripts/verify-app.ts");
@@ -150,6 +151,8 @@ try {
   );
   await waitUntil(() => readFileSync(scratch, "utf8") === initial);
   checks.push("Cmd+S saves through the actual editor keybinding and RPC");
+  await evaluate(checkSketchPanels);
+  checks.push("Sketch panel sizing, scrolling and collapsed undo and redo");
   // Exercise the socket, webview switch, and actual save against a file outside the workspace.
   const cwd = Utils.paths.userData;
   const socket = cliSocketPath(

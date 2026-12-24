@@ -29,6 +29,7 @@ const paths = {
   rename: "M8 3h8 M12 3v18 M8 21h8 M8 7H3v10h5 M16 7h5v10h-5",
   delete: "M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",
   history: "M3 5v6h6 M3 11a9 9 0 1 1 2 7 M12 7v5l3 2",
+  layers: "M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17",
   theme: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M12 3v18 M15 5v14 M18 7v10",
   transparent: "M4 4h16v16H4z M4 20 20 4",
 };

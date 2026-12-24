@@ -2264,30 +2264,32 @@ body {
   align-items: center;
   gap: 2px;
 }
-.sketch-tools,
-.sketch-layers,
-.sketch-history,
-.shape-options {
+.sketch-overlays {
   position: absolute;
+  inset: 12px 12px 36px;
+  pointer-events: none;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
   z-index: 1;
+}
+.sketch-tools,
+.sketch-panels,
+.shape-options {
+  pointer-events: auto;
   width: max-content;
-  max-width: calc(100% - 24px);
+  max-width: 100%;
   box-sizing: border-box;
-  flex-wrap: wrap;
   padding: 4px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 9px;
   box-shadow: 0 3px 12px #0003;
 }
-.sketch-tools,
-.sketch-layers {
-  left: 50%;
-  transform: translateX(-50%);
-}
 .sketch-tools {
-  z-index: 2;
-  top: 12px;
+  justify-self: center;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 3px 6px;
 }
@@ -2387,42 +2389,74 @@ body {
   user-select: text;
   -webkit-user-select: text;
 }
-.sketch-layers,
-.layer-actions,
-.layer-list,
-.sketch-layers .layer-name {
+.sketch-panels {
+  place-self: center end;
   display: flex;
-  align-items: center;
-  gap: 3px;
-}
-.sketch-layers {
-  bottom: 36px;
-  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
   font-size: var(--ui-font-sm);
 }
-.layer-list {
-  flex: 1 1 auto;
-  max-width: min(380px, 100%);
-  overflow-x: auto;
+.sketch-panels section {
+  display: contents;
+}
+.sketch-panels section + section header {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.sketch-panels header {
+  display: flex;
+  gap: 2px;
+}
+.sketch-panels header button:first-child {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sketch-panels header span {
+  color: var(--muted);
+}
+.sketch-panels .panel-list {
+  overflow-y: auto;
   scrollbar-width: thin;
+  max-height: 138px;
+  min-height: 23px;
 }
 .layer-actions {
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(5, 26px);
+  gap: 2px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+  margin-top: 2px;
 }
-.layer-list .layer-name {
+.layer-actions button:last-child {
+  grid-column: 5;
+}
+.sketch-layers .panel-list {
+  min-width: 0;
+  width: 138px;
+  min-height: 29px;
+  max-height: 145px;
+}
+.sketch-layers .layer-name {
   display: flex;
-  flex: none;
+  width: 100%;
+  height: 29px;
   gap: 5px;
-  max-width: 100%;
 }
 .layer-name span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.layer-list input {
-  min-width: 90px;
+.sketch-layers .task-quick-input {
+  height: 29px;
 }
 .layer-name .layer-preview {
   width: 33px;
@@ -2484,33 +2518,14 @@ body {
   border-bottom-color: currentColor;
 }
 .shape-options {
-  top: calc(100% + 10px);
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 10px);
   left: -25px;
   display: flex;
   max-width: 80cqw;
 }
-.sketch-history {
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-}
-.sketch-history > button {
-  display: flex;
-  width: 100%;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--ui-font-sm);
-}
-.sketch-history > div {
-  overflow-y: auto;
-  scrollbar-width: thin;
-  max-height: min(138px, 32cqh);
-}
-.sketch-history > div button {
+.sketch-history .panel-list button {
   display: flex;
   gap: 7px;
   font-size: var(--ui-font-sm);
@@ -2518,7 +2533,7 @@ body {
   height: 23px;
   white-space: nowrap;
 }
-.sketch-history span {
+.sketch-history .panel-list span {
   color: var(--muted);
   min-width: 2ch;
   text-align: right;
@@ -2530,18 +2545,11 @@ body {
 .sketch-history [data-future] {
   opacity: 0.55;
 }
-@container (height < 380px) {
-  .sketch-history > div {
-    max-height: 46px;
-  }
-}
 @container (width < 730px) {
-  .sketch-tools > div,
-  .layer-actions {
+  .sketch-tools > div {
     gap: 1px;
   }
-  .sketch-tools button,
-  .layer-actions button {
+  .sketch-tools button {
     min-width: 22px;
     padding-inline: 2px;
   }
@@ -2561,17 +2569,13 @@ body {
     width: 9px;
     height: 9px;
   }
-  .layer-list {
-    flex-basis: 145px;
+}
+@container (width < 505px) {
+  .sketch-tools {
+    max-width: min(100%, 276px);
   }
-  .layer-list .layer-name {
-    padding-inline: 2px;
-    gap: 3px;
-  }
-  .layer-name .layer-preview {
-    width: 27px;
-  }
-  .sketch-history > div {
-    max-height: min(92px, 26cqh);
+  .sketch-tools > div:nth-child(3) {
+    padding-inline-start: 0;
+    border: 0;
   }
 }

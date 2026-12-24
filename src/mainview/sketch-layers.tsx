@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { newLayer, type Layer, type Size } from "../shared/sketch-format";
 import { Icon, IconButton } from "./sketch-icons";
 import { Thumbnail } from "./sketch-marks";
+import { SketchPanel } from "./sketch-panel";
 
 type Props = {
   size: Size;
@@ -21,13 +22,8 @@ type NameProps = {
 };
 
 function LayerName({ size, layer, selected, onSelect, onRename }: NameProps) {
-  const button = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (selected) button.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [selected, layer]);
   return (
     <button
-      ref={button}
       className="layer-name"
       title={[layer.name, layer.hidden && "hidden", layer.locked && "locked"]
         .filter(Boolean)
@@ -122,7 +118,6 @@ function LayerActions(props: Props & { rename: () => void }) {
   return (
     <div className="layer-actions">
       <Fill {...props} />
-      <Order {...props} />
       <IconButton
         icon={active.hidden ? "show" : "hide"}
         onClick={() =>
@@ -141,6 +136,7 @@ function LayerActions(props: Props & { rename: () => void }) {
           )
         }
       />
+      <Order {...props} />
       <IconButton icon="rename" onClick={rename} />
       <IconButton
         icon="delete"
@@ -152,7 +148,7 @@ function LayerActions(props: Props & { rename: () => void }) {
   );
 }
 
-export function LayerBar(props: Props) {
+export function Layers(props: Props) {
   const { layers, active, onChange, select } = props;
   const [renaming, setRenaming] = useState<number>();
   const add = () => {
@@ -161,33 +157,35 @@ export function LayerBar(props: Props) {
     select(layer.id);
   };
   return (
-    <div className="sketch-layers" role="group" aria-label="layers">
-      <IconButton icon="add" label="add layer" onClick={add} />
-      <div className="layer-list">
-        {layers.toReversed().map((layer) =>
-          renaming === layer.id ? (
-            <Rename
-              key={layer.id}
-              layer={layer}
-              finish={(name) => {
-                setRenaming(undefined);
-                if (name && name !== layer.name)
-                  onChange(layers.with(layers.indexOf(layer), { ...layer, name }), "rename layer");
-              }}
-            />
-          ) : (
-            <LayerName
-              size={props.size}
-              key={layer.id}
-              layer={layer}
-              selected={layer === active}
-              onSelect={() => select(layer.id)}
-              onRename={() => setRenaming(layer.id)}
-            />
-          ),
-        )}
-      </div>
-      <LayerActions {...props} rename={() => setRenaming(active.id)} />
-    </div>
+    <SketchPanel
+      name="layers"
+      count={layers.length}
+      position={layers.length - 1 - layers.indexOf(active)}
+      actions={<IconButton icon="add" label="add layer" onClick={add} />}
+      footer={<LayerActions {...props} rename={() => setRenaming(active.id)} />}
+    >
+      {layers.toReversed().map((layer) =>
+        renaming === layer.id ? (
+          <Rename
+            key={layer.id}
+            layer={layer}
+            finish={(name) => {
+              setRenaming(undefined);
+              if (name && name !== layer.name)
+                onChange(layers.with(layers.indexOf(layer), { ...layer, name }), "rename layer");
+            }}
+          />
+        ) : (
+          <LayerName
+            size={props.size}
+            key={layer.id}
+            layer={layer}
+            selected={layer === active}
+            onSelect={() => select(layer.id)}
+            onRename={() => setRenaming(layer.id)}
+          />
+        ),
+      )}
+    </SketchPanel>
   );
 }

@@ -12,7 +12,7 @@ import {
   type SketchDocument,
 } from "../shared/sketch-format";
 import { inkStroke, type Ink, type Sample } from "./sketch-ink";
-import { LayerBar } from "./sketch-layers";
+import { Layers } from "./sketch-layers";
 import { Drawing, Shape } from "./sketch-marks";
 import { colors, History, Toolbar, type Brush, type Controls } from "./sketch-tools";
 
@@ -308,6 +308,7 @@ function useCanvasSize({ width, height }: Size) {
         setAspect(contentRect.width / contentRect.height);
     });
     observer.observe(ref.current!);
+    ref.current?.focus({ preventScroll: true });
     return () => observer.disconnect();
   }, []);
   const size = {
@@ -364,11 +365,9 @@ function useActiveLayer(layers: Layer[]) {
 export function Sketch(props: Props) {
   const { doc, onChange } = props;
   const { ref, size } = useCanvasSize(doc);
-  useLayoutEffect(() => {
-    ref.current?.focus({ preventScroll: true });
-  }, [ref]);
   const { layers, background, brush, select } = useSketchColors(doc);
   const { active, disabled, setSelected } = useActiveLayer(layers);
+  const canvas = { size, layers, active };
   const update = (marks: Mark[], action: string, reach?: Point) => {
     if (disabled) return;
     const margin = Math.max(8, brush.width);
@@ -383,23 +382,25 @@ export function Sketch(props: Props) {
   };
   return (
     <section ref={ref} tabIndex={-1} className="sketch" aria-label="sketch">
-      <Toolbar
-        {...props}
-        brush={brush}
-        select={select}
-        disabled={disabled || !active.marks.length}
-        clear={() => update([], "clear")}
-      />
-      <History history={props.history} onHistory={props.onHistory} />
-      <LayerBar
-        theme={background}
-        size={size}
-        layers={layers}
-        active={active}
-        onChange={(next, action) => onChange({ ...doc, layers: next }, action)}
-        select={setSelected}
-      />
-      <Canvas key={active.id} {...{ size, layers, active, brush, update }} grid={props.grid} />
+      <div className="sketch-overlays">
+        <aside className="sketch-panels">
+          <Layers
+            {...canvas}
+            theme={background}
+            onChange={(next, action) => onChange({ ...doc, layers: next }, action)}
+            select={setSelected}
+          />
+          <History {...props} />
+        </aside>
+        <Toolbar
+          {...props}
+          brush={brush}
+          select={select}
+          disabled={disabled || !active.marks.length}
+          clear={() => update([], "clear")}
+        />
+      </div>
+      <Canvas key={active.id} {...canvas} brush={brush} update={update} grid={props.grid} />
     </section>
   );
 }

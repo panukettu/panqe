@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Keybindings } from "../shared/keybindings";
 import { matchesShortcut, parseStroke } from "../shared/shortcut";
 import type { SketchHistory } from "./editor";
-import { Icon, IconButton } from "./sketch-icons";
+import { IconButton } from "./sketch-icons";
+import { SketchPanel } from "./sketch-panel";
 
 const shapes = ["box", "ellipse", "triangle", "diamond", "line"] as const;
 const tools = ["pen", "brush", ...shapes, "arrow", "text", "move", "eraser"] as const;
@@ -17,7 +18,9 @@ export type Controls = {
   onHistory: (action: "undo" | "redo") => boolean;
   onExit: () => void;
 };
-type ToolbarProps = Controls & BrushProps & { clear: () => void; disabled: boolean };
+type HistoryProps = Pick<Controls, "history" | "onHistory" | "keybindings">;
+type ToolbarProps = Omit<Controls, "history" | "onHistory"> &
+  BrushProps & { clear: () => void; disabled: boolean };
 
 export const colors = {
   ink: "#202737",
@@ -157,7 +160,7 @@ function Tools(props: ToolbarProps) {
 }
 
 function Utilities(props: ToolbarProps) {
-  const { history, keybindings, onHistory } = props;
+  const { keybindings } = props;
   return (
     <div>
       <IconButton
@@ -165,18 +168,6 @@ function Utilities(props: ToolbarProps) {
         shortcut={keybindings["sketch.grid"]}
         aria-pressed={props.grid}
         onClick={props.toggleGrid}
-      />
-      <IconButton
-        icon="undo"
-        shortcut={keybindings["edit.undo"]}
-        disabled={!history.position}
-        onClick={() => onHistory("undo")}
-      />
-      <IconButton
-        icon="redo"
-        shortcut={keybindings["edit.redo"]}
-        disabled={history.position === history.actions.length}
-        onClick={() => onHistory("redo")}
       />
       <IconButton
         icon="clear"
@@ -221,54 +212,53 @@ export function Toolbar(props: ToolbarProps) {
   );
 }
 
-function useHistorySelection(position: number, expanded: boolean) {
-  const current = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const row = current.current;
-    if (!row?.parentElement) return;
-    const observer = new ResizeObserver(() => row.scrollIntoView({ block: "nearest" }));
-    observer.observe(row.parentElement);
-    return () => observer.disconnect();
-  }, [position, expanded]);
-  return current;
+function HistoryActions({ history, keybindings, onHistory }: HistoryProps) {
+  return (
+    <>
+      <IconButton
+        icon="undo"
+        shortcut={keybindings["edit.undo"]}
+        disabled={!history.position}
+        onClick={() => onHistory("undo")}
+      />
+      <IconButton
+        icon="redo"
+        shortcut={keybindings["edit.redo"]}
+        disabled={history.position === history.actions.length}
+        onClick={() => onHistory("redo")}
+      />
+    </>
+  );
 }
 
-type HistoryProps = Pick<Controls, "history" | "onHistory">;
-export function History({ history: { actions, position }, onHistory }: HistoryProps) {
-  const [expanded, setExpanded] = useState(true);
-  const current = useHistorySelection(position, expanded);
+export function History(props: HistoryProps) {
+  const {
+    history: { actions, position },
+    onHistory,
+  } = props;
   const jump = (index: number) => {
     const action = index < position ? "undo" : "redo";
     for (let i = 0; i < Math.abs(index - position); i++) if (!onHistory(action)) break;
   };
   return (
-    <aside className="sketch-history" aria-label="undo history">
-      <button
-        aria-label="history"
-        title="undo history"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        {expanded && <span>{`${position} / ${actions.length}`}</span>}
-        <Icon name="history" />
-      </button>
-      {expanded && (
-        <div>
-          {["start", ...actions].map((label, i) => (
-            <button
-              key={i}
-              ref={i === position ? current : undefined}
-              aria-current={i === position}
-              data-future={i > position || undefined}
-              onClick={() => jump(i)}
-              title={label}
-            >
-              <span>{i}</span>
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-    </aside>
+    <SketchPanel
+      name="history"
+      count={`${position} / ${actions.length}`}
+      position={position}
+      actions={<HistoryActions {...props} />}
+    >
+      {["start", ...actions].map((label, i) => (
+        <button
+          key={i}
+          aria-current={i === position}
+          data-future={i > position || undefined}
+          onClick={() => jump(i)}
+          title={label}
+        >
+          <span>{i}</span>
+          {label}
+        </button>
+      ))}
+    </SketchPanel>
   );
 }

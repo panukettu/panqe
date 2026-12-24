@@ -129,3 +129,29 @@ test("smooth ink and moved brush outlines reopen without adding a frame to label
   expect(svg).not.toMatch(/<rect|<foreignObject|<input/);
   expect(readSketch(svg)).toEqual(doc);
 });
+
+test("only a single near-circular loop at maximum smoothing saves as a circle", () => {
+  const samples = Array.from({ length: 62 }, (_, i) => {
+    const angle = (i * Math.PI) / 32;
+    const radius = 50 + 3 * Math.sin(3 * angle);
+    return {
+      x: Math.round(100 + radius * Math.cos(angle)),
+      y: Math.round(100 + radius * Math.sin(angle)),
+    };
+  });
+  const ink = { tool: "pen" as const, samples, smoothing: 1, color: "#123456", width: 7 };
+  const circle = inkStroke(ink);
+  expect(circle.d).toMatch(/ A([\d.]+) \1 .* A\1 \1 .* Z$/);
+  expect(circle).toMatchObject({ color: ink.color, width: ink.width });
+  expect(inkStroke(ink, "preview").d).not.toContain("A");
+  const brush = inkStroke({ ...ink, tool: "brush", samples: samples.toReversed() });
+  expect(brush).toEqual(circle);
+  const doc = { ...drawing, layers: [{ ...layers[1], marks: [circle] }] };
+  expect(readSketch(writeSketch(doc))).toEqual(doc);
+  expect(inkStroke({ ...ink, smoothing: 0.99 }).d).not.toContain("A");
+  expect(inkStroke({ ...ink, samples: samples.slice(0, 49) }).d).not.toContain("A");
+  expect(
+    inkStroke({ ...ink, samples: samples.map((p) => ({ ...p, x: p.x * 1.5 })) }).d,
+  ).not.toContain("A");
+  expect(inkStroke({ ...ink, samples: [...samples, ...samples] }).d).not.toContain("A");
+});

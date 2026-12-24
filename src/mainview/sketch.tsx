@@ -11,7 +11,7 @@ import {
   type Size,
   type SketchDocument,
 } from "../shared/sketch-format";
-import { inkStroke, type Ink, type Sample } from "./sketch-ink";
+import { ellipsePath, inkStroke, type Ink, type Sample } from "./sketch-ink";
 import { Layers } from "./sketch-layers";
 import { Drawing, Shape } from "./sketch-marks";
 import { colors, History, Toolbar, type Brush, type Controls } from "./sketch-tools";
@@ -48,10 +48,7 @@ function path({ start, tool, width }: Drag, { x, y }: Point) {
   if (tool === "box") return `${from} H${x} V${y} H${start.x} Z`;
   const cx = (start.x + x) / 2;
   const cy = (start.y + y) / 2;
-  if (tool === "ellipse") {
-    const arc = `A${Math.abs(cx - x)} ${Math.abs(cy - y)} 0 1 0`;
-    return `M${start.x} ${cy} ${arc} ${x} ${cy} ${arc} ${start.x} ${cy} Z`;
-  }
+  if (tool === "ellipse") return ellipsePath(start, { x, y });
   if (tool === "triangle") return `M${cx} ${start.y} L${x} ${y} H${start.x} Z`;
   if (tool === "diamond") return `M${cx} ${start.y} L${x} ${cy} L${cx} ${y} L${start.x} ${cy} Z`;
   const end = `L${x} ${y}`;
@@ -139,7 +136,7 @@ function extend(drag: Drag, event: CanvasEvent, end: Point): Stroke {
     drag.samples.push(inkSample(pos, sample));
     drag.reach = { x: Math.max(drag.reach.x, pos.x), y: Math.max(drag.reach.y, pos.y) };
   }
-  return inkStroke(drag);
+  return inkStroke(drag, event.type === "pointermove" ? "preview" : "finish");
 }
 
 function markIndex(target: EventTarget) {

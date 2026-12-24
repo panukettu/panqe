@@ -293,7 +293,8 @@ function SmoothingLevel({ brush, select }: BrushProps) {
         min="1"
         max="100"
         aria-label="smoothing level"
-        aria-valuetext={percent}
+        title="100% snaps rough circles"
+        aria-valuetext={brush.smoothingLevel === 100 ? "100%, snap rough circles" : percent}
         value={brush.smoothingLevel}
         onChange={(e) =>
           select({ ...brush, smoothing: true, smoothingLevel: e.currentTarget.valueAsNumber })

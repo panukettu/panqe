@@ -73,8 +73,69 @@ function outline(vertices: Vec2[]) {
   return d + " Z";
 }
 
-export function inkStroke(ink: Ink): Stroke {
+export function ellipsePath(start: Point, end: Point) {
+  const cy = (start.y + end.y) / 2;
+  const arc = `A${Math.abs(end.x - start.x) / 2} ${Math.abs(end.y - start.y) / 2} 0 1 0`;
+  return `M${start.x} ${cy} ${arc} ${end.x} ${cy} ${arc} ${start.x} ${cy} Z`;
+}
+
+function loopBounds(samples: Sample[]) {
+  let left = samples[0].x,
+    right = left,
+    top = samples[0].y,
+    bottom = top;
+  for (const { x, y } of samples) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return {
+    cx: (left + right) / 2,
+    cy: (top + bottom) / 2,
+    rx: (right - left) / 2,
+    ry: (bottom - top) / 2,
+  };
+}
+
+function circlePath(samples: Sample[]) {
+  if (samples.length < 8) return;
+  const { cx, cy, rx, ry } = loopBounds(samples);
+  const radius = (rx + ry) / 2;
+  if (radius < 4 || Math.abs(rx - ry) > radius * 0.22) return;
+
+  let turn = 0;
+  let travel = 0;
+  let squaredError = 0;
+  let prevX = samples[0].x - cx,
+    prevY = samples[0].y - cy;
+  for (const point of samples) {
+    const x = point.x - cx,
+      y = point.y - cy;
+    const deviation = Math.hypot(x, y) / radius - 1;
+    if (Math.abs(deviation) > 0.24) return;
+    const angle = Math.atan2(prevX * y - prevY * x, prevX * x + prevY * y);
+    if (Math.abs(angle) > Math.PI / 3) return;
+    turn += angle;
+    travel += Math.abs(angle);
+    squaredError += deviation * deviation;
+    prevX = x;
+    prevY = y;
+  }
+  // Allow a 30° gap or overshoot, but reject retraced loops.
+  const revolution = 2 * Math.PI;
+  if (Math.abs(Math.abs(turn) - revolution) > revolution / 12) return;
+  if (travel > 1.3 * revolution || Math.sqrt(squaredError / samples.length) > 0.1) return;
+  const r = Math.min(rx, ry);
+  return ellipsePath({ x: cx - r, y: cy - r }, { x: cx + r, y: cy + r });
+}
+
+export function inkStroke(ink: Ink, phase: "preview" | "finish" = "finish"): Stroke {
   const { tool, width, color, smoothing, samples } = ink;
+  if (smoothing === 1 && phase === "finish") {
+    const d = circlePath(samples);
+    if (d) return { color, width, d };
+  }
   const points = smoothing && samples.length > 2 ? smooth(ink) : samples;
   if (tool === "pen" || points.length === 1)
     return { color, width, d: centerline(points, smoothing > 0) };

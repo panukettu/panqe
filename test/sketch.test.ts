@@ -114,7 +114,7 @@ test("smooth ink and moved brush outlines reopen without adding a frame to label
   const ink = {
     samples: Array.from({ length: 50 }, (_, i) => ({ x: 5 + i * 4, y: 30 + (i % 2) * 2 })),
     width: 13,
-    smoothing: true,
+    smoothing: 0.5,
     color: "#abcdef",
   };
   const marks = [

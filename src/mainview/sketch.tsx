@@ -181,13 +181,15 @@ function usePointer({ active, brush, update, size }: CanvasProps) {
     }
     if (tool === "move" && !mark) return;
     (e.target as Element).setPointerCapture(e.pointerId);
+    const stroke = { id: e.pointerId, start, reach: start, color, width };
     if (tool === "move") {
       drag.current = startMove(e, start, index);
     } else if (tool === "pen" || tool === "brush") {
       const samples = [inkSample(start, e.nativeEvent)];
-      drag.current = { ...brush, id: e.pointerId, start, reach: start, tool, samples };
+      const smoothing = brush.smoothing ? brush.smoothingLevel / 100 : 0;
+      drag.current = { ...stroke, tool, samples, smoothing };
     } else {
-      drag.current = { id: e.pointerId, start, reach: start, tool, width, color };
+      drag.current = { ...stroke, tool };
     }
   };
   return { editing, edit, drag, preview, setPreview, begin };
@@ -348,7 +350,13 @@ function useSketchColors(doc: SketchDocument) {
   return {
     layers,
     background: theme.background,
-    brush: brush ?? { tool: "pen" as const, color: ink, width: 4, smoothing: false },
+    brush: brush ?? {
+      tool: "pen" as const,
+      color: ink,
+      width: 4,
+      smoothing: false,
+      smoothingLevel: 50,
+    },
     select,
   };
 }

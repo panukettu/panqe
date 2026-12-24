@@ -2276,6 +2276,7 @@ body {
 }
 .sketch-tools,
 .sketch-panels,
+.smoothing-level,
 .shape-options {
   pointer-events: auto;
   width: max-content;
@@ -2288,6 +2289,7 @@ body {
   box-shadow: 0 3px 12px #0003;
 }
 .sketch-tools {
+  position: relative;
   justify-self: center;
   flex-wrap: wrap;
   justify-content: center;
@@ -2353,7 +2355,7 @@ body {
   height: 24px;
 }
 .sketch-tools input[type="range"] {
-  width: clamp(62px, 11cqw, 104px);
+  width: clamp(80px, 11cqw, 104px);
   margin: 0 3px;
   accent-color: var(--accent);
   cursor: pointer;
@@ -2520,6 +2522,10 @@ body {
 .shape-picker {
   position: relative;
 }
+.smoothing-picker button {
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
 .shape-picker > button::after {
   content: "";
   position: absolute;
@@ -2529,13 +2535,32 @@ body {
   border-right-color: currentColor;
   border-bottom-color: currentColor;
 }
-.shape-options {
+.shape-options,
+.smoothing-level {
   position: absolute;
   z-index: 1;
   bottom: calc(100% + 10px);
-  left: -25px;
   display: flex;
   max-width: 80cqw;
+}
+.shape-options {
+  left: -25px;
+}
+.smoothing-level {
+  right: min(14%, 96px);
+  bottom: calc(100% + 6px);
+  align-items: center;
+  gap: 4px;
+  padding: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.smoothing-level span {
+  min-width: 4ch;
+  text-align: right;
+}
+.sketch-tools .smoothing-level input[type="range"] {
+  width: 120px;
+  min-width: 0;
 }
 .sketch-history .panel-list {
   --row-height: max(23px, 1.25em);
@@ -2597,7 +2622,7 @@ body {
     height: 9px;
   }
 }
-@container (width < 505px) {
+@container (width < 525px) {
   .sketch-tools {
     max-width: min(100%, 276px);
   }
@@ -2619,7 +2644,8 @@ body {
   .sketch-tools > div {
     flex: none;
   }
-  .shape-options {
+  .shape-options,
+  .smoothing-level {
     position: fixed;
     inset: auto 6px 82px auto;
     overflow-x: auto;

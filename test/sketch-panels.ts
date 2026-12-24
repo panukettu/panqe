@@ -3,6 +3,28 @@ export const checkSketchPanels = `
   const button = name => document.querySelector('.sketch button[aria-label="' + name + '"]');
   await wait(() => button("add layer"));
   const add = button("add layer");
+  const widthSlider = document.querySelector('[aria-label="stroke width"]');
+  const setRange = (input, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  for (const [percent, width] of [[0, 1], [25, 4], [50, 10], [75, 25], [100, 40]]) {
+    setRange(widthSlider, percent);
+    await wait(() => document.querySelector(".sketch-width").textContent === String(width));
+  }
+  const toggle = button("smoothing");
+  const level = () => document.querySelector('[aria-label="smoothing level"]');
+  toggle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+  await wait(level);
+  toggle.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, isPrimary: true }));
+  toggle.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  if (toggle.getAttribute("aria-pressed") !== "false") throw new Error("Hold toggled smoothing");
+  setRange(level(), 75);
+  await wait(() => toggle.getAttribute("aria-pressed") === "true");
+  editor.key({ key: "Escape", code: "Escape" });
+  await wait(() => !level());
+  toggle.click();
+  await wait(() => toggle.getAttribute("aria-pressed") === "false");
   const panel = document.querySelector(".sketch-panels");
   const log = document.querySelector(".sketch-history .panel-list");
   const layers = document.querySelector(".sketch-layers .panel-list");

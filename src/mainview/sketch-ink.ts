@@ -7,7 +7,7 @@ export type Ink = {
   samples: Sample[];
   width: number;
   color: string;
-  smoothing: boolean;
+  smoothing: number;
 };
 
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -22,8 +22,9 @@ function corner(a: Point, b: Point, c: Point) {
   return x * dx + y * dy < 0.3 * Math.hypot(x, y) * Math.hypot(dx, dy);
 }
 
-function smooth(samples: Sample[], width: number) {
-  const spacing = Math.min(14, 6 + width / 2);
+function smooth({ samples, width, smoothing }: Ink) {
+  const spacing = Math.min(14, 6 + width / 2) * 2 * smoothing;
+  const weight = smoothing / (1 + 2 * smoothing);
   const points = [samples[0]];
   for (let i = 1; i < samples.length - 1; i++) {
     const last = points[points.length - 1];
@@ -35,7 +36,11 @@ function smooth(samples: Sample[], width: number) {
     const a = points[i - 1],
       c = points[i + 1];
     if (!a || !c || corner(a, b, c)) return b;
-    return { x: (a.x + 2 * b.x + c.x) / 4, y: (a.y + 2 * b.y + c.y) / 4, pressure: b.pressure };
+    return {
+      x: b.x + weight * (a.x + c.x - 2 * b.x),
+      y: b.y + weight * (a.y + c.y - 2 * b.y),
+      pressure: b.pressure,
+    };
   });
 }
 
@@ -68,15 +73,16 @@ function outline(vertices: Vec2[]) {
   return d + " Z";
 }
 
-export function inkStroke({ tool, width, color, smoothing, samples }: Ink): Stroke {
-  const points = smoothing && samples.length > 2 ? smooth(samples, width) : samples;
+export function inkStroke(ink: Ink): Stroke {
+  const { tool, width, color, smoothing, samples } = ink;
+  const points = smoothing && samples.length > 2 ? smooth(ink) : samples;
   if (tool === "pen" || points.length === 1)
-    return { color, width, d: centerline(points, smoothing) };
+    return { color, width, d: centerline(points, smoothing > 0) };
   const vertices = getStroke(points.map(brushPressure), {
     size: width,
     thinning: 0.65,
     smoothing: 0.35,
-    streamline: smoothing ? 0.35 : 0,
+    streamline: smoothing * 0.7,
     simulatePressure: false,
     end: { taper: points.length > 4 ? width * 1.6 : 0 },
     last: true,

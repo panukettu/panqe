@@ -8,7 +8,13 @@ import { SketchPanel } from "./sketch-panel";
 const shapes = ["box", "ellipse", "triangle", "diamond", "line"] as const;
 const tools = ["pen", "brush", ...shapes, "arrow", "text", "move", "eraser"] as const;
 type Tool = (typeof tools)[number];
-export type Brush = { tool: Tool; color: string; width: number; smoothing: boolean };
+export type Brush = {
+  tool: Tool;
+  color: string;
+  width: number;
+  smoothing: boolean;
+  smoothingLevel: number;
+};
 type BrushProps = { brush: Brush; select: (brush: Brush) => void };
 export type Controls = {
   keybindings: Keybindings;
@@ -82,7 +88,7 @@ function useToolKeys({ brush, select, keybindings, toggleGrid }: ToolbarProps) {
   }, [brush, select, keybindings, toggleGrid]);
 }
 
-function useShapeMenu(tool: Tool) {
+function useToolMenu(tool: Tool) {
   const [open, setOpen] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -105,7 +111,7 @@ function useShapeMenu(tool: Tool) {
 }
 
 function ShapePicker({ brush, select, keybindings }: ToolbarProps) {
-  const { open, setOpen, wrapper } = useShapeMenu(brush.tool);
+  const { open, setOpen, wrapper } = useToolMenu(brush.tool);
   const current = shapes.find((shape) => shape === brush.tool);
   return (
     <div className="shape-picker" ref={wrapper}>
@@ -180,6 +186,124 @@ function Utilities(props: ToolbarProps) {
   );
 }
 
+function widthAt(percent: number) {
+  if (percent <= 25) return 1 + Math.round((percent * 3) / 25);
+  if (percent <= 50) return 4 + Math.round(((percent - 25) * 6) / 25);
+  return 10 + Math.round(((percent - 50) * 30) / 50);
+}
+
+function widthPosition(width: number) {
+  if (width <= 4) return Math.round(((width - 1) * 25) / 3);
+  if (width <= 10) return 25 + Math.round(((width - 4) * 25) / 6);
+  return 50 + Math.round(((width - 10) * 50) / 30);
+}
+
+function StrokeWidth({ brush, select }: BrushProps) {
+  const { width } = brush;
+  return (
+    <>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        aria-label="stroke width"
+        aria-valuetext={String(width)}
+        title={`stroke width · ${width}`}
+        value={widthPosition(width)}
+        onChange={(e) => select({ ...brush, width: widthAt(e.currentTarget.valueAsNumber) })}
+        onKeyDown={(e) => {
+          const up = e.key === "ArrowRight" || e.key === "ArrowUp";
+          if (!up && e.key !== "ArrowLeft" && e.key !== "ArrowDown") return;
+          e.preventDefault();
+          select({ ...brush, width: Math.max(1, Math.min(40, width + (up ? 1 : -1))) });
+        }}
+      />
+      <span className="sketch-width">{width}</span>
+    </>
+  );
+}
+
+function useSmoothingPress(open: () => void, toggle: () => void) {
+  const timer = useRef<number | undefined>(undefined);
+  const held = useRef(false);
+  const cancel = () => window.clearTimeout(timer.current);
+  useEffect(() => {
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      cancel();
+    };
+  }, []);
+  return {
+    onPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
+      if (!e.isPrimary || e.button !== 0) return;
+      held.current = false;
+      timer.current = window.setTimeout(() => {
+        held.current = true;
+        open();
+      }, 450);
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onPointerLeave: cancel,
+    onClick(e: React.MouseEvent<HTMLButtonElement>) {
+      if (!held.current || e.detail === 0) toggle();
+      held.current = false;
+    },
+  };
+}
+
+function Smoothing({ brush, select, keybindings }: ToolbarProps) {
+  const { open, setOpen, wrapper } = useToolMenu(brush.tool);
+  const press = useSmoothingPress(
+    () => setOpen(true),
+    () => {
+      setOpen(false);
+      select({ ...brush, smoothing: !brush.smoothing });
+    },
+  );
+  return (
+    <div className="smoothing-picker" ref={wrapper}>
+      <IconButton
+        icon="smoothing"
+        title="smooth freehand strokes · hold for level"
+        shortcut={keybindings["sketch.smoothing"]}
+        aria-pressed={brush.smoothing}
+        aria-expanded={open}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        {...press}
+      />
+      {open && <SmoothingLevel brush={brush} select={select} />}
+    </div>
+  );
+}
+
+function SmoothingLevel({ brush, select }: BrushProps) {
+  const percent = `${brush.smoothingLevel}%`;
+  return (
+    <label className="smoothing-level">
+      <input
+        autoFocus
+        type="range"
+        min="1"
+        max="100"
+        aria-label="smoothing level"
+        aria-valuetext={percent}
+        value={brush.smoothingLevel}
+        onChange={(e) =>
+          select({ ...brush, smoothing: true, smoothingLevel: e.currentTarget.valueAsNumber })
+        }
+      />
+      <span>{percent}</span>
+    </label>
+  );
+}
+
 export function Toolbar(props: ToolbarProps) {
   useToolKeys(props);
   const { brush, select } = props;
@@ -188,24 +312,8 @@ export function Toolbar(props: ToolbarProps) {
       <Tools {...props} />
       <Ink brush={brush} select={select} />
       <div>
-        <input
-          type="range"
-          min="1"
-          max="40"
-          step="1"
-          aria-label="stroke width"
-          title={`stroke width · ${brush.width}`}
-          value={brush.width}
-          onChange={(e) => select({ ...brush, width: e.currentTarget.valueAsNumber })}
-        />
-        <span className="sketch-width">{brush.width}</span>
-        <IconButton
-          icon="smoothing"
-          title="smooth freehand strokes"
-          shortcut={props.keybindings["sketch.smoothing"]}
-          aria-pressed={brush.smoothing}
-          onClick={() => select({ ...brush, smoothing: !brush.smoothing })}
-        />
+        <StrokeWidth brush={brush} select={select} />
+        <Smoothing {...props} />
       </div>
       <Utilities {...props} />
     </div>

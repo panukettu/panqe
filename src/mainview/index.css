@@ -2355,13 +2355,13 @@ body {
   height: 24px;
 }
 .sketch-tools input[type="range"] {
-  width: clamp(80px, 11cqw, 104px);
+  width: clamp(80px, 100cqw - 624px, 264px);
   margin: 0 3px;
   accent-color: var(--accent);
   cursor: pointer;
 }
 .sketch-width {
-  min-width: 2ch;
+  min-width: 4ch;
   text-align: right;
   font-variant-numeric: tabular-nums;
   margin-right: 3px;

@@ -8,9 +8,15 @@ export const checkSketchPanels = `
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  for (const [percent, width] of [[0, 1], [25, 4], [50, 10], [75, 25], [100, 40]]) {
+  const widthLabel = document.querySelector(".sketch-width");
+  for (const [percent, width] of [[0, 1], [25, 4], [75, 25], [100, 40], [52.5, 11.5], [50, 10]]) {
     setRange(widthSlider, percent);
-    await wait(() => document.querySelector(".sketch-width").textContent === String(width));
+    await wait(() => widthLabel.textContent === String(width));
+  }
+  widthSlider.focus();
+  for (const [key, width] of [["ArrowLeft", 9.9], ["ArrowRight", 10], ["ArrowRight", 10.5]]) {
+    editor.key({ key, code: key });
+    await wait(() => widthLabel.textContent === String(width));
   }
   const toggle = button("smoothing");
   const level = () => document.querySelector('[aria-label="smoothing level"]');
@@ -46,6 +52,7 @@ export const checkSketchPanels = `
   const paths = canvas.querySelectorAll("path");
   if (paths.length !== 1 || paths[0].getBBox().height < 25)
     throw new Error("Cancelled preview leaked or the final stroke lost its intermediate point");
+  if (paths[0].getAttribute("stroke-width") !== "10.5") throw new Error("Stroke width rounded");
   button("undo").click();
   await wait(() => !canvas.querySelector("[data-mark]"));
   toggle.click();

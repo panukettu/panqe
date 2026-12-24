@@ -186,16 +186,24 @@ function Utilities(props: ToolbarProps) {
   );
 }
 
-function widthAt(percent: number) {
-  if (percent <= 25) return 1 + Math.round((percent * 3) / 25);
-  if (percent <= 50) return 4 + Math.round(((percent - 25) * 6) / 25);
-  return 10 + Math.round(((percent - 50) * 30) / 50);
-}
+const strokeWidths = [
+  ...Array.from({ length: 91 }, (_, i) => (10 + i) / 10),
+  ...Array.from({ length: 20 }, (_, i) => 10.5 + i / 2),
+  ...Array.from({ length: 20 }, (_, i) => 21 + i),
+];
 
 function widthPosition(width: number) {
-  if (width <= 4) return Math.round(((width - 1) * 25) / 3);
-  if (width <= 10) return 25 + Math.round(((width - 4) * 25) / 6);
-  return 50 + Math.round(((width - 10) * 50) / 30);
+  if (width <= 4) return ((width - 1) * 25) / 3;
+  if (width <= 10) return 25 + ((width - 4) * 25) / 6;
+  return 50 + ((width - 10) * 50) / 30;
+}
+
+function widthAt(percent: number) {
+  return strokeWidths.reduce((closest, width) =>
+    Math.abs(widthPosition(width) - percent) <= Math.abs(widthPosition(closest) - percent)
+      ? width
+      : closest,
+  );
 }
 
 function StrokeWidth({ brush, select }: BrushProps) {
@@ -206,6 +214,7 @@ function StrokeWidth({ brush, select }: BrushProps) {
         type="range"
         min="0"
         max="100"
+        step="any"
         aria-label="stroke width"
         aria-valuetext={String(width)}
         title={`stroke width · ${width}`}
@@ -215,7 +224,8 @@ function StrokeWidth({ brush, select }: BrushProps) {
           const up = e.key === "ArrowRight" || e.key === "ArrowUp";
           if (!up && e.key !== "ArrowLeft" && e.key !== "ArrowDown") return;
           e.preventDefault();
-          select({ ...brush, width: Math.max(1, Math.min(40, width + (up ? 1 : -1))) });
+          const next = strokeWidths.indexOf(width) + (up ? 1 : -1);
+          select({ ...brush, width: strokeWidths[next] ?? width });
         }}
       />
       <span className="sketch-width">{width}</span>

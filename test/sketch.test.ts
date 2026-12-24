@@ -113,7 +113,7 @@ test("fills follow their layers when reordered, removed or drawn over with an el
 test("smooth ink and moved brush outlines reopen without adding a frame to labels", () => {
   const ink = {
     samples: Array.from({ length: 50 }, (_, i) => ({ x: 5 + i * 4, y: 30 + (i % 2) * 2 })),
-    width: 13,
+    width: 13.5,
     smoothing: 0.5,
     color: "#abcdef",
   };
@@ -124,7 +124,7 @@ test("smooth ink and moved brush outlines reopen without adding a frame to label
   ];
   const doc = { ...drawing, layers: [{ ...layers[1], marks }] };
   const svg = writeSketch(doc);
-  expect(svg).toMatch(/stroke-width="13" d="M5 30 Q.* L201 32"/);
+  expect(svg).toMatch(/stroke-width="13\.5" d="M5 30 Q.* L201 32"/);
   expect(svg).toMatch(/<path fill="#abcdef" d="M.* Z" transform="translate\(7 -3\)"\/>/);
   expect(svg).not.toMatch(/<rect|<foreignObject|<input/);
   expect(readSketch(svg)).toEqual(doc);

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudShortLabel, isValidFilename } from "../shared/cloud";
+import { isSketch } from "../shared/sketch-format";
 import type { CloudProvider, Workspace } from "../shared/types";
 import { filterFiles } from "./palette";
 
@@ -30,7 +31,7 @@ export function FileExplorer({
   sketches,
   workspace,
   cloudProvider,
-  files,
+  files: workspaceFiles,
   filesLoading,
   activeFileName,
   activeConfigName,
@@ -48,6 +49,10 @@ export function FileExplorer({
   const filterRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
+  const files = useMemo(
+    () => (sketches ? workspaceFiles.filter(isSketch) : workspaceFiles),
+    [sketches, workspaceFiles],
+  );
   const active =
     !activeRelPath && !activeConfigName && activeFileName && files.includes(activeFileName)
       ? activeFileName

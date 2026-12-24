@@ -95,7 +95,7 @@ import {
   type TaskRow,
 } from "./task-navigation";
 import { finishSketchInput, Sketch } from "./sketch";
-import { isSketch, readSketch, initialContent, type SketchDocument } from "../shared/sketch-format";
+import { isSketch, readSketch, type SketchDocument } from "../shared/sketch-format";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
@@ -117,6 +117,7 @@ const applyAppearance = (settings: Settings) => {
 const isConfigKind = isConfigDocKind;
 
 function availableWhileDrawing({ id }: PaletteCommand) {
+  if (id === "run:format") return false;
   if (id.startsWith("cm:")) return id === "cm:undo" || id === "cm:redo";
   return !id.startsWith("edit:") && !id.startsWith("editor:");
 }
@@ -579,7 +580,7 @@ function App() {
         const isCloud = isCloudPath(path);
         const cursorAtSave = path === shownPath.current ? (editor.current?.cursorOffset() ?? 0) : 0;
         const { saved } = await withCloudOp(isCloud, () =>
-          rpc.request.save({ path, content: content || initialContent(path), manual }),
+          rpc.request.save({ path, content, manual }),
         );
         if (saved) {
           const savedAt = Date.now();
@@ -1052,6 +1053,7 @@ function App() {
       (cloudProviderRef.current !== "gdrive" || cloudRef.current !== "connected")
     ) {
       const task = async () => {
+        finishSketchInput();
         switching.current = true;
         try {
           await saver.autoSaveNow();
@@ -1429,6 +1431,7 @@ function App() {
     for (const { path, content } of change.updated ?? []) {
       // panqe's own save, or no news.
       if (saver.isSaved(path, content)) continue;
+      if (path === shownPath.current && isSketch(path)) finishSketchInput();
       if (saver.isDirty(path)) {
         setError(
           `${fileName(path)} changed on disk since your unsaved edits began. ⌘S overwrites it with your text.`,
@@ -1448,11 +1451,18 @@ function App() {
   };
 
   const exitSketch = () => {
+    const target = workspaceRef.current;
+    const provider = activeTaskProvider();
+    const scratch =
+      lastScratchFileRef.current.get(workspaceKey(target, provider)) ??
+      defaultScratchFilename(target);
+    if (scratch && scratch === workspaceFileName(shownPath.current, workspaceRootRef.current))
+      return void hideCurrentView();
     if (sidebarTabRef.current === "sketch") {
       sidebarUserToggledRef.current = false;
       setTaskSidebarOpen(false);
     }
-    void openLastScratch(workspaceRef.current, activeTaskProvider());
+    void openLastScratch(target, provider);
   };
 
   const toggleSketch = () => {
@@ -2438,7 +2448,7 @@ function App() {
   };
 
   const formatShown = async () => {
-    if (closingRef.current || !editor.current) return;
+    if (closingRef.current || !editor.current || editorEl.current?.hidden) return;
     const path = shownPath.current;
     const ed = settingsRef.current?.editor;
     if (!path || !ed) return;
@@ -3182,6 +3192,7 @@ function App() {
     const stopWorkspaceChanged = onWorkspaceChanged(applyWorkspaceChange);
     const stopCloudChanged = onCloudChanged((change) => {
       const { path, md5, content } = change;
+      if (path === shownPath.current && isSketch(path)) finishSketchInput();
       if (saver.isDirty(path)) {
         if (path === shownPath.current) setPendingCloudChange(change);
         setError(cloudChangedNotice(path));

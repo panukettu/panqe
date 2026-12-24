@@ -9,6 +9,8 @@ type Props = {
   theme: string;
   layers: Layer[];
   active: Layer;
+  previewFill: (color?: string) => void;
+  fill?: string;
   select: (id: number) => void;
   onChange: (layers: Layer[], action: string) => void;
 };
@@ -59,20 +61,29 @@ function Rename({ layer, finish }: { layer: Layer; finish: (name: string) => voi
   );
 }
 
-function Fill({ layers, active, onChange, theme }: Props) {
+function Fill({ layers, active, onChange, theme, fill, previewFill }: Props) {
   const change = (background?: string, followTheme?: boolean) => {
+    previewFill();
     const next = { ...active, background, followTheme };
     onChange(layers.with(layers.indexOf(active), next), background ? "layer fill" : "remove fill");
   };
   return (
     <>
       <input
+        key={active.id}
         type="color"
         aria-label="background color"
         title="layer fill"
-        value={(active.background ?? theme).slice(0, 7)}
+        value={fill ?? (active.background ?? theme).slice(0, 7)}
         disabled={active.locked}
-        onChange={(e) => change(e.currentTarget.value, false)}
+        onInput={(e) => previewFill(e.currentTarget.value)}
+        ref={(input) => {
+          // React's onChange fires on every input while dragging the color picker.
+          if (input) input.onchange = () => change(input.value, false);
+        }}
+        onBlur={() => {
+          if (fill) change(fill, false);
+        }}
       />
       <IconButton
         icon="theme"

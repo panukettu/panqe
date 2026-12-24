@@ -18,6 +18,18 @@ export const checkSketchPanels = `
     editor.key({ key, code: key });
     await wait(() => widthLabel.textContent === String(width));
   }
+  const fill = document.querySelector('[aria-label="background color"]');
+  for (const color of ["#112233", "#334455", "#556677"]) {
+    setRange(fill, color);
+    await delay(0);
+  }
+  const paper = () => document.querySelector('.sketch-paper [aria-label="Layer 1"] rect');
+  await wait(() => paper()?.getAttribute("fill") === "#556677");
+  fill.dispatchEvent(new Event("change", { bubbles: true }));
+  await wait(() => !button("undo").disabled);
+  button("undo").click();
+  await wait(() => !paper());
+  if (!button("undo").disabled) throw new Error("One color selection added multiple undo steps");
   const toggle = button("smoothing");
   const level = () => document.querySelector('[aria-label="smoothing level"]');
   toggle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));

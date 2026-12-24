@@ -98,6 +98,7 @@ export function finishSketchInput() {
 
 type CanvasProps = {
   layers: Layer[];
+  fill?: string;
   size: Size;
   active: Layer;
   brush: Brush;
@@ -191,6 +192,7 @@ function startMove(
     reach.x += pad;
     reach.y += pad;
   } else {
+    min.x = Math.min(min.x, mark.x);
     min.y = Math.min(min.y, mark.y - labelSize);
     reach.x = Math.max(reach.x, mark.x + 70);
   }
@@ -327,26 +329,25 @@ function useDrawing(props: CanvasProps) {
   return { editing, edit, preview, begin, draw, cancel, doubleClick };
 }
 
-type StackProps = Pick<CanvasProps, "active" | "layers"> & {
+type StackProps = Pick<CanvasProps, "active" | "layers" | "fill"> & {
   tool: Brush["tool"];
   preview?: Stroke;
   editing?: number;
 };
 
-function Stack({ layers, active, preview, editing, tool }: StackProps) {
+function Stack({ layers, active, preview, editing, tool, fill }: StackProps) {
   const hitArea = tool === "move" || tool === "eraser";
   return layers.map((layer) => {
     if (layer.hidden) return null;
     const draft = layer === active ? preview : undefined;
+    const background = layer === active ? (fill ?? layer.background) : layer.background;
     return (
       <g
         key={layer.id}
         aria-label={layer.name}
         pointerEvents={layer === active && (hitArea || tool === "text") ? "auto" : "none"}
       >
-        {layer.background && (
-          <rect width="100%" height="100%" fill={layer.background} pointerEvents="none" />
-        )}
+        {background && <rect width="100%" height="100%" fill={background} pointerEvents="none" />}
         <Drawing
           marks={layer.marks}
           hitArea={layer === active && hitArea}
@@ -359,11 +360,12 @@ function Stack({ layers, active, preview, editing, tool }: StackProps) {
 }
 
 function Canvas(props: CanvasProps) {
-  const { active, layers, update } = props;
+  const { active, layers, update, fill } = props;
   const { editing, edit, preview, begin, draw, cancel, doubleClick } = useDrawing(props);
   const finish = (text: string) => {
     edit(undefined);
-    if (!editing || !text.trim()) return;
+    if (!editing || !text.trim() || text === editing.label.text) return;
+    if (editing.index !== undefined && active.marks[editing.index] !== editing.label) return;
     const label = { ...editing.label, text };
     const next =
       editing.index === undefined
@@ -393,7 +395,11 @@ function Canvas(props: CanvasProps) {
         onLostPointerCapture={cancel}
         onDoubleClick={doubleClick}
       >
-        <Stack {...{ active, layers, preview }} tool={props.brush.tool} editing={editing?.index} />
+        <Stack
+          {...{ active, layers, preview, fill }}
+          tool={props.brush.tool}
+          editing={editing?.index}
+        />
         {editing && <LabelInput width={props.size.width} at={editing.label} onFinish={finish} />}
       </svg>
     </div>
@@ -474,7 +480,9 @@ export function Sketch(props: Props) {
   const { ref, size } = useCanvasSize(doc);
   const { layers, background, brush, select } = useSketchColors(doc);
   const { active, disabled, setSelected } = useActiveLayer(layers);
-  const canvas = { size, layers, active };
+  const [fill, previewFill] = useState<string>();
+  useLayoutEffect(() => previewFill(undefined), [doc, active.id]);
+  const canvas = { size, layers, active, fill };
   const update = (marks: Mark[], action: string, reach?: Point) => {
     if (disabled) return;
     const margin = Math.max(8, brush.width);
@@ -493,6 +501,7 @@ export function Sketch(props: Props) {
         <aside className="sketch-panels">
           <Layers
             {...canvas}
+            previewFill={previewFill}
             theme={background}
             onChange={(next, action) => onChange({ ...doc, layers: next }, action)}
             select={setSelected}

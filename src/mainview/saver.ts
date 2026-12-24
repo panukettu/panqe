@@ -1,4 +1,5 @@
 import type { AutoSave } from "../shared/types";
+import { initialContent } from "../shared/sketch-format";
 
 /** The editor owns the text. Versions must return to their old value on undo. */
 export type TextSource = { text: () => string; version: () => number };
@@ -52,7 +53,7 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
     if (disposed || !file) return Promise.resolve(false);
     if (!isDirty(path) && !writing.has(path)) return queue;
     const snapshot: Snapshot = {
-      content: text(file),
+      content: text(file) || initialContent(path),
       source: file.current,
       version: typeof file.current === "string" ? undefined : file.current.version(),
     };
@@ -70,6 +71,7 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
       const { content, source, version } = request.snapshot;
       try {
         if (content !== file.saved && (await write(path, content, manual)) === false) return false;
+        if (typeof source === "string" && source === file.current) file.current = content;
         file.saved = content;
         file.savedVersion = source === file.current ? version : undefined;
         file.versionSource = typeof file.current === "string" ? undefined : file.current;

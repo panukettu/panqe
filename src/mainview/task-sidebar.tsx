@@ -305,7 +305,6 @@ export function TaskSidebar(props: TaskSidebarProps) {
           {...props}
           visible
           sketches
-          files={props.files.filter(isSketch)}
           taskListCount={0}
           onShowTasks={() => onSelectTab("tasks")}
           onCreateFile={(name) => props.onCreateFile(isSketch(name) ? name : name + sketchSuffix)}

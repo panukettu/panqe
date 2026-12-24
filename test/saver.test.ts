@@ -51,6 +51,22 @@ describe("autosave on", () => {
 });
 
 describe("autosave off", () => {
+  test("clearing sketch source saves a blank SVG and recognizes its disk notification", async () => {
+    const { saver, writes } = setup(false);
+    const path = "/ideas.sketch.svg";
+    saver.show(path, "<svg/>");
+    let version = 1;
+    const source = { text: () => (version === 1 ? "<svg/>" : ""), version: () => version };
+    saver.track(path, source);
+    version++;
+    saver.change(path, source);
+    await saver.save(true);
+    const saved = writes[0][1];
+    expect(saved).toContain("<svg ");
+    expect(saver.isSaved(path, saved)).toBe(true);
+    expect(saver.isDirty(path)).toBe(false);
+  });
+
   test("nothing is written until save(), not even when switching away", async () => {
     const { saver, writes, dirty } = setup(false);
     saver.show("/a.md", "");

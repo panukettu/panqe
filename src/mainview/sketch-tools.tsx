@@ -14,6 +14,7 @@ export type Brush = {
   width: number;
   smoothing: boolean;
   smoothingLevel: number;
+  snap: boolean;
 };
 type BrushProps = { brush: Brush; select: (brush: Brush) => void };
 export type Controls = {
@@ -273,10 +274,10 @@ function Smoothing({ brush, select, keybindings }: ToolbarProps) {
     },
   );
   return (
-    <div className="smoothing-picker" ref={wrapper}>
+    <div className="smoothing-picker" ref={wrapper} data-snap={brush.snap || undefined}>
       <IconButton
         icon="smoothing"
-        title="smooth freehand strokes · hold for level"
+        title={`smooth freehand strokes · hold for level and shape snapping${brush.snap ? " (snap on)" : ""}`}
         shortcut={keybindings["sketch.smoothing"]}
         aria-pressed={brush.smoothing}
         aria-expanded={open}
@@ -296,22 +297,31 @@ function Smoothing({ brush, select, keybindings }: ToolbarProps) {
 function SmoothingLevel({ brush, select }: BrushProps) {
   const percent = `${brush.smoothingLevel}%`;
   return (
-    <label className="smoothing-level">
-      <input
-        autoFocus
-        type="range"
-        min="1"
-        max="100"
-        aria-label="smoothing level"
-        title="100% snaps rough circles"
-        aria-valuetext={brush.smoothingLevel === 100 ? "100%, snap rough circles" : percent}
-        value={brush.smoothingLevel}
-        onChange={(e) =>
-          select({ ...brush, smoothing: true, smoothingLevel: e.currentTarget.valueAsNumber })
-        }
-      />
-      <span>{percent}</span>
-    </label>
+    <div className="smoothing-level">
+      <label>
+        <input
+          autoFocus
+          type="range"
+          min="1"
+          max="100"
+          aria-label="smoothing level"
+          aria-valuetext={percent}
+          value={brush.smoothingLevel}
+          onChange={(e) =>
+            select({ ...brush, smoothing: true, smoothingLevel: e.currentTarget.valueAsNumber })
+          }
+        />
+        <span>{percent}</span>
+      </label>
+      <label title="Snap circles, rectangles, triangles and straight lines when you lift the pen">
+        <input
+          type="checkbox"
+          checked={brush.snap}
+          onChange={(e) => select({ ...brush, snap: e.currentTarget.checked })}
+        />
+        Snap to shapes
+      </label>
+    </div>
   );
 }
 

@@ -37,6 +37,11 @@ export const checkSketchPanels = `
   toggle.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, isPrimary: true }));
   toggle.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
   if (toggle.getAttribute("aria-pressed") !== "false") throw new Error("Hold toggled smoothing");
+  const snap = document.querySelector('.smoothing-level input[type="checkbox"]');
+  if (!snap || snap.checked) throw new Error("Shape snapping should start off");
+  snap.click();
+  await wait(() => snap.checked && document.querySelector(".smoothing-picker[data-snap]"));
+  if (toggle.getAttribute("aria-pressed") !== "false") throw new Error("Snapping enabled smoothing");
   setRange(level(), 75);
   await wait(() => toggle.getAttribute("aria-pressed") === "true");
   editor.key({ key: "Escape", code: "Escape" });
@@ -58,7 +63,6 @@ export const checkSketchPanels = `
   Object.defineProperty(drag, "getCoalescedEvents", {value: () => [sample(85, 145)]});
   canvas.dispatchEvent(drag);
   point("pointerup", 120, 80);
-  delete canvas.setPointerCapture;
   await wait(() => canvas.querySelector("[data-mark]"));
   await delay(50);
   const paths = canvas.querySelectorAll("path");
@@ -67,6 +71,40 @@ export const checkSketchPanels = `
   if (paths[0].getAttribute("stroke-width") !== "10.5") throw new Error("Stroke width rounded");
   button("undo").click();
   await wait(() => !canvas.querySelector("[data-mark]"));
+  for (const release of ["pointerup", "pointermove", "lostpointercapture", "freehand"]) {
+    if (release === "lostpointercapture") {
+      toggle.click();
+      await wait(() => toggle.getAttribute("aria-pressed") === "false");
+    }
+    if (release === "freehand") {
+      toggle.focus();
+      editor.key({ key: "ArrowDown", code: "ArrowDown" });
+      await wait(level);
+      setRange(level(), 100);
+      await wait(() => toggle.getAttribute("aria-pressed") === "true");
+      document.querySelector('.smoothing-level input[type="checkbox"]').click();
+      await wait(() => !document.querySelector(".smoothing-picker[data-snap]"));
+    }
+    point("pointerdown", 150, 100);
+    for (let i = 1; i <= 32; i++) {
+      const angle = i * Math.PI / 16;
+      point("pointermove", Math.round(100 + 50 * Math.cos(angle)), Math.round(100 + 50 * Math.sin(angle)));
+    }
+    const up = { ...sample(150, 100), buttons: 0 };
+    if (release === "pointermove" || release === "lostpointercapture")
+      canvas.dispatchEvent(new PointerEvent(release, { ...up, clientX: 0, clientY: 0 }));
+    canvas.dispatchEvent(new PointerEvent("pointerup", up));
+    if (!editor.getValue().includes("<path ")) throw new Error("Stroke discarded on " + release);
+    await wait(() => canvas.querySelector("[data-mark]"));
+    const marks = canvas.querySelectorAll("[data-mark] path");
+    if (marks.length !== 1 || marks[0].getBBox().width < 30 || marks[0].getBBox().height < 30)
+      throw new Error("Closed loop lost on " + release);
+    const command = release === "freehand" ? " Q" : " A";
+    if (!marks[0].getAttribute("d").includes(command)) throw new Error("Wrong loop path on " + release);
+    button("undo").click();
+    await wait(() => !canvas.querySelector("path"));
+  }
+  delete canvas.setPointerCapture;
   toggle.click();
   await wait(() => toggle.getAttribute("aria-pressed") === "false");
   const panel = document.querySelector(".sketch-panels");

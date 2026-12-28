@@ -1,5 +1,6 @@
 import { getStroke, type Vec2 } from "perfect-freehand";
 import type { Point, Stroke } from "../shared/sketch-format";
+import { snapEdges } from "./sketch-snap";
 
 export type Sample = Point & { pressure?: number };
 export type Ink = {
@@ -8,6 +9,7 @@ export type Ink = {
   width: number;
   color: string;
   smoothing: number;
+  snap?: boolean;
 };
 
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -171,8 +173,11 @@ function circlePath(samples: Sample[]) {
 
 export function inkStroke(ink: Ink, phase: "preview" | "finish" = "finish"): Stroke {
   const { tool, width, color, smoothing, samples } = ink;
-  if (smoothing === 1 && phase === "finish") {
-    const d = circlePath(samples);
+  if (ink.snap && phase === "finish") {
+    const edges = snapEdges(samples);
+    const d = edges
+      ? centerline(edges, false) + (edges.length > 2 ? " Z" : "")
+      : circlePath(samples);
     if (d) return { color, width, d };
   }
   const points = smoothing && samples.length > 2 ? smooth(ink) : samples;

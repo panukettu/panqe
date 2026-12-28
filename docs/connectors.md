@@ -10,7 +10,7 @@ Arrows drawn between shapes attach to them and follow when the shapes move.
 
 An end attaches inside a shape or up to 14 canvas units outside its outline. The arrow is drawn along the line between the shapes' centers and stops just short of each outline. Hold `Option` while releasing to draw an ordinary arrow.
 
-- Circles snapped at 100% smoothing are shapes too. Freehand ink, lines and text labels aren't.
+- Arrows also attach to circles, rectangles and triangles drawn with **Snap to shapes**. Freehand ink, lines and text labels stay unlinked.
 - Where shapes are nested, the innermost one is used. A shape around the whole arrow is ignored, so arrows inside a large frame don't attach to the frame.
 - Both shapes have to be on the selected layer. Shapes in drawings made before connectors work as they are.
 

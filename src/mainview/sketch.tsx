@@ -296,7 +296,7 @@ function pointerDown(
     if (tool === "pen" || tool === "brush") {
       const samples = [inkSample(start, e.nativeEvent)];
       const smoothing = brush.smoothing ? brush.smoothingLevel / 100 : 0;
-      drag.current = { ...stroke, tool, samples, smoothing };
+      drag.current = { ...stroke, tool, samples, smoothing, snap: brush.snap };
     } else {
       drag.current = { ...stroke, tool };
     }
@@ -304,7 +304,8 @@ function pointerDown(
 }
 
 function freehand(drag: InkDrag, phase: "preview" | "finish") {
-  if (drag.line) return { color: drag.color, width: drag.width, d: drag.line };
+  if (drag.line && (!drag.snap || phase === "preview"))
+    return { color: drag.color, width: drag.width, d: drag.line };
   return inkStroke(drag, phase);
 }
 
@@ -354,13 +355,23 @@ function useDrawing(props: CanvasProps) {
   const leave = () => {
     if (!drag.current) target({});
   };
+  const endCapture = (e: CanvasEvent) => {
+    const current = drag.current;
+    if (!current || current.id !== e.pointerId) return;
+    // Capture can end before pointerup. Keep the ink already drawn, without
+    // adding a spurious last segment to the capture event's coordinates.
+    if ("samples" in current && current.samples.length > 1)
+      drawStroke(current, current.samples.at(-1)!, props, true, setPreview, {});
+    cancel(e);
+  };
   const draw = (e: CanvasEvent) => {
     const current = drag.current;
     if (!current) return hover(e);
     if (current.id !== e.pointerId) return;
     const finish = e.type === "pointerup";
+    if (!finish && !e.buttons) return endCapture(e);
     const inverse = e.currentTarget.getScreenCTM()?.inverse();
-    if (!inverse || (!finish && !e.buttons)) return cancel(e);
+    if (!inverse) return endCapture(e);
     const end = point(e.nativeEvent, inverse, props.size);
     if ("samples" in current) {
       const count = current.samples.length;
@@ -378,7 +389,19 @@ function useDrawing(props: CanvasProps) {
     }
     if (finish) cancel(e);
   };
-  return { editing, edit, preview, begin, draw, cancel, doubleClick, following, link, leave };
+  return {
+    editing,
+    edit,
+    preview,
+    begin,
+    draw,
+    cancel,
+    endCapture,
+    doubleClick,
+    following,
+    link,
+    leave,
+  };
 }
 
 type StackProps = Pick<CanvasProps, "active" | "layers" | "fill"> & {
@@ -467,7 +490,7 @@ function Canvas(props: CanvasProps) {
         onPointerUp={draw}
         onPointerCancel={cancel}
         onPointerLeave={drawing.leave}
-        onLostPointerCapture={cancel}
+        onLostPointerCapture={drawing.endCapture}
         onDoubleClick={doubleClick}
       >
         <Stack
@@ -538,6 +561,7 @@ function useSketchColors(doc: SketchDocument) {
       width: 4,
       smoothing: false,
       smoothingLevel: 50,
+      snap: false,
     },
     select,
   };

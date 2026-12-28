@@ -147,8 +147,8 @@ test("smoothing keeps small loops visible and softens one-pixel steps", () => {
   expect(inkStroke({ ...ink, samples: steps, smoothing: 0.05 }).d).toContain("Q");
 });
 
-test("quick loops snap despite a gap or overshoot, but square corners stay freehand", () => {
-  const ink = { tool: "pen" as const, smoothing: 1, color: "#123456", width: 4 };
+test("quick loops snap despite a gap or overshoot and squares retain corners", () => {
+  const ink = { tool: "pen" as const, snap: true, smoothing: 1, color: "#123456", width: 4 };
   const quick = [
     { x: 157, y: 102 },
     { x: 129, y: 142 },
@@ -171,11 +171,11 @@ test("quick loops snap despite a gap or overshoot, but square corners stay freeh
     { x: 0, y: 50 },
     { x: 0, y: 0 },
   ];
-  expect(inkStroke({ ...ink, samples: square }).d).not.toContain("A");
+  expect(inkStroke({ ...ink, samples: square }).d).toMatch(/^M[^LQ]+(?: L[^LQ]+){3} Z$/);
 });
 
-test("tilted boxes, tilted ovals and spirals stay freehand at full smoothing", () => {
-  const ink = { tool: "pen" as const, smoothing: 1, color: "#123456", width: 4 };
+test("tilted boxes retain their rotation while tilted ovals and spirals stay freehand", () => {
+  const ink = { tool: "pen" as const, snap: true, smoothing: 1, color: "#123456", width: 4 };
   for (const shape of ["box", "oval", "spiral"]) {
     const samples = Array.from({ length: 81 }, (_, i) => {
       const angle = (i * Math.PI) / 40;
@@ -190,11 +190,133 @@ test("tilted boxes, tilted ovals and spirals stay freehand at full smoothing", (
         y: Math.round(100 + x * Math.sin(tilt) + y * Math.cos(tilt)),
       };
     });
-    expect(inkStroke({ ...ink, samples }).d).not.toContain("A");
+    const stroke = inkStroke({ ...ink, samples });
+    if (shape === "box") {
+      expect(stroke.d).toMatch(/^M[^LQ]+(?: L[^LQ]+){3} Z$/);
+      const [x, y, x2, y2] = stroke.d.match(/-?[\d.]+/g)!.map(Number);
+      expect(Math.abs(x - x2)).toBeGreaterThan(30);
+      expect(Math.abs(y - y2)).toBeGreaterThan(30);
+    } else expect(stroke).toEqual(inkStroke({ ...ink, samples, snap: false }));
   }
 });
 
-test("only a single near-circular loop at maximum smoothing saves as a circle", () => {
+test("both pens snap rough lines and closed polygons only on release, independent of smoothing", () => {
+  const shapes = [
+    {
+      points: [
+        [10, 50],
+        [40, 52],
+        [70, 48],
+        [100, 51],
+        [130, 50],
+      ],
+      path: "M10 50 L130 50",
+    },
+    {
+      points: [
+        [10, 20],
+        [40, 47],
+        [70, 66],
+        [100, 90],
+      ],
+      path: "M10 20 L100 90",
+    },
+    {
+      points: [
+        [49, 12],
+        [105, 9],
+        [107, 45],
+        [104, 73],
+        [55, 75],
+        [8, 71],
+        [9, 39],
+        [10, 10],
+        [45, 10],
+      ],
+      path: "M104.5 72 L9 72 L9 9.5 L104.5 9.5 Z",
+    },
+    {
+      points: [
+        [15, 88],
+        [34, 52],
+        [53, 12],
+        [89, 51],
+        [120, 90],
+        [62, 91],
+        [18, 87],
+      ],
+      path: "M120 90 L15 88 L53 12 Z",
+    },
+  ];
+  for (const { points, path } of shapes) {
+    const samples = points.map(([x, y]) => ({ x, y }));
+    for (const tool of ["pen", "brush"] as const) {
+      for (const smoothing of [0, 0.5, 1]) {
+        const ink = { tool, samples, snap: true, smoothing, width: 5, color: "#123456" };
+        const stroke = inkStroke(ink);
+        expect(stroke).toEqual({ width: 5, color: ink.color, d: path });
+        const draft = inkStroke(ink, "preview");
+        expect(draft).toEqual(inkStroke({ ...ink, snap: false }));
+        const doc = { ...drawing, layers: [{ ...layers[1], marks: [stroke] }] };
+        expect(readSketch(writeSketch(doc))).toEqual(doc);
+      }
+    }
+  }
+});
+
+test("a missed snap keeps the freehand stroke, including closed scribbles and backtracking", () => {
+  for (const points of [
+    [
+      [0, 0],
+      [1, 1],
+      [1, 0],
+      [0, 0],
+    ],
+    [
+      [0, 0],
+      [80, 1],
+      [20, 1],
+      [100, 0],
+    ],
+    [
+      [0, 0],
+      [50, 20],
+      [100, 0],
+    ],
+    [
+      [0, 0],
+      [100, 0],
+      [100, 80],
+      [0, 80],
+    ],
+    [
+      [0, 0],
+      [100, 90],
+      [0, 90],
+      [100, 0],
+      [0, 0],
+    ],
+    [
+      [0, 0],
+      [90, 0],
+      [90, 90],
+      [0, 90],
+      [0, 0],
+      [90, 0],
+      [90, 90],
+      [0, 90],
+      [0, 0],
+    ],
+  ]) {
+    const samples = points.map(([x, y]) => ({ x, y }));
+    for (const tool of ["pen", "brush"] as const) {
+      const ink = { tool, samples, smoothing: 1, color: "#123456", width: 4 };
+      expect(inkStroke({ ...ink, snap: true })).toEqual(inkStroke(ink, "preview"));
+    }
+  }
+});
+
+test("only a single near-circular loop snaps to a circle and smoothing is independent", () => {
   const samples = Array.from({ length: 62 }, (_, i) => {
     const angle = (i * Math.PI) / 32;
     const radius = 50 + 3 * Math.sin(3 * angle);
@@ -203,7 +325,14 @@ test("only a single near-circular loop at maximum smoothing saves as a circle", 
       y: Math.round(100 + radius * Math.sin(angle)),
     };
   });
-  const ink = { tool: "pen" as const, samples, smoothing: 1, color: "#123456", width: 7 };
+  const ink = {
+    tool: "pen" as const,
+    samples,
+    snap: true,
+    smoothing: 1,
+    color: "#123456",
+    width: 7,
+  };
   const circle = inkStroke(ink);
   expect(circle.d).toMatch(/ A([\d.]+) \1 .* A\1 \1 .* Z$/);
   expect(circle).toMatchObject({ color: ink.color, width: ink.width });
@@ -212,7 +341,8 @@ test("only a single near-circular loop at maximum smoothing saves as a circle", 
   expect(brush).toEqual(circle);
   const doc = { ...drawing, layers: [{ ...layers[1], marks: [circle] }] };
   expect(readSketch(writeSketch(doc))).toEqual(doc);
-  expect(inkStroke({ ...ink, smoothing: 0.99 }).d).not.toContain("A");
+  expect(inkStroke({ ...ink, smoothing: 0 }).d).toBe(circle.d);
+  expect(inkStroke({ ...ink, snap: false }).d).toContain("Q");
   expect(inkStroke({ ...ink, samples: samples.slice(0, 49) }).d).not.toContain("A");
   expect(
     inkStroke({ ...ink, samples: samples.map((p) => ({ ...p, x: p.x * 1.5 })) }).d,

@@ -34,7 +34,7 @@ Nothing is written over. If the task or template name is taken, the action stops
 
 Cloudflare R2 and Google Drive work the same way. Each workspace has its own templates: a local template isn't offered in R2.
 
-- Only text files can be copied in the cloud. A task with an image or other binary file is refused and nothing is written.
+- Cloud copies support text files, including sketches and images pasted as SVG by Panqe. Binary attachments can prevent the copy.
 - Google Docs, Sheets and other Google-native files are skipped.
 - Names are checked before copying, ignoring case. Cloud storage has no way to reserve a folder, so another device creating the same name at the same moment can still collide. A file found with other content is reported, not replaced.
 

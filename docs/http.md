@@ -52,6 +52,15 @@ The window keeps the latest 12 responses across files in memory. **Response hist
 
 For a second request, use **Chain from** to choose a response in the same workspace and environment. The default is the latest response for this file. For example, after creating a user, send `GET {{base}}/users/{{previous.body.id}}`. You can also use `{{previous.headers.etag}}` or `{{previous.status}}`. Only the reference text is saved. Selecting a history entry for viewing leaves the chain selection unchanged.
 
+## Scripting in Panqe
+
+Use a saved request from a trusted script or named Markdown block. The path is relative to the workspace root. The script uses the saved environment. Private Auth credentials and previous responses belong to the playground, so choose a request that does not require either.
+
+```ts
+const { status, body } = await panqe.http("users.http");
+console.log(status, body);
+```
+
 ## Bun scripting
 
 `src/bun/http.ts` exports `executeHttp(source: string)`. Pass the saved file text. It uses Bun's fetch and needs no running app.

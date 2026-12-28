@@ -19,7 +19,7 @@ export async function checkReport(
   const doc = [
     "# Users",
     "",
-    "~~~ts #users",
+    "~~~ts #users cache=5m",
     'const { body } = await panqe.http("create-user.http");',
     "export default body;",
     "~~~",
@@ -59,6 +59,21 @@ export async function checkReport(
       return editor.getValue();
     `);
     assert.equal(original, doc);
+    // Checking a request then returning to its report must not replay a POST.
+    await open("create-user.http");
+    await evaluate('await wait(()=>document.querySelector(".http-playground"));return true;');
+    await open("report.md");
+    await evaluate(`
+      editor.focus();
+      editor.select(0);
+      editor.key({key:"V",code:"KeyV",keyCode:86,metaKey:true,shiftKey:true});
+      await wait(()=>document.querySelector(".preview-body")?.textContent.includes("Rendered user 142"));
+      document.querySelector('.preview-header [title^="run all code blocks"]').click();
+      await wait(()=>document.querySelector('.toast')?.textContent.includes('cached'));
+      document.querySelector('.preview-header [aria-label="close preview"]').click();
+      await wait(()=>!document.querySelector('.preview'));
+      return true;
+    `);
     assert.deepEqual(calls, [["POST", "/api/users", { name: "Jane" }]]);
   } finally {
     fixture.stop(true);

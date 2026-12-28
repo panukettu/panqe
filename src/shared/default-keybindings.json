@@ -23,6 +23,8 @@
   "run.format": "Cmd+Shift+F",
   "run.check": "Cmd+Shift+K",
   "run.stop": "",
+  "view.dataTable": "",
+  "prompt.fill": "",
   "view.markdownPreview": "Cmd+Shift+V",
   "view.toggleExplorer": "Cmd+Shift+E",
   "view.toggleTasks": "Opt+B",

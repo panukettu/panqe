@@ -18,7 +18,7 @@ export const copyText = async (text: string): Promise<boolean> => {
   area.style.position = "fixed";
   area.style.opacity = "0";
   area.style.pointerEvents = "none";
-  document.body.append(area);
+  (document.querySelector("dialog[open]") ?? document.body).append(area);
   area.select();
   let ok = false;
   try {

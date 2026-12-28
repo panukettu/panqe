@@ -2650,3 +2650,136 @@ body {
     overflow-x: auto;
   }
 }
+
+.prompt-form,
+.data-grid {
+  background: var(--panel);
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+}
+.prompt-form {
+  padding: 0;
+  width: min(580px, 90vw);
+  max-height: 85vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px #0005;
+}
+.prompt-form::backdrop {
+  background: #0005;
+}
+.prompt-fields {
+  overflow: auto;
+  padding: 16px;
+}
+.prompt-fields label {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.prompt-fields pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  user-select: text;
+}
+:is(.prompt-form, .data-grid) :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.prompt-form :is(header, footer),
+.data-grid footer {
+  justify-content: space-between;
+}
+.prompt-form footer {
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+}
+:is(.prompt-form, .data-grid) :is(textarea, input, button) {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 9px;
+  min-width: 0;
+  outline-color: var(--focus);
+}
+:is(.prompt-form, .data-grid) textarea {
+  resize: vertical;
+}
+:is(.prompt-form, .data-grid) button {
+  cursor: pointer;
+  color: var(--accent);
+  white-space: nowrap;
+}
+:is(.prompt-form, .data-grid) button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+:is(.prompt-form, .data-grid) button:enabled:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+.data-grid {
+  position: absolute;
+  inset: var(--header-h, 0px) 0 var(--output-h, 0px) var(--sidebar-w, 0px);
+  padding-bottom: 32px;
+  background: var(--bg);
+}
+.data-grid header {
+  flex-wrap: wrap;
+}
+.data-grid input {
+  flex: 1;
+}
+.data-grid p {
+  padding: 8px 14px;
+  color: var(--error);
+}
+.data-scroll {
+  overflow: auto;
+}
+.data-grid table {
+  border-spacing: 0;
+  min-width: 100%;
+}
+.data-grid :is(th, td) {
+  text-align: left;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+.data-grid th {
+  background: var(--panel);
+  color: var(--muted);
+  padding: 0 8px;
+}
+.data-grid thead th {
+  position: sticky;
+  top: 0;
+}
+.data-grid table button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  min-width: 70px;
+  max-width: 45vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.data-grid table td button {
+  color: var(--fg);
+  white-space: pre;
+}
+.data-grid textarea {
+  width: max(98%, 160px);
+  box-sizing: border-box;
+}

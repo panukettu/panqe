@@ -56,3 +56,8 @@ export const formatStats = (text: string, includeLines = false): string => {
   parts.push(`${chars} ${chars === 1 ? "char" : "chars"}`);
   return parts.join(" · ");
 };
+
+/** Fill from a single snapshot, so pasted values never become new placeholders. */
+export function fillPrompt(text: string, values: ReadonlyMap<string, string>) {
+  return text.replace(PLACEHOLDER_RE, (token) => values.get(token.slice(2, -2).trim()) ?? token);
+}

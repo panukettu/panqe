@@ -1,3 +1,5 @@
+import { TableView, PromptForm } from "./document-tools";
+import { saveClipboardImage } from "./pasted-image";
 import type { Text as EditorText } from "@codemirror/state";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,7 +22,7 @@ import { isFormattable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/l
 import { formatShortcutDisplay, matchesKeybinding } from "../shared/shortcut";
 import { SNIPS_FILENAME } from "../shared/snips";
 import { extractSymbols } from "../shared/symbols";
-import { formatStats } from "../shared/templates";
+import { formatStats, findPlaceholders } from "../shared/templates";
 import { formatTimeAgo } from "../shared/time";
 import {
   addSubtaskInMarkdown,
@@ -309,6 +311,12 @@ function App() {
   // The open document's kind and path, for handlers; `kind` and `shownFilePath` mirror them for rendering.
   const kindRef = useRef<DocKind>("local");
   const shownPath = useRef<string>(undefined);
+  const [promptSource, setPromptSource] = useState<string>();
+  const [tableSource, setTableSource] = useState<string>();
+  const closeTable = () => {
+    setTableSource(undefined);
+    requestAnimationFrame(() => editor.current?.focus());
+  };
   const [shownFilePath, setShownFilePath] = useState<string>();
   const settingsRef = useRef<Settings>(undefined);
   const [appIcon, setAppIcon] = useState<AppIcon>("primary");
@@ -476,6 +484,8 @@ function App() {
     () => ({
       openLink: (url: string) => rpc.send.openExternal({ url }),
       copyCode: copyWithFeedback,
+      loadImage: (name: string) =>
+        rpc.request.loadPastedImage({ path: shownPath.current!, name }, { maxRequestTime: 60000 }),
       runCode: (code: string, ext: string, lang: string) => {
         const path = shownPath.current;
         if (!path) return;
@@ -745,6 +755,8 @@ function App() {
     } else if (doc.kind === "keybindings") {
       keybindingsFilePathRef.current = doc.path;
     }
+    setPromptSource(undefined);
+    setTableSource(undefined);
     kindRef.current = doc.kind;
     setKind(doc.kind);
     shownPath.current = doc.path;
@@ -806,6 +818,9 @@ function App() {
           languageServer: languageServerFor,
           change: (changedPath, src, next) => {
             saver.change(changedPath, src);
+            if (changedPath === shownPath.current && /\.(json|csv)$/i.test(changedPath)) {
+              setTableSource((old) => (old === undefined ? undefined : src.text()));
+            }
             if (changedPath === shownPath.current && isSketch(changedPath)) setSketch(next);
             // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` or `<task>.md` directly.
             const ctx = parseTaskContext(changedPath, workspaceRootRef.current);
@@ -1102,6 +1117,7 @@ function App() {
         rpc.request.renameFile({ path: oldPath, newFilename: trimmed }),
       );
       if (closingRef.current || shownPath.current !== oldPath) return;
+      setTableSource(undefined);
       editor.current.rename(oldPath, doc.path);
       setSketch(isSketch(doc.path) ? readSketch(editor.current.text()) : undefined);
       saver.rename(oldPath, doc.path, doc.content);
@@ -2274,6 +2290,12 @@ function App() {
    */
   const closeCurrentView = () => {
     if (closingRef.current || hidingRef.current) return;
+    if (
+      document.querySelector(".data-grid") &&
+      paletteModeRef.current === null &&
+      !themeOpenRef.current
+    )
+      return closeTable();
     const action = resolveCloseAction({
       overlayOpen: paletteModeRef.current !== null || themeOpenRef.current,
       outputOpen: !!runsRef.current.run,
@@ -2589,6 +2611,23 @@ function App() {
     return switchTo("snips", undefined, undefined, undefined, source);
   };
 
+  const toggleTable = () => {
+    closePalette();
+    if (document.querySelector(".data-grid")) return closeTable();
+    if (!isConfigKind(kindRef.current) && /\.(csv|json)$/i.test(shownPath.current ?? ""))
+      setTableSource(editor.current?.text());
+    else flash("Open a CSV or JSON file to view a table");
+  };
+
+  const fillPrompt = () => {
+    closePalette();
+    const text = editor.current?.text();
+    if (!text || !findPlaceholders(text).length) {
+      flash("Add a {{placeholder}} to fill a prompt");
+      editor.current?.focus();
+    } else setPromptSource(text);
+  };
+
   const togglePreview = () => {
     if (closingRef.current) return;
     const path = shownPath.current;
@@ -2691,6 +2730,10 @@ function App() {
   };
 
   const runMenuAction = (action: MenuAction) => {
+    if (document.querySelector(".prompt-form")) {
+      if (action === "close-file") setPromptSource(undefined);
+      return;
+    }
     if (closingRef.current || hidingRef.current) return;
     switch (action) {
       case "close-file":
@@ -2901,6 +2944,7 @@ function App() {
 
     // App-level shortcuts read dynamically from keybindings.json before CodeMirror or WKWebView handles them.
     const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest?.(".prompt-form")) return;
       if (closingRef.current || hidingRef.current) return;
       const kb = keybindingsRef.current;
       const hit = (action: () => void) => {
@@ -3003,6 +3047,13 @@ function App() {
       if (matchesKeybinding(kb["view.toggleExplorer"], e)) {
         return hit(() => toggleExplorerSidebar());
       }
+      if (matchesKeybinding(kb["view.dataTable"], e)) return hit(toggleTable);
+      if (
+        matchesKeybinding(kb["prompt.fill"], e) &&
+        !isConfigKind(kindRef.current) &&
+        !editorEl.current?.hidden
+      )
+        return hit(fillPrompt);
       if (matchesKeybinding(kb["view.markdownPreview"], e)) return hit(() => togglePreview());
       if (matchesKeybinding(kb["view.toggleWordWrap"], e)) return hit(() => toggleWordWrap());
       if (matchesKeybinding(kb["view.toggleFloat"], e)) {
@@ -3054,13 +3105,15 @@ function App() {
       if (editorEl.current?.hidden) {
         if (matchesKeybinding(kb["file.save"], e))
           return hit(() => {
+            document.querySelector<HTMLButtonElement>(".data-grid .apply-cell")?.click();
             finishSketchInput();
             void saver.save(true);
           });
         if (
-          !(e.target instanceof HTMLInputElement) ||
-          e.target.type === "color" ||
-          e.target.type === "range"
+          !(e.target instanceof HTMLTextAreaElement) &&
+          (!(e.target instanceof HTMLInputElement) ||
+            e.target.type === "color" ||
+            e.target.type === "range")
         ) {
           if (matchesKeybinding(kb["edit.undo"], e))
             return hit(() => editor.current?.runCommand("cm:undo"));
@@ -3108,7 +3161,7 @@ function App() {
         !active ||
         active === document.body ||
         !active.closest(
-          ".editor, .sketch, .palette, .cm-panels, .output, .preview, .config-bar, .task-sidebar",
+          ".editor, .sketch, .palette, .prompt-form, .data-grid, .cm-panels, .output, .preview, .config-bar, .task-sidebar",
         )
       ) {
         editor.current?.focus();
@@ -3224,6 +3277,47 @@ function App() {
         else if (next.message) flash(next.message);
       }
     });
+    const pasteImage = (event: ClipboardEvent) => {
+      const path = shownPath.current;
+      const ed = editor.current;
+      if (
+        !path ||
+        !ed ||
+        closingRef.current ||
+        hidingRef.current ||
+        languageForPath(path) !== "markdown" ||
+        !(event.target instanceof Element) ||
+        !event.target.closest(".cm-content")
+      )
+        return;
+      const image = Array.from(event.clipboardData?.files ?? []).find((file) =>
+        /^image\/(png|jpeg|gif|webp)$/.test(file.type),
+      );
+      if (!image) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const version = ed.source().version(),
+        cursor = ed.cursorOffset(),
+        selection = ed.selectionText();
+      void saveClipboardImage(path, image)
+        .then((link) => {
+          if (!mounted) return;
+          if (
+            path !== shownPath.current ||
+            closingRef.current ||
+            hidingRef.current ||
+            version !== ed.source().version() ||
+            cursor !== ed.cursorOffset() ||
+            selection !== ed.selectionText()
+          ) {
+            setError("Selection changed. Saved beside " + fileName(path) + ": " + link);
+            return;
+          }
+          ed.replaceSelection(link);
+        })
+        .catch((e) => setError(errorMessage(e)));
+    };
+    window.addEventListener("paste", pasteImage, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", autoSave);
     window.addEventListener("pagehide", autoSave);
@@ -3246,6 +3340,7 @@ function App() {
       stopLspReset();
       stopWorkspaceChanged();
       stopUpdate();
+      window.removeEventListener("paste", pasteImage, true);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", autoSave);
       window.removeEventListener("pagehide", autoSave);
@@ -3785,6 +3880,29 @@ function App() {
                 } satisfies PaletteCommand,
               ]
             : []),
+          ...(!inConfig && shownFilePath && /\.(csv|json)$/i.test(shownFilePath)
+            ? [
+                {
+                  id: "view:data-table",
+                  label: "view: data table",
+                  keywords: "grid spreadsheet csv json filter sort",
+                  current: tableSource !== undefined,
+                  shortcut: kbBadge("view.dataTable"),
+                  run: toggleTable,
+                },
+              ]
+            : []),
+          ...(!inConfig && !sketch && tableSource === undefined
+            ? [
+                {
+                  id: "edit:fill-prompt",
+                  label: "edit: fill prompt template",
+                  keywords: "placeholders form copy",
+                  shortcut: kbBadge("prompt.fill"),
+                  run: fillPrompt,
+                },
+              ]
+            : []),
           {
             id: "view:markdown-preview",
             label: "view: markdown preview",
@@ -4252,7 +4370,33 @@ function App() {
           }}
         />
       )}
-      <div ref={editorEl} className="editor" hidden={!!sketch} />
+      {promptSource !== undefined && (
+        <PromptForm
+          source={promptSource}
+          close={(copied) => {
+            setPromptSource(undefined);
+            if (copied) flash("prompt copied");
+            requestAnimationFrame(() => editor.current?.focus());
+          }}
+        />
+      )}
+      {tableSource !== undefined && shownFilePath && (
+        <TableView
+          source={tableSource}
+          json={/\.json$/i.test(shownFilePath)}
+          close={closeTable}
+          replace={(text) => {
+            if (
+              !closingRef.current &&
+              !hidingRef.current &&
+              shownFilePath === shownPath.current &&
+              editor.current?.text() === tableSource
+            )
+              editor.current.replace(text);
+          }}
+        />
+      )}
+      <div ref={editorEl} className="editor" hidden={!!sketch || tableSource !== undefined} />
       {sketch && (
         <Sketch
           key={shownFilePath}
@@ -4477,7 +4621,11 @@ function App() {
           }
           activeWorkspaceFile={activeWorkspaceFile}
           dirtyNames={dirtyNames}
-          commands={sketch ? paletteCommands.filter(availableWhileDrawing) : paletteCommands}
+          commands={
+            sketch || tableSource !== undefined
+              ? paletteCommands.filter(availableWhileDrawing)
+              : paletteCommands
+          }
           symbols={symbols}
           taskLists={taskLists}
           activeTaskListName={

@@ -508,6 +508,14 @@ export type AppRPC = {
         params: { path: string; content: string; manual?: boolean };
         response: { saved: boolean };
       };
+      savePastedImage: {
+        params: { path: string; url: string; width: number; height: number };
+        response: string;
+      };
+      loadPastedImage: {
+        params: { path: string; name: string };
+        response: string;
+      };
       /** Format `content` using Bun's built-in formatter (`bun fmt`). */
       format: {
         params: { path: string; content: string; tabSize: number; insertSpaces: boolean };

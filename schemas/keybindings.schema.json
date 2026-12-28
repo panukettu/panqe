@@ -125,6 +125,16 @@
       "default": "",
       "description": "Stop the currently running script."
     },
+    "view.dataTable": {
+      "type": "string",
+      "default": "",
+      "description": "Toggle the searchable table view for CSV and JSON files."
+    },
+    "prompt.fill": {
+      "type": "string",
+      "default": "",
+      "description": "Fill a copy of the current prompt template."
+    },
     "view.markdownPreview": {
       "type": "string",
       "default": "Cmd+Shift+V",

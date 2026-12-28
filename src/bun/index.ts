@@ -1,4 +1,6 @@
-import { rename, stat } from "node:fs/promises";
+import { imageSvg, readPastedImage, pastedName } from "../shared/pasted-image";
+import { languageForPath } from "../shared/languages";
+import { rename, stat, writeFile, lstat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import Electrobun, {
   ApplicationMenu,
@@ -658,6 +660,21 @@ const getCloudStoreForTask = async (settings: Settings, provider?: CloudProvider
   if (!store) throw new Error(missingProviderMessage(location.provider));
   return { location, store };
 };
+
+function imageFolder(path: string) {
+  const doc = openedDocuments.get(path);
+  if (
+    !doc ||
+    (doc.kind !== "local" && doc.kind !== "cloud") ||
+    languageForPath(path) !== "markdown"
+  )
+    throw new Error("Open a Markdown file to access pasted images.");
+  if (doc.kind === "local") return { directory: dirname(path) };
+  const provider = cloudProviderFromPath(path);
+  const store = cloudFilesFor(provider);
+  if (!provider || !store) throw new Error("Cloud storage unavailable.");
+  return { directory: path.split("/").slice(3, -1).join("/"), store, provider };
+}
 
 const purgePathPrefix = (prefix: string, kind: Workspace) => {
   for (const p of openedDocuments.keys()) {
@@ -1407,6 +1424,35 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           ...(snipsState && { snips: snipsState.snips }),
           ...(snipsState?.error && { snipsError: snipsState.error }),
         };
+      },
+      savePastedImage: async ({ path, url, width, height }) => {
+        const { directory, store, provider } = imageFolder(path);
+        const name = "panqe-image-" + crypto.randomUUID() + ".svg";
+        const svg = imageSvg(url, width, height);
+        if (store && provider) {
+          await withCloud(async () => {
+            const opened = await store.open({
+              workingDirectory: directory,
+              defaultFilename: name,
+              provider,
+            });
+            if (opened.doc.content || !(await store.save(opened.doc.path, svg, false)))
+              throw new Error("Couldn't save the pasted image.");
+          });
+        } else await writeFile(join(directory, name), svg, { flag: "wx" });
+        return name;
+      },
+      loadPastedImage: async ({ path, name }) => {
+        if (!pastedName.test(name)) throw new Error("Invalid image name");
+        const { directory, store } = imageFolder(path);
+        if (store) {
+          const files = await withCloud(() => store.readMany(directory, [name]));
+          return readPastedImage(files.get(name) ?? "");
+        }
+        const file = join(directory, name);
+        const info = await lstat(file);
+        if (!info.isFile() || info.size > 12 * 1024 * 1024) throw new Error("Invalid image file");
+        return readPastedImage(await Bun.file(file).text());
       },
       save: async ({ path, content, manual }) => {
         inFlightSaves += 1;

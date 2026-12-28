@@ -1,3 +1,4 @@
+import { pastedName } from "../shared/pasted-image";
 import { syntaxTree } from "@codemirror/language";
 import {
   ChangeSet,
@@ -18,6 +19,7 @@ import { fenceExtension } from "../shared/fences";
 import { checkboxParentChanges } from "../shared/tasks";
 
 export type PreviewActions = {
+  loadImage?: (name: string) => Promise<string>;
   openLink: (url: string) => void;
   copyCode: (code: string) => void;
   runCode: (code: string, ext: string, lang: string) => void;
@@ -98,6 +100,7 @@ class ImageWidget extends WidgetType {
   constructor(
     readonly url: string,
     readonly alt: string,
+    readonly load?: PreviewActions["loadImage"],
   ) {
     super();
   }
@@ -108,8 +111,18 @@ class ImageWidget extends WidgetType {
     const image = document.createElement("img");
     image.className = "md-image";
     image.alt = this.alt;
-    image.src = this.url;
-    image.onload = () => view.requestMeasure();
+    image.onload = () => {
+      if (image.isConnected) view.requestMeasure();
+    };
+    if (this.load && pastedName.test(this.url)) {
+      void this.load(this.url)
+        .then((url) => {
+          image.src = url;
+        })
+        .catch(() => {
+          image.alt = "Missing image: " + this.url;
+        });
+    } else image.src = this.url;
     return image;
   }
   ignoreEvent() {
@@ -305,10 +318,14 @@ export function previewDecorations(
         const href = state.sliceDoc(url.from, url.to).replace(/^<|>$/g, "");
         if (
           name === "Image" &&
-          (externalMarkdownUrl(href) || /^\/(?!\/)/.test(href)) &&
+          (externalMarkdownUrl(href) || /^\/(?!\/)/.test(href) || pastedName.test(href)) &&
           doc.lineAt(from).to >= to
         ) {
-          hide(from, to, new ImageWidget(href, state.sliceDoc(open.to, close.from)));
+          hide(
+            from,
+            to,
+            new ImageWidget(href, state.sliceDoc(open.to, close.from), actions.loadImage),
+          );
           return false;
         }
         hide(from, open.to);

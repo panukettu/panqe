@@ -1,3 +1,4 @@
+import { checkTable, checkPromptAndPaste } from "../test/document-tools-view";
 import { mkdir, unlink, rmdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -173,6 +174,16 @@ try {
     return output;
   };
   const open = (path: string) => command("-o", path);
+  await writeFile(join(cwd, "data.csv"), "letter\nz\na");
+  await open("./data.csv");
+  assert.equal(await evaluate(checkTable), 'letter\nz\n"a,b"');
+  await waitUntil(() => readFileSync(join(cwd, "data.csv"), "utf8") === 'letter\nz\n"a,b"');
+  await writeFile(join(cwd, "prompt.md"), "{{name}} {{ name }}\n");
+  await open("./prompt.md");
+  const linked = String(await evaluate(checkPromptAndPaste));
+  await waitUntil(() => readFileSync(join(cwd, "prompt.md"), "utf8") === linked);
+  assert.ok(existsSync(join(cwd, linked.split("](")[1]!.slice(0, -1))));
+  checks.push("Table edits, reusable prompts and pasted Markdown image previews");
   const external = join(cwd, "package.json");
   await writeFile(external, "{}");
   await open("./package.json");

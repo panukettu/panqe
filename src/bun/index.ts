@@ -60,7 +60,7 @@ import type {
 } from "../shared/types";
 import type { CliProvider, CliRequest, CliResponse } from "../cli/panqe";
 import { isHttp } from "../shared/http";
-import { sendHttp } from "./http";
+import { executeHttp, sendHttp } from "./http";
 import { checkCode } from "./checker";
 import { cliPath, realPath, targetLabel, type CliTarget } from "./cli-path";
 import { cliShim, cliSocketPath, installCliShim, startCliServer } from "./cli-server";
@@ -73,7 +73,6 @@ import { setFullFrameRate } from "./frame-rate";
 import { createGoogleAuth, SignedOutError } from "./google-auth";
 import { createDrive } from "./google-drive";
 import { createHotkey } from "./hotkey";
-import { executeHttp } from "./http";
 import { cls, onMainThread, sel, send, withPool } from "./objc";
 import { providersPath, readProviders } from "./providers";
 import { createR2 } from "./r2";

@@ -298,7 +298,7 @@ try {
       };
       if (await copy() !== original.split('\\n').slice(1, -1).join('\\n'))
         throw new Error('Incorrect fence contents');
-      document.querySelector('.preview-header .output-button').click();
+      document.querySelector('.preview-header [title="switch to split editor + preview"]').click();
       await wait(() => document.querySelector('.preview:not(.preview-full) .md-copy-button'));
       editor.setValue('~~~sh\\n  echo updated\\n~~~');
       await wait(() => document.querySelector('.md-code-header')?.textContent.includes('sh'));

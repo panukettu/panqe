@@ -1,3 +1,4 @@
+import { checkReport } from "../test/report-view";
 import { checkTable, checkPromptAndPaste } from "../test/document-tools-view";
 import { mkdir, unlink, rmdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, writeFileSync, readFileSync } from "node:fs";
@@ -306,6 +307,8 @@ try {
   checks.push(
     "Full and split Markdown previews copy the current code and offer run only for JS/TS",
   );
+  await checkReport(output, open, evaluate);
+  checks.push("An explicit Markdown run uses the saved HTTP request and renders its result");
   await open("scratch.ts");
   assert.equal(await evaluate("return editor.path();"), scratch);
   checks.push("panqe -o ./package.json opens and saves outside the workspace without moving it");

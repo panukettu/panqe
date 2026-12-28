@@ -6,7 +6,23 @@ export type DataTable = {
   json: boolean;
 };
 
+// Count unquoted separators in the header only, so decimal commas in data rows don't count.
+function csvDelimiter(source: string) {
+  const counts = new Map<string, number>();
+  let quoted = false;
+  for (const char of source) {
+    if (char === '"') quoted = !quoted; // doubled quotes toggle twice
+    if (quoted) continue;
+    if (char === "\r" || char === "\n") break;
+    if (char === "," || char === ";" || char === "\t")
+      counts.set(char, (counts.get(char) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ",";
+}
+
 const parseCsv = (source: string): DataTable => {
+  const delimiter = csvDelimiter(source);
+  const atEnd = (char: string) => char === delimiter || char === "\r" || char === "\n";
   const records: Cell[][] = [];
   let i = source.startsWith("\uFEFF") ? 1 : 0;
   while (i < source.length) {
@@ -23,10 +39,10 @@ const parseCsv = (source: string): DataTable => {
           if (source[i] !== '"') break;
           i++;
         }
-        if (i < source.length && !/[,\r\n]/.test(source[i]!))
+        if (i < source.length && !atEnd(source[i]!))
           throw new Error("Unexpected text after CSV quote");
       } else {
-        while (i < source.length && !/[,\r\n]/.test(source[i]!)) {
+        while (i < source.length && !atEnd(source[i]!)) {
           if (source[i] === '"') throw new Error("Unexpected quote in CSV cell");
           i++;
         }
@@ -35,7 +51,7 @@ const parseCsv = (source: string): DataTable => {
         ? source.slice(from + 1, i - 1).replaceAll('""', '"')
         : source.slice(from, i);
       row.push({ from, to: i, value, quoted });
-      if (source[i] !== ",") break;
+      if (source[i] !== delimiter) break;
       i++;
     }
     records.push(row);
@@ -122,7 +138,7 @@ export function editCell(source: string, cell: Cell, input: string, json: boolea
   if (cell.value === input) return source;
   if (json) JSON.parse(input);
   const value =
-    !json && (cell.quoted || /[",\r\n]/.test(input))
+    !json && (cell.quoted || /["\r\n]/.test(input) || input.includes(csvDelimiter(source)))
       ? '"' + input.replaceAll('"', '""') + '"'
       : input;
   return source.slice(0, cell.from) + value + source.slice(cell.to);

@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import {
   adjacentTaskRow,
   emptyExpansion,
+  isNavigableFile,
+  navigableTaskLists,
   setExpanded,
   visibleTaskRows,
 } from "../src/mainview/task-navigation";
@@ -37,6 +39,27 @@ const all = {
   files: new Set(["a"]),
 };
 const ctx = (path: string) => parseTaskContext("/ws/" + path, "/ws")!;
+test("UI lists omit pasted attachments without changing stored list and task files", () => {
+  const image = "panqe-image-" + crypto.randomUUID() + ".svg";
+  const documents = ["icon.svg", "panqe-image-custom.svg", "map.sketch.svg"];
+  expect([image, ...documents].filter(isNavigableFile)).toEqual(documents);
+  const stored = parseTaskTree([
+    "tasks/a/" + image,
+    "tasks/a/readme.md",
+    "tasks/a/review/review.md",
+    "tasks/a/review/" + image,
+    "tasks/a/review/icon.svg",
+  ]);
+  const visible = navigableTaskLists(stored);
+  expect(visible[0]!.files).toEqual(["tasks/a/readme.md"]);
+  expect(visibleTaskRows(visible, all).map((row) => row.path)).toEqual([
+    "tasks/a/readme.md",
+    "tasks/a/review/review.md",
+    "tasks/a/review/icon.svg",
+  ]);
+  expect(stored[0]!.files).toContain("tasks/a/" + image);
+  expect(stored[0]!.tasks[0]!.files).toContain("tasks/a/review/" + image);
+});
 test("J and K reverse each other across lists, parent, first-line checkbox, nested checkbox and files", () => {
   const rows = visibleTaskRows(lists, all);
   expect(rows).toEqual([

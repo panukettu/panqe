@@ -3,6 +3,7 @@ import { cloudLabel, cloudShortLabel, isValidFilename } from "../shared/cloud";
 import type { DocumentSymbol } from "../shared/symbols";
 import { isValidTaskSegment, type Task, type TaskList } from "../shared/tasks";
 import type { CloudProvider, Workspace } from "../shared/types";
+import { isNavigableFile } from "./task-navigation";
 
 /** Score a string against a query: exact > prefix > substring > subsequence; -1 = no match. */
 export const scoreFile = (name: string, query: string): number => {
@@ -337,7 +338,7 @@ export function Palette({
     const trimmed = parsed.query.trim();
     const matched = filterFiles(files, trimmed).map<FileItem>((name) => ({ name }));
     const exact = files.some((file) => file.toLowerCase() === trimmed.toLowerCase());
-    if (trimmed && !exact && isValidFilename(trimmed)) {
+    if (trimmed && !exact && isValidFilename(trimmed) && isNavigableFile(trimmed)) {
       matched.push({ name: trimmed, create: true });
     }
     return matched;

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { editCell, parseTable, visibleRows, type Cell, type Sort } from "../shared/data-table";
 import { fillPrompt, findPlaceholders } from "../shared/templates";
 import { copyText } from "./clipboard";
@@ -63,20 +63,25 @@ export function PromptForm({
 
 const pageSize = 100;
 export function TableView({
+  ref,
   source,
   json,
+  canEdit,
   replace,
   close,
 }: {
+  ref: Ref<() => boolean>;
   source: string;
   json: boolean;
-  replace: (next: string) => void;
+  canEdit: () => boolean;
+  replace: (next: string) => boolean;
   close: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>();
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<{ cell: Cell; value: string }>();
+  const input = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState("");
   const parsed = useMemo(() => {
     try {
@@ -85,7 +90,7 @@ export function TableView({
       return String(e);
     }
   }, [source, json]);
-  // External reloads invalidate every cell offset, including a draft in progress.
+  // Undo and reload replace the parsed cells, invalidating all old offsets.
   useLayoutEffect(() => {
     setEditing(undefined);
     setError("");
@@ -101,14 +106,20 @@ export function TableView({
     setError("");
   };
   const commit = () => {
-    if (!editing) return;
+    if (!editing) return true;
+    let next: string;
     try {
-      replace(editCell(source, editing.cell, editing.value, json));
-      cancel();
+      next = editCell(source, editing.cell, editing.value, json);
     } catch {
       setError("Enter valid JSON, including quotes around strings.");
+      input.current?.focus();
+      return false;
     }
+    if (!replace(next)) return false;
+    cancel();
+    return true;
   };
+  useImperativeHandle(ref, () => commit);
   return (
     <section
       className="data-grid"
@@ -149,9 +160,7 @@ export function TableView({
             </button>
           </>
         )}
-        <button disabled={!!editing} onClick={close}>
-          Source
-        </button>
+        <button onClick={close}>Source</button>
       </header>
       {editing && (
         <footer>
@@ -208,6 +217,7 @@ export function TableView({
                           "—"
                         ) : editing?.cell === cell ? (
                           <textarea
+                            ref={input}
                             aria-label={label}
                             autoFocus
                             value={editing.value}
@@ -227,7 +237,9 @@ export function TableView({
                             title={cell.value}
                             aria-label={label + " " + cell.value}
                             disabled={!!editing}
-                            onClick={() => setEditing({ cell, value: cell.value })}
+                            onClick={() => {
+                              if (canEdit()) setEditing({ cell, value: cell.value });
+                            }}
                           >
                             {cell.value || "\u00a0"}
                           </button>

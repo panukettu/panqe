@@ -1,4 +1,31 @@
-import type { TaskContext, TaskList } from "../shared/tasks";
+import { fileName } from "../shared/cloud";
+import { pastedName } from "../shared/pasted-image";
+import {
+  taskListMainRelPath,
+  taskMainRelPath,
+  type TaskContext,
+  type TaskList,
+} from "../shared/tasks";
+
+// Attachments belong to the stored task tree, but have no independent UI row.
+export const isNavigableFile = (path: string) => !pastedName.test(fileName(path));
+
+export function navigableTaskLists(lists: TaskList[]): TaskList[] {
+  // A folder without its usual note may have picked an attachment as its first file.
+  const visible = (scope: { mainFile: string; files: string[] }, fallback: string) => {
+    const files = scope.files.filter(isNavigableFile);
+    const mainFile = isNavigableFile(scope.mainFile) ? scope.mainFile : (files[0] ?? fallback);
+    return { files, mainFile };
+  };
+  return lists.map((list) => ({
+    ...list,
+    ...visible(list, taskListMainRelPath(list.name)),
+    tasks: list.tasks.map((task) => ({
+      ...task,
+      ...visible(task, taskMainRelPath(list.name, task.name)),
+    })),
+  }));
+}
 
 /** List names, list/task pairs, and the list-level "list files" disclosures. */
 export type TaskExpansion = {

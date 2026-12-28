@@ -60,7 +60,7 @@ import type {
   Workspace,
   WorkspaceChange,
 } from "../shared/types";
-import { copyText } from "./clipboard";
+import { clipboardImage, copyText } from "./clipboard";
 import { createEditor, EDITOR_COMMANDS, type JumpStatus, type ScratchEditor } from "./editor";
 import { previewStyle } from "./preview-style";
 import { createBlockResults } from "./block-results";
@@ -95,6 +95,8 @@ import { ThemePalette } from "./theme-palette";
 import {
   adjacentTaskRow,
   emptyExpansion,
+  isNavigableFile,
+  navigableTaskLists,
   setExpanded,
   type TaskExpansion,
   type TaskRow,
@@ -320,7 +322,10 @@ function App() {
   const shownPath = useRef<string>(undefined);
   const [promptSource, setPromptSource] = useState<string>();
   const [tableSource, setTableSource] = useState<string>();
+  const tableInput = useRef<() => boolean>(null);
+  const finishTableInput = () => tableInput.current?.() ?? true;
   const closeTable = () => {
+    if (!finishTableInput()) return;
     setTableSource(undefined);
     requestAnimationFrame(() => editor.current?.focus());
   };
@@ -339,6 +344,7 @@ function App() {
   /** The cloud was clicked (or chosen in palette) while disconnected: open it once signed in. */
   const openCloudWhenConnected = useRef<CloudProvider | boolean>(false);
   const switching = useRef(false);
+  const renaming = useRef(false);
   const switchPending = useRef<Promise<void>>(Promise.resolve());
   const queuedSwitchRef = useRef<
     | {
@@ -676,6 +682,16 @@ function App() {
     }),
   );
 
+  const saveShown = () => {
+    if (closingRef.current || hidingRef.current || !finishTableInput()) return;
+    finishSketchInput();
+    void saver.save(true);
+  };
+
+  const runEditorCommand = (id: string) => {
+    if (finishTableInput()) editor.current?.runCommand(id);
+  };
+
   const setCloudStatus = (status: CloudStatus) => {
     cloudRef.current = status;
     setCloud(status);
@@ -724,12 +740,13 @@ function App() {
     const targetKey = workspaceCacheKey(target, provider, workspaceRootRef.current);
     setTaskLoading(true);
     try {
-      const { lists } = await withCloudOp(target === "cloud", () =>
+      const { lists: stored } = await withCloudOp(target === "cloud", () =>
         rpc.request.listTasks({
           kind: target,
           ...(provider && { provider }),
         }),
       );
+      const lists = navigableTaskLists(stored);
       const currentKey = workspaceCacheKey(
         workspaceRef.current,
         workspaceRef.current === "cloud" ? cloudProviderRef.current : undefined,
@@ -760,12 +777,13 @@ function App() {
     const targetKey = workspaceCacheKey(target, provider, workspaceRootRef.current);
     setExplorerLoading(true);
     try {
-      const { files } = await withCloudOp(target === "cloud", () =>
+      const { files: stored } = await withCloudOp(target === "cloud", () =>
         rpc.request.listFiles({
           kind: target,
           ...(provider && { provider }),
         }),
       );
+      const files = stored.filter(isNavigableFile);
       const currentKey = workspaceCacheKey(
         workspaceRef.current,
         workspaceRef.current === "cloud" ? cloudProviderRef.current : undefined,
@@ -891,9 +909,7 @@ function App() {
             const update = ctx && taskEdit(ctx, src.text, taskListsRef.current);
             if (update) setTaskLists(update);
           },
-          save: () => {
-            if (!closingRef.current && !hidingRef.current) void saver.save(true);
-          },
+          save: saveShown,
           selection: (selected) => {
             setSelectionStats(selected ? formatStats(selected, true) : undefined);
           },
@@ -982,6 +998,7 @@ function App() {
           explorerLoadedKeyRef.current === cacheKey &&
           openedRel === openedName &&
           !openedName.startsWith(".") &&
+          isNavigableFile(openedName) &&
           !prev.includes(openedName)
             ? [openedName, ...prev]
             : prev,
@@ -1040,6 +1057,7 @@ function App() {
       });
     }
     const task = async () => {
+      if (!finishTableInput()) return;
       finishSketchInput();
       switching.current = true;
       try {
@@ -1139,6 +1157,7 @@ function App() {
       (cloudProviderRef.current !== "gdrive" || cloudRef.current !== "connected")
     ) {
       const task = async () => {
+        if (!finishTableInput()) return;
         finishSketchInput();
         switching.current = true;
         try {
@@ -1167,7 +1186,7 @@ function App() {
   };
 
   const renameShown = async (newFilename: string) => {
-    if (closingRef.current || switching.current || !editor.current) return;
+    if (closingRef.current || switching.current || renaming.current || !editor.current) return;
     const oldPath = shownPath.current;
     if (!oldPath) return;
     if (isConfigKind(kindRef.current)) {
@@ -1179,7 +1198,9 @@ function App() {
       editor.current.focus();
       return;
     }
+    if (!finishTableInput()) return;
     const isCloud = isCloudPath(oldPath);
+    renaming.current = true;
     try {
       // Wait for any in-flight write to `oldPath` to finish before renaming on disk/cloud.
       await saver.flush();
@@ -1231,6 +1252,7 @@ function App() {
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      renaming.current = false;
       editor.current?.focus();
     }
   };
@@ -1524,7 +1546,7 @@ function App() {
       // panqe's own save, or no news.
       if (saver.isSaved(path, content)) continue;
       if (path === shownPath.current && isSketch(path)) finishSketchInput();
-      if (saver.isDirty(path)) {
+      if ((path === shownPath.current && !finishTableInput()) || saver.isDirty(path)) {
         setError(
           `${fileName(path)} changed on disk since your unsaved edits began. ⌘S overwrites it with your text.`,
         );
@@ -1936,6 +1958,7 @@ function App() {
     const folder = fullPathForRel(`${TASKS_DIR}/${list.name}/${task.name}`);
     try {
       // The template is copied from the saved files, so save this task's edits first.
+      if (!finishTableInput()) return;
       finishSketchInput();
       if (!folder || !(await saveTemplateSources(saver, folder))) {
         setError((notice) => notice ?? "Save the task files before saving this template.");
@@ -2223,7 +2246,7 @@ function App() {
   }, [taskLists]);
 
   const handleRenameTaskList = async (newName: string) => {
-    if (closingRef.current) return;
+    if (closingRef.current || !finishTableInput()) return;
     const list = activeTaskListRef.current;
     if (!list) return;
     const target = workspaceRef.current;
@@ -2257,7 +2280,7 @@ function App() {
     toKind: Workspace,
     toProvider?: CloudProvider,
   ) => {
-    if (closingRef.current) return;
+    if (closingRef.current || !finishTableInput()) return;
     const target = workspaceRef.current;
     const provider = activeTaskProvider();
     const dest = toKind === "cloud" ? cloudShortLabel(toProvider) : "local";
@@ -2299,7 +2322,7 @@ function App() {
   };
 
   const handleRenameTask = async (newName: string) => {
-    if (closingRef.current) return;
+    if (closingRef.current || !finishTableInput()) return;
     const list = activeTaskListRef.current;
     const task = activeTaskRef.current;
     if (!list || !task) return;
@@ -2330,7 +2353,7 @@ function App() {
   };
 
   const handleDeleteTask = async (task: Task, explicitList?: TaskList) => {
-    if (closingRef.current) return;
+    if (closingRef.current || !finishTableInput()) return;
     const list = explicitList ?? activeTaskListRef.current ?? sidebarListRef.current;
     if (!list) return;
     const target = workspaceRef.current;
@@ -2374,7 +2397,7 @@ function App() {
   };
 
   const handleDeleteTaskList = async (list: TaskList) => {
-    if (closingRef.current) return;
+    if (closingRef.current || !finishTableInput()) return;
     const target = workspaceRef.current;
     const provider = activeTaskProvider();
     const listRel = `${TASKS_DIR}/${list.name}`;
@@ -2412,7 +2435,7 @@ function App() {
   };
 
   const handleDeleteTaskFile = async (relPath: string, explicitList?: TaskList) => {
-    if (closingRef.current) return;
+    if (closingRef.current || !finishTableInput()) return;
     const list = explicitList ?? activeTaskListRef.current ?? sidebarListRef.current;
     if (!list) return;
     const target = workspaceRef.current;
@@ -2471,6 +2494,7 @@ function App() {
   const hideCurrentView = (): Promise<void> => {
     if (closingRef.current || hidingRef.current) return hidePending.current;
     const task = async () => {
+      if (!finishTableInput()) return;
       finishSketchInput();
       hidingRef.current = true;
       try {
@@ -2522,11 +2546,7 @@ function App() {
    */
   const closeCurrentView = () => {
     if (closingRef.current || hidingRef.current) return;
-    if (
-      document.querySelector(".data-grid") &&
-      paletteModeRef.current === null &&
-      !themeOpenRef.current
-    )
+    if (tableInput.current && paletteModeRef.current === null && !themeOpenRef.current)
       return closeTable();
     const action = resolveCloseAction({
       overlayOpen: paletteModeRef.current !== null || themeOpenRef.current,
@@ -2732,6 +2752,7 @@ function App() {
         });
         if (
           closingRef.current ||
+          tableInput.current ||
           shownPath.current !== path ||
           editor.current.selectionText() !== selected
         ) {
@@ -2776,7 +2797,12 @@ function App() {
         tabSize: ed.tabSize,
         insertSpaces: ed.insertSpaces,
       });
-      if (closingRef.current || shownPath.current !== path || editor.current.text() !== text) {
+      if (
+        closingRef.current ||
+        tableInput.current ||
+        shownPath.current !== path ||
+        editor.current.text() !== text
+      ) {
         return;
       }
       if (!res.ok) {
@@ -2847,7 +2873,7 @@ function App() {
 
   const toggleTable = () => {
     closePalette();
-    if (document.querySelector(".data-grid")) return closeTable();
+    if (tableInput.current) return closeTable();
     if (!isConfigKind(kindRef.current) && /\.(csv|json)$/i.test(shownPath.current ?? ""))
       setTableSource(editor.current?.text());
     else flash("Open a CSV or JSON file to view a table");
@@ -2940,7 +2966,7 @@ function App() {
               : undefined;
           const merged =
             currentName && !files.includes(currentName) ? [currentName, ...files] : files;
-          setPaletteFiles(merged);
+          setPaletteFiles(merged.filter(isNavigableFile));
         })
         .catch((err: unknown) => {
           if (seq !== paletteFilesSeqRef.current) return;
@@ -3103,6 +3129,7 @@ function App() {
   const reloadCloudChange = () => {
     const change = pendingCloudChange;
     if (!change || change.path !== shownPath.current || !editor.current) return;
+    if (!finishTableInput()) return;
     saver.show(change.path, change.content);
     editor.current.replace(change.content);
     saver.track(change.path, editor.current.source());
@@ -3120,6 +3147,7 @@ function App() {
   useEffect(() => {
     let mounted = true;
     const stopClose = onPrepareClose(async () => {
+      if (!finishTableInput()) return false;
       finishSketchInput();
       closingRef.current = true;
       setClosing(true);
@@ -3337,22 +3365,15 @@ function App() {
       if (matchesKeybinding(kb["view.zoomReset"], e)) return hit(() => applyZoom("reset"));
       if (paletteModeRef.current !== null || themeOpenRef.current) return;
       if (editorEl.current?.hidden) {
-        if (matchesKeybinding(kb["file.save"], e))
-          return hit(() => {
-            document.querySelector<HTMLButtonElement>(".data-grid .apply-cell")?.click();
-            finishSketchInput();
-            void saver.save(true);
-          });
+        if (matchesKeybinding(kb["file.save"], e)) return hit(saveShown);
         if (
           !(e.target instanceof HTMLTextAreaElement) &&
           (!(e.target instanceof HTMLInputElement) ||
             e.target.type === "color" ||
             e.target.type === "range")
         ) {
-          if (matchesKeybinding(kb["edit.undo"], e))
-            return hit(() => editor.current?.runCommand("cm:undo"));
-          if (matchesKeybinding(kb["edit.redo"], e))
-            return hit(() => editor.current?.runCommand("cm:redo"));
+          if (matchesKeybinding(kb["edit.undo"], e)) return hit(() => runEditorCommand("cm:undo"));
+          if (matchesKeybinding(kb["edit.redo"], e)) return hit(() => runEditorCommand("cm:redo"));
         }
       }
       if (
@@ -3388,7 +3409,9 @@ function App() {
           if (!e.repeat || !isHttp(shownPath.current)) runShown();
         });
     };
-    const autoSave = () => void saver.autoSaveNow();
+    const autoSave = () => {
+      if (finishTableInput()) void saver.autoSaveNow();
+    };
     const onFocus = () => {
       if (shownPath.current && isCloudPath(shownPath.current)) rpc.send.checkCloud({});
       // Summoning panqe with window.toggle should let the user type immediately.
@@ -3483,7 +3506,7 @@ function App() {
     const stopCloudChanged = onCloudChanged((change) => {
       const { path, md5, content } = change;
       if (path === shownPath.current && isSketch(path)) finishSketchInput();
-      if (saver.isDirty(path)) {
+      if ((path === shownPath.current && !finishTableInput()) || saver.isDirty(path)) {
         if (path === shownPath.current) setPendingCloudChange(change);
         setError(cloudChangedNotice(path));
         return;
@@ -3527,9 +3550,7 @@ function App() {
         !event.target.closest(".cm-content")
       )
         return;
-      const image = Array.from(event.clipboardData?.files ?? []).find((file) =>
-        /^image\/(png|jpeg|gif|webp)$/.test(file.type),
-      );
+      const image = clipboardImage(event.clipboardData);
       if (!image) return;
       event.preventDefault();
       event.stopPropagation();
@@ -3550,7 +3571,7 @@ function App() {
             setError("Selection changed. Saved beside " + fileName(path) + ": " + link);
             return;
           }
-          ed.replaceSelection(link);
+          ed.replaceSelection(link, "paste");
         })
         .catch((e) => setError(errorMessage(e)));
     };
@@ -3853,7 +3874,7 @@ function App() {
             shortcut: kbBadge("file.save"),
             run: () => {
               closePalette();
-              if (!closingRef.current) void saver.save(true);
+              saveShown();
               editor.current?.focus();
             },
           },
@@ -4424,7 +4445,7 @@ function App() {
             shortcut: kbBadge(cmd.keybinding) ?? cmd.fallbackShortcut,
             run: () => {
               closePalette();
-              editor.current?.runCommand(cmd.id);
+              runEditorCommand(cmd.id);
             },
           })),
         ];
@@ -4648,17 +4669,23 @@ function App() {
       )}
       {tableSource !== undefined && shownFilePath && (
         <TableView
+          ref={tableInput}
           source={tableSource}
           json={/\.json$/i.test(shownFilePath)}
           close={closeTable}
+          canEdit={() =>
+            !switching.current && !renaming.current && !closingRef.current && !hidingRef.current
+          }
           replace={(text) => {
             if (
-              !closingRef.current &&
-              !hidingRef.current &&
-              shownFilePath === shownPath.current &&
-              editor.current?.text() === tableSource
+              closingRef.current ||
+              hidingRef.current ||
+              shownFilePath !== shownPath.current ||
+              editor.current?.text() !== tableSource
             )
-              editor.current.replace(text);
+              return false;
+            editor.current.replace(text);
+            return true;
           }}
         />
       )}

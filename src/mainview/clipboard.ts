@@ -1,3 +1,11 @@
+/** Leave mixed text/image pastes to the editor's normal text handler. */
+export function clipboardImage(
+  data: { files: ArrayLike<File>; getData?: (type: string) => string } | null,
+) {
+  if (!data || data.getData?.("text/plain")) return;
+  return Array.from(data.files).find((file) => /^image\/(png|jpeg|gif|webp)$/.test(file.type));
+}
+
 /**
  * Copy `text` to the system clipboard, falling back to execCommand for WKWebView
  * contexts where navigator.clipboard may be unavailable on custom schemes.

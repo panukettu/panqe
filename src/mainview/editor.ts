@@ -683,8 +683,8 @@ export type ScratchEditor = {
   deduplicateLines: () => number;
   /** Start Vim `t`-style multi-char jump motion in `direction`. */
   startJump: (direction: JumpDirection) => void;
-  /** Replace the current selection range with `text` as a single undoable format edit. */
-  replaceSelection: (text: string) => void;
+  /** Formatting preserves the mapped selection. A paste leaves the caret after the insert. */
+  replaceSelection: (text: string, mode?: "format" | "paste") => void;
   /** Move cursor to a 1-based line number and scroll it into view. */
   gotoLine: (line: number) => void;
   /** Execute a registered CodeMirror command by id. */
@@ -1628,13 +1628,14 @@ export const createEditor = async (
       emitSelection(view.state);
       startJumpMotion(activeView(), direction, options.jumpMode);
     },
-    replaceSelection: (text) => {
+    replaceSelection: (text, mode = "format") => {
       const { from, to } = view.state.selection.main;
       if (view.state.doc.sliceString(from, to) === text) return;
       view.dispatch({
         changes: { from, to, insert: text },
+        selection: mode === "paste" ? { anchor: from + text.length } : undefined,
         annotations: isolateHistory.of("full"),
-        userEvent: "input.format",
+        userEvent: "input." + mode,
       });
     },
     gotoLine: (lineNumber) => {

@@ -1,5 +1,5 @@
 import { checkReport } from "../test/report-view";
-import { checkTable, checkPromptAndPaste } from "../test/document-tools-view";
+import { checkTable, checkJsonTable, checkPromptAndPaste } from "../test/document-tools-view";
 import { mkdir, unlink, rmdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -186,6 +186,10 @@ try {
   await open("./data.csv");
   assert.equal(await evaluate(checkTable), 'letter\nz\n"a,b"');
   await waitUntil(() => readFileSync(join(cwd, "data.csv"), "utf8") === 'letter\nz\n"a,b"');
+  await writeFile(join(cwd, "data.json"), "[1]");
+  await open("./data.json");
+  await evaluate(checkJsonTable);
+  await waitUntil(() => readFileSync(join(cwd, "data.json"), "utf8") === "[4]");
   await writeFile(join(cwd, "prompt.md"), "{{name}} {{ name }}\n");
   await open("./prompt.md");
   const linked = String(await evaluate(checkPromptAndPaste));

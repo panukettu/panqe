@@ -10,26 +10,67 @@ const tools = `
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(area,value);
     area.dispatchEvent(new Event('input',{bubbles:true}));
   };
+  const editFirst = async value => {
+    await wait(()=>document.querySelector('.data-grid tbody button:not([disabled])'));
+    document.querySelector('.data-grid tbody button:not([disabled])').click();
+    await wait(()=>document.querySelector('.data-grid textarea'));
+    typeValue(document.querySelector('.data-grid textarea'), value);
+    await delay(20);
+  };
+  const closeKey = () => editor.key({key:'w',code:'KeyW',keyCode:87,metaKey:true});
+  const saveKey = () => editor.key({key:'s',code:'KeyS',keyCode:83,metaKey:true});
 `;
 
 export const checkTable =
   tools +
   `
+  const original=editor.getValue();
   await choose('view: data table');
   await wait(()=>document.querySelector('.data-grid tbody button'));
   document.querySelector('.data-grid thead button').click();
   await wait(()=>document.querySelector('.data-grid tbody button').textContent==='a');
-  document.querySelector('.data-grid tbody button').click();
-  await wait(()=>document.querySelector('.data-grid textarea'));
-  typeValue(document.querySelector('.data-grid textarea'),'a,b');
-  await delay(20);
-  document.querySelector('.data-grid footer button:last-child').click();
-  await wait(()=>editor.getValue().includes('"a,b"'));
-  document.querySelector('.data-grid header button:last-child').click();
+  await editFirst('temporary');
+  document.querySelector('.data-grid .apply-cell').click();
+  await wait(()=>editor.getValue().includes('temporary') && !document.querySelector('.data-grid textarea'));
+  editor.key({key:'z',code:'KeyZ',keyCode:90,metaKey:true});
+  await wait(()=>editor.getValue()===original && document.querySelector('.data-grid tbody button').textContent==='a');
+  await editFirst('a,b');
+  closeKey();
   await wait(()=>!document.querySelector('.data-grid'));
   editor.focus();
-  editor.key({ key:'s', code:'KeyS', keyCode:83, metaKey:true });
+  saveKey();
   return editor.getValue();
+`;
+
+export const checkJsonTable =
+  tools +
+  `
+  await choose('view: data table');
+  await editFirst('invalid');
+  saveKey();
+  await wait(()=>document.querySelector('.data-grid footer')?.textContent.includes('valid JSON'));
+  closeKey();
+  await choose('file: save');
+  await choose('view: data table');
+  await wait(()=>document.querySelector('.data-grid textarea')?.value==='invalid');
+  if(editor.getValue()!=='[1]') throw new Error('Invalid cell changed source');
+  document.querySelector('.data-grid textarea').focus();
+  editor.key({key:'Escape',code:'Escape'});
+  await wait(()=>!document.querySelector('.data-grid textarea'));
+  await editFirst('2');
+  saveKey();
+  await wait(()=>editor.getValue()==='[2]' && !document.querySelector('.data-grid textarea'));
+  await editFirst('3');
+  await choose('file: save');
+  await wait(()=>editor.getValue()==='[3]' && !document.querySelector('.data-grid textarea'));
+  await editFirst('4');
+  document.querySelector('.cog').click();
+  await wait(()=>editor.path().endsWith('/settings.json'));
+  document.querySelector('.cog').click();
+  await wait(()=>editor.path().endsWith('/data.json'));
+  if (editor.getValue()!=='[4]') throw new Error('Switch lost the table draft');
+  editor.focus();
+  saveKey();
 `;
 
 export const checkPromptAndPaste =
@@ -56,6 +97,8 @@ export const checkPromptAndPaste =
   Object.defineProperty(paste,"clipboardData",{value:{files:[new File([blob],"shot.png",{type:"image/png"})]}});
   view().contentDOM.dispatchEvent(paste);
   await wait(()=>editor.getValue().includes('panqe-image-'));
+  const caret=view().state.selection.main;
+  if (!caret.empty || caret.head!==editor.getValue().length) throw new Error('Caret before pasted link');
   editor.select(0);
   editor.key({key:'s',code:'KeyS',keyCode:83,metaKey:true});
   editor.key({key:'V',code:'KeyV',keyCode:86,metaKey:true,shiftKey:true});

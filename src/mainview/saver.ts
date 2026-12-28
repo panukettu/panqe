@@ -70,7 +70,10 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
       if (pendingAuto.get(path) === request) pendingAuto.delete(path);
       const { content, source, version } = request.snapshot;
       try {
+        // A deletion can forget a file while this save waits behind another write.
+        if (files.get(path) !== file) return false;
         if (content !== file.saved && (await write(path, content, manual)) === false) return false;
+        if (files.get(path) !== file) return false;
         if (typeof source === "string" && source === file.current) file.current = content;
         file.saved = content;
         file.savedVersion = source === file.current ? version : undefined;
@@ -176,6 +179,22 @@ export const createSaver = ({ write, onDirty, onError }: SaverHooks) => {
       file.current = current;
       report();
       schedule();
+    },
+    /** Apply an edit to the latest buffer without replacing the saved baseline. */
+    editOpen: (
+      path: string,
+      change: (current: string) => string,
+      replaceShown: (content: string) => void,
+    ) => {
+      const file = files.get(path);
+      if (!file) return false;
+      const before = text(file);
+      const after = change(before);
+      if (before !== after) {
+        if (shown === path) replaceShown(after);
+        else file.current = after;
+      }
+      return true;
     },
     /** Re-key a tracked document after a rename, preserving its dirty/saved version state. */
     rename: (oldPath: string, newPath: string, diskContent?: string) => {

@@ -1,7 +1,11 @@
-import { parseTaskSubtasks } from "./tasks";
+import { parseTaskSubtasks, toggleTaskCheckboxInMarkdown } from "./tasks";
 
 /** Saved task folders: `task-templates/<template>/…` beside `tasks/` in a workspace. */
 export const TEMPLATES_DIR = "task-templates";
+
+/** A deleted task can leave its checked box behind. Its replacement starts unchecked. */
+export const templateListText = (text: string, list: string, task: string) =>
+  toggleTaskCheckboxInMarkdown(text || `# ${list}\n`, task, false).content;
 
 export const isMarkdown = (path: string) => /\.mdx?$/i.test(path);
 

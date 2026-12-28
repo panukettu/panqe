@@ -12,7 +12,10 @@ import {
   listTemplates,
   localTemplates,
   saveTemplate,
+  updateTemplateList,
 } from "../src/bun/task-templates";
+import { createSaver } from "../src/mainview/saver";
+import { addTemplateCheckbox, saveTemplateSources } from "../src/mainview/template-files";
 import { cloudFolders, cloudPath } from "../src/shared/cloud";
 import { initialContent } from "../src/shared/sketch-format";
 import { copiedText, uncheckMarkdown } from "../src/shared/task-templates";
@@ -30,6 +33,22 @@ test("only the main note's own title is renamed", () => {
   expect(copiedText("a.md", "# about a\n", "a", "b")).toBe("# about a\n");
   expect(copiedText("other.md", "# a\n", "a", "b")).toBe("# a\n");
 });
+
+const manualSaver = (write: Parameters<typeof createSaver>[0]["write"]) => {
+  const saver = createSaver({
+    write,
+    onDirty: () => {},
+    onError: (message) => {
+      throw new Error(message);
+    },
+  });
+  saver.configure({ autoSave: false, autoSaveDelay: 1 });
+  return saver;
+};
+
+const unexpected = () => {
+  throw new Error("wrong list writer");
+};
 
 describe("local templates", () => {
   let dir: string;
@@ -63,8 +82,10 @@ describe("local templates", () => {
     const made = await createFromTemplate(store(), "release", "work", "ship-2");
     expect(made).toMatchObject({
       relativePath: "tasks/work/ship-2/ship-2.md",
-      listMainContent: "# work\n\n- [x] ship\n- [ ] ship-2\n",
+      listMainPath: at("tasks/work/work.md"),
     });
+    await updateTemplateList(store(), "work", "ship-2", made.listMainPath);
+    expect(await read("tasks/work/work.md")).toBe("# work\n\n- [x] ship\n- [ ] ship-2\n");
     const copy = "tasks/work/ship-2";
     expect((await readdir(at(copy))).sort()).toEqual(
       ["docs", "icon.png", "map.sketch.svg", "run.sh", "ship-2.md"].sort(),
@@ -79,6 +100,83 @@ describe("local templates", () => {
     const task = (await listLocalTasks(dir, "/unused"))[0]!.tasks.find((t) => t.name === "ship-2");
     expect(task).toMatchObject({ done: false, mainFile: `${copy}/ship-2.md` });
     expect(task!.subtasks.map((sub) => sub.done)).toEqual([false, false]);
+  });
+
+  test("a list edited during copying keeps the edits and the checkbox through later saves", async () => {
+    await saveTemplate(store(), "work", "ship", "release");
+    const path = at("tasks/work/work.md");
+    const saver = manualSaver(async (file, content) => {
+      await Bun.write(file, content);
+    });
+    saver.show(path, await read("tasks/work/work.md"));
+    const copy = createFromTemplate(store(), "release", "work", "next");
+    saver.change(path, "# work\nnotes typed while copying\n");
+    const { listMainPath } = await copy;
+    let shown = "";
+    const replace = (text: string) => {
+      shown = text;
+      saver.change(path, text);
+    };
+    expect(
+      await addTemplateCheckbox(saver, listMainPath, "work", "next", replace, unexpected),
+    ).toBe(true);
+    expect(shown).toContain("notes typed while copying");
+    expect(shown).toContain("- [ ] next");
+    saver.change(path, shown + "more\n");
+    await saver.save(false);
+    expect(await read("tasks/work/work.md")).toBe(shown + "more\n");
+  });
+
+  test("a closed list picks up changes during the copy and refuses a different workspace", async () => {
+    await saveTemplate(store(), "work", "ship", "release");
+    const { listMainPath } = await createFromTemplate(store(), "release", "work", "next");
+    await Bun.write(listMainPath, "# work\nchanged elsewhere\n");
+    const saver = manualSaver(unexpected);
+    const update = () => updateTemplateList(store(), "work", "next", listMainPath);
+    await addTemplateCheckbox(saver, listMainPath, "work", "next", unexpected, update);
+    expect(await read("tasks/work/work.md")).toContain("changed elsewhere\n\n- [ ] next");
+    await expect(updateTemplateList(store(), "work", "other", "/other/work.md")).rejects.toThrow(
+      "workspace changed",
+    );
+  });
+
+  test("retitles and unchecks read-only Markdown without modifying the source", async () => {
+    const source = "tasks/work/ship/ship.md";
+    const original = await read(source);
+    await chmod(at(source), 0o444);
+    await saveTemplate(store(), "work", "ship", "release");
+    expect(await read("task-templates/release/release.md")).toBe(
+      "# release\n\n- [ ] build\n  - [ ] sign\n",
+    );
+    expect(await read(source)).toBe(original);
+    expect((await stat(at(source))).mode & 0o777).toBe(0o444);
+  });
+
+  test("deleting an open template cancels queued writes without dropping a sibling's edits", async () => {
+    await saveTemplate(store(), "work", "ship", "release");
+    await saveTemplate(store(), "work", "ship", "release-2");
+    const gate = Promise.withResolvers<void>();
+    const saver = manualSaver(async (path, text) => {
+      await gate.promise;
+      await Bun.write(path, text);
+    });
+    const kept = at("task-templates/release-2/release-2.md");
+    const deleted = at("task-templates/release/docs/more.md");
+    saver.show(kept, await Bun.file(kept).text());
+    saver.change(kept, "keep this edit");
+    const first = saver.save();
+    saver.show(deleted, await Bun.file(deleted).text());
+    saver.change(deleted, "do not recreate");
+    const queued = saver.save();
+    const prefix = await deleteTemplate(store(), "release");
+    expect(prefix).toBe(at("task-templates/release"));
+    saver.forget((path) => path === prefix || path.startsWith(`${prefix}/`));
+    expect(saver.dirtyPaths()).toEqual([kept]);
+    gate.resolve();
+    expect(await first).toBe(true);
+    expect(await queued).toBe(false);
+    expect(existsSync(prefix)).toBe(false);
+    expect(await Bun.file(kept).text()).toBe("keep this edit");
   });
 
   test("existing tasks and templates are never written over", async () => {
@@ -147,8 +245,10 @@ describe("cloud templates", () => {
           objects.delete(key);
       },
     };
+    const notices: string[] = [];
+    const cloud = createCloudFiles(drive, ({ path }) => notices.push(path));
     const store = cloudTemplates(
-      createCloudFiles(drive, () => {}),
+      cloud,
       location,
       (path) => {
         const parts = path.split("/");
@@ -157,7 +257,7 @@ describe("cloud templates", () => {
       },
       (_key, task) => task(),
     );
-    return { objects, store, fail: (id?: string) => (failing = id) };
+    return { objects, store, cloud, notices, fail: (id?: string) => (failing = id) };
   };
   const task = {
     "tasks/work/work.md": "# work\n\n- [x] ship\n",
@@ -165,6 +265,103 @@ describe("cloud templates", () => {
     "tasks/work/ship/run.ts": "run()",
     "tasks/work/ship/deep/a/b/c/d.md": "- [x] deep\n",
   };
+
+  test("saving template sources stops at an announced conflict and preserves the remote file", async () => {
+    const { cloud, objects, notices } = setup(task);
+    const { doc } = await cloud.open({
+      ...location,
+      workingDirectory: "notes/tasks/work/ship",
+      defaultFilename: "ship.md",
+    });
+    const saver = manualSaver(cloud.save);
+    saver.show(doc.path, doc.content);
+    saver.change(doc.path, "mine");
+    objects.set("notes/tasks/work/ship/ship.md", "theirs");
+    await cloud.check(doc.path);
+    expect(await saveTemplateSources(saver, "/cloud/r2/notes/tasks/work/ship")).toBe(false);
+    expect(saver.isDirty(doc.path)).toBe(true);
+    expect(objects.get("notes/tasks/work/ship/ship.md")).toBe("theirs");
+    expect(notices).toEqual([doc.path]);
+  });
+
+  test("an autosave in flight cannot overwrite the checkbox or subsequent typing", async () => {
+    const { cloud, store, objects } = setup(task);
+    await saveTemplate(store, "work", "ship", "release");
+    const { doc } = await cloud.open({
+      ...location,
+      workingDirectory: "notes/tasks/work",
+      defaultFilename: "work.md",
+    });
+    const gate = Promise.withResolvers<void>();
+    const saver = manualSaver(async (path, text, manual) => {
+      await gate.promise;
+      return cloud.save(path, text, manual);
+    });
+    saver.show(doc.path, doc.content);
+    const copy = createFromTemplate(store, "release", "work", "next");
+    let text = doc.content;
+    let version = 0;
+    const source = { text: () => text, version: () => version };
+    saver.track(doc.path, source);
+    const replace = (next: string) => {
+      text = next;
+      version++;
+      saver.change(doc.path, source);
+    };
+    replace(text + "first edit\n");
+    const saving = saver.save(false);
+    const { listMainPath } = await copy;
+    replace(text + "second edit\n");
+    const checkbox = addTemplateCheckbox(saver, listMainPath, "work", "next", replace, unexpected);
+    replace(text + "third edit\n");
+    const latest = saver.save(false);
+    gate.resolve();
+    expect(await Promise.all([saving, checkbox, latest])).toEqual([true, true, true]);
+    expect(text).toContain("- [ ] next");
+    expect(text).toContain("first edit\nsecond edit");
+    expect(text).toContain("third edit");
+    expect(objects.get("notes/tasks/work/work.md")).toBe(text);
+    expect(saver.isDirty(doc.path)).toBe(false);
+  });
+
+  test("a cloud copy does not rebase edits made while copying, even after switching away", async () => {
+    const { cloud, store, objects, notices } = setup(task);
+    await saveTemplate(store, "work", "ship", "release");
+    const { doc } = await cloud.open({
+      ...location,
+      workingDirectory: "notes/tasks/work",
+      defaultFilename: "work.md",
+    });
+    const saver = manualSaver(cloud.save);
+    saver.show(doc.path, doc.content);
+    const copy = createFromTemplate(store, "release", "work", "next");
+    saver.change(doc.path, "# work\nmy edit\n");
+    objects.set("notes/tasks/work/work.md", "# work\ntheir edit\n");
+    saver.show("/other/scratch.md", "unrelated");
+    const { listMainPath } = await copy;
+    expect(
+      await addTemplateCheckbox(saver, listMainPath, "work", "next", unexpected, unexpected),
+    ).toBe(false);
+    expect(await saver.savePath(doc.path, false)).toBe(false);
+    expect(notices).toEqual([doc.path]);
+    expect(objects.get("notes/tasks/work/work.md")).toBe("# work\ntheir edit\n");
+    expect(saver.isSaved(doc.path, doc.content)).toBe(true);
+    expect(saver.dirtyPaths()).toEqual([doc.path]);
+    const pending = saver.show(doc.path, doc.content);
+    expect(pending).toContain("my edit");
+    expect(pending).toContain("- [ ] next");
+  });
+
+  test("deletion evicts nested template files and leaves similarly named files open", async () => {
+    const { cloud, store } = setup(task);
+    await saveTemplate(store, "work", "ship", "release");
+    await saveTemplate(store, "work", "ship", "release-2");
+    const deleted = store.path("task-templates/release/deep/a/b/c/d.md");
+    const kept = store.path("task-templates/release-2/deep/a/b/c/d.md");
+    expect(await deleteTemplate(store, "release")).toBe("/cloud/r2/notes/task-templates/release");
+    await expect(cloud.save(deleted, "gone", false)).rejects.toThrow("Not an open cloud file");
+    expect(await cloud.save(kept, "still here", false)).toBe(true);
+  });
 
   test("round trip, without writing over an existing name in any case", async () => {
     const { objects, store } = setup(task);
@@ -177,6 +374,7 @@ describe("cloud templates", () => {
     });
     expect(objects.get("notes/tasks/work/next/next.md")).toBe("# next\n- [ ] build\n");
     expect(objects.get("notes/tasks/work/next/deep/a/b/c/d.md")).toBe("- [ ] deep\n");
+    await updateTemplateList(store, "work", "next", made.listMainPath);
     expect(objects.get("notes/tasks/work/work.md")).toBe("# work\n\n- [x] ship\n- [ ] next\n");
     const before = new Map(objects);
     await expect(createFromTemplate(store, "release", "work", "SHIP")).rejects.toThrow("exists");

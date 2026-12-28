@@ -105,6 +105,7 @@ import { HttpPlayground, type HttpEntry } from "./http";
 import { finishSketchInput, Sketch } from "./sketch";
 import { isSketch, readSketch, type SketchDocument } from "../shared/sketch-format";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
+import { addTemplateCheckbox, saveTemplateSources } from "./template-files";
 import { TemplatePalette, type TemplateRequest } from "./task-templates";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
@@ -413,6 +414,7 @@ function App() {
   const paletteFilesSeqRef = useRef(0);
   const toggleSeqRef = useRef(new Map<string, number>());
   const [taskLoading, setTaskLoading] = useState(false);
+  const templateListWrites = useRef(new Set<Promise<void>>());
   const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
   const [taskTemplates, setTaskTemplates] = useState<string[]>();
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(false);
@@ -1016,6 +1018,12 @@ function App() {
     dismissPalette();
   };
 
+  const prepareOpen = async () => {
+    await saver.autoSaveNow();
+    // A closed list must finish its checkbox write before it can become an editor buffer.
+    await Promise.allSettled(templateListWrites.current);
+  };
+
   /** Open a workspace's file, settings.json, keybindings.json, or snips.json; a failed switch stays put. */
   const switchTo = (
     next: DocKind,
@@ -1037,7 +1045,7 @@ function App() {
       try {
         // Autosave on: land pending edits (and so settings changes) first.
         // Autosave off: nothing is written; unsaved edits stay in the editor.
-        await saver.autoSaveNow();
+        await prepareOpen();
         if (next === "snips") {
           const source = snipsSource ?? "local";
           const keep =
@@ -1134,7 +1142,7 @@ function App() {
         finishSketchInput();
         switching.current = true;
         try {
-          await saver.autoSaveNow();
+          await prepareOpen();
           const opened = await withCloudOp(true, () =>
             rpc.request.open({ kind: "cloud", provider: "gdrive" }),
           );
@@ -1484,7 +1492,7 @@ function App() {
     blockResults.forget(match);
   };
 
-  /** The `panqe` command removed or created files: drop removed buffers and reload the lists. */
+  /** Drop removed buffers, apply external edits and reload the workspace lists. */
   const applyWorkspaceChange = (change: WorkspaceChange) => {
     const removed = (p: string) =>
       change.removed.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
@@ -1494,6 +1502,8 @@ function App() {
     if (change.removed.length) {
       saver.forget(removed);
       forgetEditorFiles(removed);
+      const previous = lastPath.current[change.kind];
+      if (previous && removed(previous)) delete lastPath.current[change.kind];
       for (const p of lastSavedRef.current.keys()) if (removed(p)) lastSavedRef.current.delete(p);
       for (const p of lastFenceIndexRef.current.keys()) {
         if (removed(p)) lastFenceIndexRef.current.delete(p);
@@ -1927,10 +1937,8 @@ function App() {
     try {
       // The template is copied from the saved files, so save this task's edits first.
       finishSketchInput();
-      for (const path of saver.dirtyPaths()) {
-        if (!folder || !path.startsWith(`${folder}/`)) continue;
-        if (await saver.savePath(path, true)) continue;
-        setError(`save ${fileName(path)} before saving this task as a template.`);
+      if (!folder || !(await saveTemplateSources(saver, folder))) {
+        setError((notice) => notice ?? "Save the task files before saving this template.");
         return;
       }
       const { files } = await withCloudOp(target === "cloud", () =>
@@ -1961,27 +1969,62 @@ function App() {
     if (closingRef.current) return;
     const target = workspaceRef.current;
     const provider = activeTaskProvider();
+    const root = workspaceRootRef.current;
+    // Every navigation replaces this promise, even a round trip back to the same workspace.
+    const origin = switching.current ? undefined : switchPending.current;
+    const sameWorkspace = () =>
+      target === workspaceRef.current &&
+      provider === activeTaskProvider() &&
+      root === workspaceRootRef.current;
+    const params = { kind: target, ...(provider && { provider }), listName: list.name, taskName };
     try {
       if (!(await flushListMainIfDirty(list.name))) return;
-      const { relativePath, listMainPath, listMainContent, warning } = await withCloudOp(
-        target === "cloud",
-        () =>
-          rpc.request.createTaskFromTemplate(
-            {
-              kind: target,
-              ...(provider && { provider }),
-              templateName,
-              listName: list.name,
-              taskName,
-            },
-            { maxRequestTime: Infinity },
-          ),
+      const { relativePath, listMainPath } = await withCloudOp(target === "cloud", () =>
+        rpc.request.createTaskFromTemplate(
+          { ...params, templateName },
+          { maxRequestTime: Infinity },
+        ),
       );
-      syncListMainBuffer(listMainPath, listMainContent);
+      // Let any pending open register its buffer before choosing who edits the list.
+      while (switching.current) await switchPending.current;
+      let saved = false;
+      try {
+        saved = await addTemplateCheckbox(
+          saver,
+          listMainPath,
+          list.name,
+          taskName,
+          (content) => editor.current!.replace(content),
+          () => {
+            const write = withCloudOp(target === "cloud", () =>
+              rpc.request.updateTemplateList(
+                { ...params, listMainPath },
+                { maxRequestTime: Infinity },
+              ),
+            );
+            templateListWrites.current.add(write);
+            return write.finally(() => templateListWrites.current.delete(write));
+          },
+        );
+      } catch (err) {
+        setError(
+          `created "${taskName}", but couldn't add it to ${list.name}.md: ${errorMessage(err)}`,
+        );
+      }
+      if (!sameWorkspace()) return;
+      if (!saved)
+        setError((notice) => notice ?? `Created "${taskName}", but ${list.name}.md is unsaved.`);
       await refreshTasks(target, provider);
+      if (
+        !saved ||
+        !sameWorkspace() ||
+        origin !== switchPending.current ||
+        saver.isDirty(listMainPath) ||
+        listMainPath !== fullPathForRel(taskListMainRelPath(list.name))
+      )
+        return;
       await switchTo(target, undefined, provider, relativePath);
-      if (warning) setError(warning);
-      else flash(`created task "${taskName}" from "${templateName}"`);
+      flash(`created task "${taskName}" from "${templateName}"`);
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -1991,14 +2034,21 @@ function App() {
   const handleDeleteTemplate = async (templateName: string) => {
     const target = workspaceRef.current;
     const provider = activeTaskProvider();
+    const root = workspaceRootRef.current ?? "";
     try {
-      const { deleted } = await withCloudOp(target === "cloud", () =>
+      const result = await withCloudOp(target === "cloud", () =>
         rpc.request.deleteTaskTemplate(
           { kind: target, ...(provider && { provider }), templateName },
           { maxRequestTime: Infinity },
         ),
       );
-      if (!deleted) return;
+      if (!result.deleted) return;
+      applyWorkspaceChange({
+        kind: target,
+        provider,
+        root,
+        removed: [result.path],
+      });
       flash(`deleted template "${templateName}"`);
       await loadTemplates();
     } catch (err) {

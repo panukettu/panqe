@@ -1,8 +1,14 @@
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { cloudLabel } from "../shared/cloud";
+import { cloudLabel, cloudPath } from "../shared/cloud";
 import { initialContent } from "../shared/sketch-format";
-import { copiedPaths, copiedText, isMarkdown, TEMPLATES_DIR } from "../shared/task-templates";
+import {
+  copiedPaths,
+  copiedText,
+  isMarkdown,
+  templateListText,
+  TEMPLATES_DIR,
+} from "../shared/task-templates";
 import {
   isValidTaskSegment,
   naturalCompare,
@@ -10,16 +16,14 @@ import {
   taskListMainRelPath,
   taskMainRelPath,
   TASKS_DIR,
-  toggleTaskCheckboxInMarkdown,
 } from "../shared/tasks";
 import type { CloudLocation, DirEntry } from "../shared/types";
 import type { createCloudFiles } from "./cloud";
 import { listLocalDir, localRelativePath, serializePath } from "./store";
 
-type Edited = { path: string; content: string };
-
 /** The workspace calls templates need, on disk or in the cloud. Paths are workspace-relative. */
 export type TemplateStore = {
+  path: (relativePath: string) => string;
   /** Files and folders directly inside a folder; empty when it's missing. */
   list: (relDir: string) => Promise<DirEntry[]>;
   /** Copy `files` into the new folder `to`, all or nothing. Throws when `to` exists. */
@@ -29,7 +33,7 @@ export type TemplateStore = {
     files: ReadonlyMap<string, string>,
     edit: (file: string, text: string) => string,
   ) => Promise<void>;
-  edit: (relPath: string, change: (text: string) => string) => Promise<Edited>;
+  edit: (relPath: string, change: (text: string) => string) => Promise<void>;
   remove: (relDir: string) => Promise<void>;
 };
 
@@ -38,6 +42,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export const localTemplates = (workingDirectory: string, home: string): TemplateStore => {
   const full = (relPath: string) => localRelativePath(workingDirectory, home, relPath);
   return {
+    path: full,
     list: async (relDir) => {
       try {
         // Leave out symlinks: a copy would read whatever they point to.
@@ -67,13 +72,18 @@ export const localTemplates = (workingDirectory: string, home: string): Template
           const source = join(full(from), file);
           const copy = join(target, renamed);
           await mkdir(dirname(copy), { recursive: true });
-          // Copies bytes and mode, so images survive and scripts stay executable.
+          if (isMarkdown(file)) {
+            const text = await readFile(source, "utf8");
+            const edited = edit(file, text);
+            // Create the edited note directly. copyFile would inherit a read-only source mode.
+            if (edited !== text && !text.includes("\uFFFD")) {
+              const mode = ((await stat(source)).mode & 0o777) | 0o200;
+              await writeFile(copy, edited, { flag: "wx", mode });
+              continue;
+            }
+          }
+          // Preserve bytes and mode for scripts, images and non-UTF-8 notes.
           await copyFile(source, copy);
-          if (!isMarkdown(file)) continue;
-          const text = await readFile(source, "utf8");
-          const edited = edit(file, text);
-          // Rewriting a note that isn't UTF-8 would damage it.
-          if (edited !== text && !text.includes("\uFFFD")) await writeFile(copy, edited);
         }
       } catch (error) {
         await rm(target, { recursive: true, force: true });
@@ -89,7 +99,6 @@ export const localTemplates = (workingDirectory: string, home: string): Template
         });
         const content = change(text);
         if (content !== text) await writeFile(path, content);
-        return { path, content };
       });
     },
     remove: (relDir) => rm(full(relDir), { recursive: true }),
@@ -121,6 +130,7 @@ export const cloudTemplates = (
   };
 
   return {
+    path: (relPath) => cloudPath(locate(relPath)),
     list,
     copy: async (from, to, files, edit) => {
       const slash = to.lastIndexOf("/");
@@ -162,9 +172,8 @@ export const cloudTemplates = (
       serialize(`${provider}:${workingDirectory}:${relPath}`, async () => {
         const { doc } = await store.open(locate(relPath));
         const content = change(doc.content);
-        if (content !== doc.content && !(await store.save(doc.path, content, true)))
+        if (content !== doc.content && !(await store.save(doc.path, content, false)))
           throw new Error(`${relPath} changed in ${label}.`);
-        return { path: doc.path, content };
       }),
     remove: (relDir) => store.deletePath(workingDirectory, relDir, true),
   };
@@ -225,7 +234,7 @@ export const saveTemplate = async (
   return { files: files.length };
 };
 
-/** Copy a template to a new task and add its unchecked box to `<list>.md`. */
+/** Copy first. Only the editor knows whether the list has a live buffer when this finishes. */
 export const createFromTemplate = async (
   store: TemplateStore,
   templateName: string,
@@ -246,18 +255,25 @@ export const createFromTemplate = async (
   const shown = files.filter((file) => !file.includes("/")).map((file) => `${dir}/${task}/${file}`);
   const relativePath =
     sortScopedFiles(shown, taskMainRelPath(list, task))[0] ?? `${dir}/${task}/${files[0]}`;
-  try {
-    // A deleted task can leave its checked box behind: this one starts unchecked.
-    const { path, content } = await store.edit(
-      taskListMainRelPath(list),
-      (text) => toggleTaskCheckboxInMarkdown(text || `# ${list}\n`, task, false).content,
-    );
-    return { relativePath, listMainPath: path, listMainContent: content };
-  } catch (error) {
-    const warning = `created "${task}", but couldn't add it to ${list}.md: ${message(error)}`;
-    return { relativePath, warning };
-  }
+  return { relativePath, listMainPath: store.path(taskListMainRelPath(list)) };
 };
 
-export const deleteTemplate = async (store: TemplateStore, templateName: string) =>
-  store.remove(`${TEMPLATES_DIR}/${segment(templateName, "Template name")}`);
+/** Only for a closed list. Keep the write in the workspace where the copy completed. */
+export const updateTemplateList = async (
+  store: TemplateStore,
+  listName: string,
+  taskName: string,
+  listMainPath: string,
+) => {
+  const list = segment(listName, "Task list name");
+  const task = segment(taskName, "Task name");
+  const relPath = taskListMainRelPath(list);
+  if (store.path(relPath) !== listMainPath) throw new Error("The workspace changed.");
+  await store.edit(relPath, (text) => templateListText(text, list, task));
+};
+
+export const deleteTemplate = async (store: TemplateStore, templateName: string) => {
+  const dir = `${TEMPLATES_DIR}/${segment(templateName, "Template name")}`;
+  await store.remove(dir);
+  return store.path(dir);
+};

@@ -143,20 +143,25 @@ function route(start: Point, end: Point, arrow: Stroke, { from, to }: Link): Str
   const a = source?.center ?? start;
   const b = target?.center ?? end;
   const length = distance(a, b);
-  const trim = (gap: boolean) => [
-    source ? exit(source, b) + (gap ? ((from?.width ?? 0) + width) / 2 + 2 : 0) : 0,
-    target ? exit(target, a) + (gap ? ((to?.width ?? 0) + width) / 2 + 2 : 0) : 0,
-  ];
-  // Leave a small gap at each outline. Touching or overlapping shapes join at their centers.
-  const [first, last] = [trim(true), trim(false), [0, 0]].find(([x, y]) => x + y < length) ?? [
-    0, 0,
-  ];
+  const first = source ? exit(source, b) : 0;
+  const last = target ? exit(target, a) : 0;
+  const span = length - first - last;
+  const gap = (shape?: Stroke) => (shape ? ((shape.width ?? 0) + width) / 2 + 2 : 0);
+  const startGap = gap(from);
+  const endGap = gap(to);
+  // Reserve two thirds of short spans for the arrow, sharing the rest between attached ends.
+  const scale = Math.min(1, span / (3 * (startGap + endGap)));
+  // Touching or overlapping shapes join at their centers.
+  const inset = (edge: number, padding: number) => (span > 0 ? edge + padding * scale : 0);
   const at = (t: number) => {
     const p = length ? along(a, b, t / length) : a;
     return { x: Math.round(p.x), y: Math.round(p.y) };
   };
   const { offset: _, ...rest } = arrow;
-  return { ...rest, d: arrowPath(at(first), at(length - last), width) };
+  return {
+    ...rest,
+    d: arrowPath(at(inset(first, startGap)), at(length - inset(last, endGap)), width),
+  };
 }
 
 /** An arrow from `start` to `end`, drawn between the outlines of the shapes it links. */

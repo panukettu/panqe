@@ -45,6 +45,32 @@ test("an arrow between shapes stops at their outlines and follows either one", (
   expect(reconnect(below)[2]).toBe(below[2]);
 });
 
+test("narrow gaps leave room for the arrow and moving back restores the original route", () => {
+  const marks = draw([box(0, 0), box(113, 0)], { x: 50, y: 50 }, { x: 163, y: 50 });
+  const [start, , end] = ends(marks[2]);
+  expect(start).toBeGreaterThan(100);
+  expect(end).toBeLessThan(113);
+  expect(end - start).toBeGreaterThanOrEqual(8);
+  const apart = move(marks, 1, { x: 100, y: 0 });
+  expect(ends(apart[2])).toEqual([106, 50, 207, 50]);
+  expect(move(apart, 1, { x: 0, y: 0 })[2]).toEqual(marks[2]);
+  expect(reconnect(marks.slice(0, 2))).toEqual([box(0, 0), box(113, 0)]);
+});
+
+test("a short single attachment keeps the free end fixed in either direction", () => {
+  const center = { x: 50, y: 50 };
+  const free = { x: 107, y: 50 };
+  for (const forward of [true, false]) {
+    const marks = draw([box(0, 0)], forward ? center : free, forward ? free : center);
+    const [start, , end] = ends(marks[1]);
+    expect(forward ? end : start).toBe(free.x);
+    expect(Math.abs(end - start)).toBeGreaterThanOrEqual(5);
+    const apart = move(marks, 0, { x: -100, y: 0 });
+    expect(ends(apart[1])).toEqual(forward ? [6, 50, 107, 50] : [107, 50, 6, 50]);
+    expect(move(apart, 0, { x: 0, y: 0 })[1]).toEqual(marks[1]);
+  }
+});
+
 test("ellipses, triangles and diamonds attach at their outlines", () => {
   const ellipse = { ...ink, d: ellipsePath({ x: 0, y: 0 }, { x: 100, y: 60 }) };
   const diamond = { ...ink, d: "M350 0 L400 30 L350 60 L300 30 Z" };

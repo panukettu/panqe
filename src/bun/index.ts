@@ -126,6 +126,7 @@ import {
   listTemplates,
   localTemplates,
   saveTemplate,
+  updateTemplateList,
   type TemplateStore,
 } from "./task-templates";
 import { watchTasks } from "./task-watch";
@@ -1137,10 +1138,17 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         withTemplates(kind, provider, (store) =>
           createFromTemplate(store, templateName, listName, taskName),
         ),
+      updateTemplateList: ({ kind, provider, listName, taskName, listMainPath }) =>
+        withTemplates(kind, provider, (store) =>
+          updateTemplateList(store, listName, taskName, listMainPath),
+        ),
       deleteTaskTemplate: async ({ kind, provider, templateName }) => {
         if (!(await dialogs.confirmDelete(`template "${templateName}"`))) return { deleted: false };
-        await withTemplates(kind, provider, (store) => deleteTemplate(store, templateName));
-        return { deleted: true };
+        const path = await withTemplates(kind, provider, (store) =>
+          deleteTemplate(store, templateName),
+        );
+        purgePathPrefix(path, kind);
+        return { deleted: true, path };
       },
       createTaskFile: async ({ kind, provider, listName, taskName, filename }) => {
         const cleanList = listName.trim();

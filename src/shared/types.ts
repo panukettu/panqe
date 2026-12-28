@@ -486,7 +486,7 @@ export type AppRPC = {
         };
         response: { files: number };
       };
-      /** Copy a template to a new task. `warning`: the task exists but `<list>.md` wasn't updated. */
+      /** Copy a template to a new task. The editor updates the list after the copy. */
       createTaskFromTemplate: {
         params: {
           kind: Workspace;
@@ -495,17 +495,23 @@ export type AppRPC = {
           listName: string;
           taskName: string;
         };
-        response: {
-          relativePath: string;
-          listMainPath?: string;
-          listMainContent?: string;
-          warning?: string;
+        response: { relativePath: string; listMainPath: string };
+      };
+      /** Add the checkbox on disk only when the editor has no buffer for this list. */
+      updateTemplateList: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          listName: string;
+          taskName: string;
+          listMainPath: string;
         };
+        response: void;
       };
       /** Delete a task template (with native confirmation). */
       deleteTaskTemplate: {
         params: { kind: Workspace; provider?: CloudProvider; templateName: string };
-        response: { deleted: boolean };
+        response: { deleted: false } | { deleted: true; path: string };
       };
       /** Create a sibling file inside a task list or task folder. */
       createTaskFile: {

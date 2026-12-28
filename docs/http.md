@@ -1,0 +1,66 @@
+# HTTP playground
+
+Choose **http: open scratch.http** in the command palette (Cmd+Shift+P), or create or open any `.http` file. Each file holds one request. Edits use Panqe's normal editor, autosave, Cmd+S and workspace sync. Use **source** to edit the file as text.
+
+**Send**, **http: send request** and **Opt+R** send the current edits, including unsaved changes. Opt+R follows the `run.code` binding in keybindings.json. Opening, editing, saving, importing cURL and browsing history never send a request.
+
+## Example
+
+With a local API listening on port 3000, paste this into **source** and adjust the path and expected status to match your API.
+
+```http
+# @use local
+# @env local
+# @var base=http://127.0.0.1:3000
+# @var name=Ada
+# @env test
+# @var base=http://127.0.0.1:4000
+# @var name=Sam
+# @param verbose=true
+# @assert status = 201
+# @assert headers.content-type contains json
+# @assert body.name = {{name}}
+POST {{base}}/users
+Content-Type: application/json
+
+{"name":"{{name}}"}
+```
+
+- **variables** adds or removes named environments. Select one in **Environment** and enter one `name=value` per line. The selected name and all environments are saved. The default environment is `default`.
+- **params** appends URL-encoded `name=value` pairs, one per line. Repeated keys are allowed. A query already in the URL stays there.
+- **headers** accepts one `Name: value` per line. Bun manages Host, Content-Length and Transfer-Encoding.
+- **body** is text. Set Content-Type in headers for JSON or other formats. GET and HEAD must have an empty body.
+- **assertions** takes one rule per line. Compare `status`, `headers.<name>`, `body` or a path like `body.items.0.id` with `=` or `contains`. Comparisons use text. A missing path fails. See **checks** for each result.
+
+Panqe replaces `{{name}}` once in the URL, parameter names and values, header values, body and expected values. In the URL and body, substitution is literal. Supply any required escaping yourself. Missing values and malformed rules stop the request before it is sent.
+
+## Authentication and cURL
+
+Use **auth** for a bearer token, Basic `username:password` or an X-API-Key value. Resolve the URL first. Panqe saves the mode as `# @auth bearer`, `# @auth basic` or `# @auth api-key`. The masked credential lives in memory for the open file, environment and destination origin. Clear it by emptying the field or switching files. Check the destination before sending.
+
+**All other request fields are plain text and can sync**, including variables, URLs, custom headers and bodies. Avoid putting secrets there. A server may also echo sensitive data in its response.
+
+Paste a single command into **cURL**, review the URL, headers and body for secrets, then choose **Replace from cURL**. This replaces the whole document, including its environments and assertions. Panqe parses literal quoted arguments and line continuations without running a shell. It accepts common options including `-X`, `-H`, `-u`, `--url`, `-d`, `--data-raw`, `--data-binary` and `--json`. File uploads, shell expansion and arbitrary flags are unsupported. Recognized bearer, Basic and X-API-Key values go to the private field. Cookie headers are rejected.
+
+**Copy as cURL** resolves saved variables, substitutes placeholders for private auth and masks common sensitive headers. Requests that require previous response data must have those references removed or replaced before export.
+
+## Responses and chaining
+
+The response shows status, elapsed milliseconds, byte count, formatted JSON or UTF-8 text, headers and checks. Redirects appear as responses. Panqe sends no automatic follow-up. Requests time out after eight seconds and responses over 1 MiB are rejected.
+
+The window keeps the latest 12 responses across files in memory. **Response history** shows entries for the current file and environment. **Clear history** removes those entries. Closing the window's session discards the history. Responses never become part of the synced file.
+
+For a second request, use **Chain from** to choose a response in the same workspace and environment. The default is the latest response for this file. For example, after creating a user, send `GET {{base}}/users/{{previous.body.id}}`. You can also use `{{previous.headers.etag}}` or `{{previous.status}}`. Only the reference text is saved. Selecting a history entry for viewing leaves the chain selection unchanged.
+
+## Bun scripting
+
+`src/bun/http.ts` exports `executeHttp(source: string)`. Pass the saved file text. It uses Bun's fetch and needs no running app.
+
+```ts
+import { executeHttp } from "./src/bun/http";
+
+const response = await executeHttp(await Bun.file("users.http").text());
+console.log(response.status, response.headers["content-type"], response.body);
+```
+
+The promise resolves with `body` (parsed JSON or text), `status`, `statusText`, lowercase `headers`, `elapsedMs`, `bytes` and `assertions` (each with `rule` and `passed`). HTTP errors and failed checks return results. Invalid input, unavailable private credentials or previous responses, transport failures and size limits reject the promise. The standalone call has no access to the playground's in-memory state.

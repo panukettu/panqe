@@ -96,6 +96,8 @@ import {
   type TaskExpansion,
   type TaskRow,
 } from "./task-navigation";
+import { isHttp } from "../shared/http";
+import { HttpPlayground, type HttpEntry } from "./http";
 import { finishSketchInput, Sketch } from "./sketch";
 import { isSketch, readSketch, type SketchDocument } from "../shared/sketch-format";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
@@ -119,7 +121,7 @@ const applyAppearance = (settings: Settings) => {
 
 const isConfigKind = isConfigDocKind;
 
-function availableWhileDrawing({ id }: PaletteCommand) {
+function availableWithHiddenEditor({ id }: PaletteCommand) {
   if (id === "run:format") return false;
   if (id.startsWith("cm:")) return id === "cm:undo" || id === "cm:redo";
   return !id.startsWith("edit:") && !id.startsWith("editor:");
@@ -412,6 +414,9 @@ function App() {
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(false);
   const taskSidebarOpenRef = useRef(false);
   taskSidebarOpenRef.current = taskSidebarOpen;
+  const [httpSource, setHttpSource] = useState<string>();
+  const [httpHistory, setHttpHistory] = useState<HttpEntry[]>([]);
+  const httpSend = useRef<HTMLButtonElement>(null);
   const [sketchSource, setSketch] = useState<SketchDocument | EditorText>();
   const sketch = useMemo(() => {
     if (!sketchSource || "layers" in sketchSource) return sketchSource;
@@ -824,6 +829,7 @@ function App() {
             if (changedPath === shownPath.current && /\.(json|csv)$/i.test(changedPath)) {
               setTableSource((old) => (old === undefined ? undefined : src.text()));
             }
+            if (changedPath === shownPath.current && isHttp(changedPath)) setHttpSource(src.text());
             if (changedPath === shownPath.current && isSketch(changedPath)) setSketch(next);
             // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` or `<task>.md` directly.
             const ctx = parseTaskContext(changedPath, workspaceRootRef.current);
@@ -855,6 +861,7 @@ function App() {
       void editor.current.setOptions(effectiveOptions(latest.editor));
     }
     saver.track(doc.path, editor.current.source());
+    setHttpSource(isHttp(doc.path) ? editor.current.text() : undefined);
     setSketch(isSketch(doc.path) ? readSketch(content) : undefined);
     if (previewOpenRef.current) setPreviewDocument((n) => n + 1);
     if (doc.kind === "local" || doc.kind === "cloud") {
@@ -1122,6 +1129,7 @@ function App() {
       if (closingRef.current || shownPath.current !== oldPath) return;
       setTableSource(undefined);
       editor.current.rename(oldPath, doc.path);
+      setHttpSource(isHttp(doc.path) ? editor.current.text() : undefined);
       setSketch(isSketch(doc.path) ? readSketch(editor.current.text()) : undefined);
       saver.rename(oldPath, doc.path, doc.content);
       const prevSaved = lastSavedRef.current.get(oldPath);
@@ -2463,6 +2471,16 @@ function App() {
       setError(`${fileName(path)} doesn't run: only .${RUNNABLE_EXTENSIONS.join(", .")} files do.`);
       return;
     }
+    if (isHttp(path)) {
+      if (
+        !switching.current &&
+        !hidingRef.current &&
+        paletteModeRef.current === null &&
+        !themeOpenRef.current
+      )
+        httpSend.current?.click();
+      return;
+    }
     const text = editor.current.text();
     const target = resolveRunnableTarget(path, text, editor.current.cursorOffset());
     if (target) {
@@ -3268,7 +3286,10 @@ function App() {
       }
       // Before the editor sees it: Cmd+Enter or Opt+R would otherwise insert characters.
       if (matchesKeybinding(kb["run.allBlocks"], e)) return hit(() => runAllBlocksShown());
-      if (matchesKeybinding(kb["run.code"], e)) return hit(() => runShown());
+      if (matchesKeybinding(kb["run.code"], e))
+        return hit(() => {
+          if (!e.repeat || !isHttp(shownPath.current)) runShown();
+        });
     };
     const autoSave = () => void saver.autoSaveNow();
     const onFocus = () => {
@@ -3280,7 +3301,7 @@ function App() {
         !active ||
         active === document.body ||
         !active.closest(
-          ".editor, .sketch, .palette, .prompt-form, .data-grid, .cm-panels, .output, .preview, .config-bar, .task-sidebar",
+          ".editor, .sketch, .http-playground, .palette, .prompt-form, .data-grid, .cm-panels, .output, .preview, .config-bar, .task-sidebar",
         )
       ) {
         editor.current?.focus();
@@ -3636,9 +3657,18 @@ function App() {
             },
           },
           {
+            id: "http:open",
+            label: "http: open scratch.http",
+            keywords: "playground request rest curl",
+            run: () => {
+              closePalette();
+              openWorkspaceFile("scratch.http");
+            },
+          },
+          {
             id: "run:code",
-            label: "run: code",
-            keywords: "execute bun script test",
+            label: isHttp(shownFilePath) ? "http: send request" : "run: code",
+            keywords: isHttp(shownFilePath) ? "run http request send" : "execute bun script test",
             shortcut: kbBadge("run.code"),
             run: () => {
               closePalette();
@@ -4535,7 +4565,27 @@ function App() {
           }}
         />
       )}
-      <div ref={editorEl} className="editor" hidden={!!sketch || tableSource !== undefined} />
+      <div
+        ref={editorEl}
+        className="editor"
+        hidden={!!sketch || tableSource !== undefined || httpSource !== undefined}
+      />
+      {httpSource !== undefined && shownFilePath && isHttp(shownFilePath) && (
+        <HttpPlayground
+          key={shownFilePath}
+          path={shownFilePath}
+          workspace={workspaceCacheKey(workspace, cloudProvider, workspaceRoot)}
+          source={httpSource}
+          shortcut={kbBadge("run.code")}
+          sendRef={httpSend}
+          history={httpHistory}
+          setHistory={setHttpHistory}
+          change={(source) => {
+            if (shownFilePath === shownPath.current && !closingRef.current && !hidingRef.current)
+              editor.current?.replace(source);
+          }}
+        />
+      )}
       {sketch && (
         <Sketch
           key={shownFilePath}
@@ -4780,8 +4830,8 @@ function App() {
           activeWorkspaceFile={activeWorkspaceFile}
           dirtyNames={dirtyNames}
           commands={
-            sketch || tableSource !== undefined
-              ? paletteCommands.filter(availableWhileDrawing)
+            sketch || tableSource !== undefined || httpSource !== undefined
+              ? paletteCommands.filter(availableWithHiddenEditor)
               : paletteCommands
           }
           symbols={symbols}

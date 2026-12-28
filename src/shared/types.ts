@@ -1,4 +1,5 @@
 import type { RPCSchema } from "electrobun";
+import type { HttpContext, HttpResponse } from "./http";
 import type { APP_ICONS } from "./app-icons";
 import type { Keybindings, KeybindingsState } from "./keybindings";
 import type { FormatterLanguage } from "./languages";
@@ -552,6 +553,10 @@ export type AppRPC = {
       loadPastedImage: {
         params: { path: string; name: string };
         response: string;
+      };
+      sendHttp: {
+        params: { path: string; source: string; context: HttpContext };
+        response: HttpResponse;
       };
       /** Format `content` using Bun's built-in formatter (`bun fmt`). */
       format: {

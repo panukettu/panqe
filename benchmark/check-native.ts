@@ -11,6 +11,7 @@ import { cls, sel, send } from "../src/bun/objc";
 import { THEME_IDS } from "../src/shared/themes";
 import type { CloseChoice } from "../src/shared/types";
 import { checkConnectors } from "../test/sketch-connector-flow";
+import { checkHttpPlayground } from "../test/http-playground";
 import { checkSketchPanels } from "../test/sketch-panels";
 import { checkTemplates } from "../test/task-template-flow";
 
@@ -191,6 +192,8 @@ try {
   await waitUntil(() => readFileSync(join(cwd, "prompt.md"), "utf8") === linked);
   assert.ok(existsSync(join(cwd, linked.split("](")[1]!.slice(0, -1))));
   checks.push("Table edits, reusable prompts and pasted Markdown image previews");
+  await checkHttpPlayground(cwd, open, evaluate, waitUntil);
+  checks.push("HTTP sends only on demand and keeps credentials and responses out of saved files");
   const external = join(cwd, "package.json");
   await writeFile(external, "{}");
   await open("./package.json");

@@ -1,0 +1,125 @@
+.http-playground {
+  position: absolute;
+  inset: var(--header-h, 0px) 0 var(--output-h, 0px) var(--sidebar-w, 0px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 14px 14px 42px;
+  color: var(--muted);
+}
+
+.http-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.http-origin {
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+.http-target {
+  flex-wrap: nowrap;
+}
+.http-row label {
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.http-playground :is(input, select, textarea, button) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  font: inherit;
+  padding: 5px 8px;
+  border-radius: 5px;
+}
+.http-playground :is(input, textarea) {
+  flex: 1;
+  background: var(--bg);
+}
+.http-playground :is(select, button) {
+  cursor: pointer;
+}
+.http-playground button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.http-playground button:hover:not(:disabled),
+.http-playground button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.http-playground :focus-visible {
+  outline: 2px solid var(--focus);
+}
+.http-playground .http-send {
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.http-playground .http-send:hover:not(:disabled) {
+  color: var(--bg);
+  filter: brightness(1.1);
+}
+.http-target select {
+  font-weight: 600;
+  color: var(--accent);
+}
+.http-target input {
+  flex-basis: 60px;
+}
+.http-tabs button {
+  background: transparent;
+  border-color: transparent;
+  padding: 3px 6px;
+}
+.http-request,
+.http-response {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 0 auto;
+}
+.http-request {
+  flex-basis: 24%;
+}
+.http-response,
+.http-empty {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.http-response {
+  flex-basis: 34%;
+}
+.http-playground textarea,
+.http-response pre,
+.http-checks {
+  overflow: auto;
+  resize: none;
+  min-height: 84px;
+  flex: 1 0 0;
+  line-height: 1.55;
+}
+.http-response pre {
+  font: inherit;
+  background: var(--panel);
+  color: var(--fg);
+  margin: 0;
+  padding: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.http-playground .http-error {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+.http-success {
+  color: var(--success);
+}

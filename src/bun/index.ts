@@ -59,6 +59,8 @@ import type {
   Workspace,
 } from "../shared/types";
 import type { CliProvider, CliRequest, CliResponse } from "../cli/panqe";
+import { isHttp } from "../shared/http";
+import { sendHttp } from "./http";
 import { checkCode } from "./checker";
 import { cliPath, realPath, targetLabel, type CliTarget } from "./cli-path";
 import { cliShim, cliSocketPath, installCliShim, startCliServer } from "./cli-server";
@@ -1549,6 +1551,10 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           touchCloseActivity();
         }
       },
+      sendHttp: ({ path, source, context }) => {
+        if (path !== current?.path || !isHttp(path)) throw new Error("Open an .http file first.");
+        return sendHttp(source, context);
+      },
       format: async ({ path, content, tabSize, insertSpaces }) => {
         const { settings } = await loadState();
         return formatWithBun(path, content, { tabSize, insertSpaces }, settings.formatter);
@@ -1784,7 +1790,7 @@ const applyApplicationMenu = (kb: Keybindings) => {
         menuItem("wrap in code block", "wrap-fence", kb["edit.wrapCodeBlock"]),
         menuItem("format document", "format", kb["run.format"]),
         menuItem("check code", "check-code", kb["run.check"]),
-        menuItem("run code", "run-code", kb["run.code"]),
+        menuItem("run code or send HTTP request", "run-code", kb["run.code"]),
         menuItem("run all code blocks", "run-all-blocks", kb["run.allBlocks"]),
         menuItem("next template placeholder", "next-placeholder", kb["edit.nextPlaceholder"]),
       ],

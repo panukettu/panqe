@@ -76,6 +76,7 @@ export default {
     },
     copy: {
       "src/mainview/index.html": `${view}/index.html`,
+      "src/mainview/http.css": `${view}/http.css`,
       "src/mainview/index.css": `${view}/index.css`,
       "assets/icon.svg": `${view}/icons/primary.svg`,
       "assets/icon-secondary.svg": `${view}/icons/secondary.svg`,

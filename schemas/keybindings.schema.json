@@ -103,7 +103,7 @@
     "run.code": {
       "type": "string",
       "default": "Opt+R",
-      "description": "Run the open JS/TS file or Markdown fenced code block under the cursor."
+      "description": "Run the open JS/TS file, run a Markdown fenced code block, or send the open .http request."
     },
     "run.allBlocks": {
       "type": "string",

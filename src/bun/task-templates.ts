@@ -1,7 +1,6 @@
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { cloudLabel, cloudPath } from "../shared/cloud";
-import { initialContent } from "../shared/sketch-format";
 import {
   copiedPaths,
   copiedText,
@@ -118,17 +117,6 @@ export const cloudTemplates = (
   const list = async (relDir: string) =>
     (await store.listDir(workingDirectory, relDir)).filter((entry) => !entry.name.startsWith("."));
 
-  const writeNew = async (relPath: string, content: string, written: () => void) => {
-    const { doc } = await store.open(locate(relPath));
-    // Opening creates a missing file, so one with other content was there already.
-    if (doc.content && doc.content !== initialContent(relPath))
-      throw new Error(`${relPath} already exists in ${label}.`);
-    written();
-    if (doc.content === content) return;
-    if (!(await store.save(doc.path, content, false)))
-      throw new Error(`${relPath} changed in ${label} while copying.`);
-  };
-
   return {
     path: (relPath) => cloudPath(locate(relPath)),
     list,
@@ -148,31 +136,29 @@ export const cloudTemplates = (
       if (binary.length)
         throw new Error(`Only text files can be copied in ${label}: ${binary.join(", ")}.`);
 
-      const created: string[] = [];
+      const undo: (() => Promise<void>)[] = [];
       try {
         for (const [file, renamed] of files) {
-          const target = `${to}/${renamed}`;
-          await writeNew(target, edit(file, texts.get(`${from}/${file}`)!), () =>
-            created.push(target),
-          );
+          const content = edit(file, texts.get(`${from}/${file}`)!);
+          undo.push(await store.writeNew(locate(`${to}/${renamed}`), content));
         }
       } catch (error) {
-        try {
-          for (const path of created) await store.deletePath(workingDirectory, path, false);
-          const left = await store.listTree(workingDirectory, to);
-          if (left.length) throw new Error(left.join(", "));
-          await store.deletePath(workingDirectory, to, true);
-        } catch {
-          throw new Error(`${message(error)} Part of the copy is left in ${to}.`);
+        // Never delete the prefix: it may also contain files created by someone else.
+        let partial = false;
+        for (const remove of undo.reverse()) {
+          try {
+            await remove();
+          } catch {
+            partial = true;
+          }
         }
+        if (partial) throw new Error(`${message(error)} Part of the copy is left in ${to}.`);
         throw error;
       }
     },
     edit: (relPath, change) =>
       serialize(`${provider}:${workingDirectory}:${relPath}`, async () => {
-        const { doc } = await store.open(locate(relPath));
-        const content = change(doc.content);
-        if (content !== doc.content && !(await store.save(doc.path, content, false)))
+        if (!(await store.edit(locate(relPath), change)))
           throw new Error(`${relPath} changed in ${label}.`);
       }),
     remove: (relDir) => store.deletePath(workingDirectory, relDir, true),

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { applyCloudChange } from "../src/mainview/cloud-change";
+import { createSaver } from "../src/mainview/saver";
 import { clipboardImage } from "../src/mainview/clipboard";
 import { parseTable, visibleRows, editCell } from "../src/shared/data-table";
 import { imageSvg, readPastedImage, pastedName } from "../src/shared/pasted-image";
@@ -84,4 +86,40 @@ test("Image links stay relative and only raster bytes round-trip", () => {
   expect(() =>
     readPastedImage(imageSvg(url, 1, 1).replace("image/png", "image/svg+xml")),
   ).toThrow();
+});
+
+test("auto refresh protects an invalid JSON draft and explicit reload discards it even for identical text", () => {
+  const path = "/cloud/r2/data.json";
+  for (const content of ["[1]", "[2]"]) {
+    const saver = createSaver({ write: async () => {}, onDirty: () => {}, onError: () => {} });
+    let text = saver.show(path, "[1]");
+    let draft: string | undefined = "invalid";
+    let commits = 0;
+    const table = {
+      commit: () => {
+        commits++;
+        return false;
+      },
+      discard: () => {
+        draft = undefined;
+      },
+    };
+    const source = { text: () => text, version: () => 1 };
+    const editor = {
+      source: () => source,
+      replace: (value: string | object) => {
+        text = String(value);
+      },
+    };
+    const change = { path, content, md5: "next" };
+    expect(applyCloudChange(change, "auto", saver, editor, table)).toBe(false);
+    expect(draft).toBe("invalid");
+    expect(text).toBe("[1]");
+    expect(applyCloudChange(change, "reload", saver, editor, table)).toBe(true);
+    expect(commits).toBe(1);
+    expect(draft).toBeUndefined();
+    expect(text).toBe(content);
+    expect(saver.isDirty(path)).toBe(false);
+    expect(saver.isSaved(path, content)).toBe(true);
+  }
 });

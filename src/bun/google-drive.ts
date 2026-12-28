@@ -92,15 +92,24 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
   };
 
   /** The folder at this path under My Drive, creating the missing ones. Same names: the newest. */
-  const folder = async (names: string[]) => {
+  const folder = async (names: string[], created?: string[]) => {
     let parent = "root";
     for (const name of names) {
       const [found] = await search(
         `name = ${quote(name)} and mimeType = '${FOLDER}' and ${quote(parent)} in parents`,
       );
       parent = found?.id ?? (await create({ name, mimeType: FOLDER, parents: [parent] })).id;
+      if (!found) created?.push(parent);
     }
     return parent;
+  };
+
+  const trash = async (id: string) => {
+    await json<DriveFile>(`${FILES}/${id}?fields=${FIELDS}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ trashed: true }),
+    });
   };
 
   const upload = async (id: string, content: string, mimeType: string) =>
@@ -133,6 +142,53 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
         path: cloudPath(location),
         ...(Number.isFinite(parsedMod) && { lastModifiedMs: parsedMod }),
       };
+    },
+
+    createFile: async ({ workingDirectory, defaultFilename: name }, content) => {
+      const created: string[] = [];
+      const removeEmptyFolders = async () => {
+        for (const id of created.reverse()) {
+          // Include subfolders, native Docs and shortcuts, even though listTree omits them.
+          if ((await search(`${quote(id)} in parents`)).length) break;
+          await trash(id);
+        }
+      };
+      try {
+        const parent = await folder(cloudFolders(workingDirectory), created);
+        if ((await search(`name = ${quote(name)} and ${quote(parent)} in parents`)).length)
+          throw new Error(`"${name}" already exists in Google Drive.`);
+
+        // Create metadata and bytes together so a failed image upload leaves no empty file.
+        const boundary = crypto.randomUUID();
+        const metadata = { name, mimeType: NEW_FILE_TYPE, parents: [parent] };
+        const file = await json<DriveFile>(`${UPLOAD}?uploadType=multipart&fields=${FIELDS}`, {
+          method: "POST",
+          headers: { "content-type": `multipart/related; boundary=${boundary}` },
+          body: [
+            `--${boundary}`,
+            "Content-Type: application/json; charset=UTF-8",
+            "",
+            JSON.stringify(metadata),
+            `--${boundary}`,
+            `Content-Type: ${NEW_FILE_TYPE}; charset=UTF-8`,
+            "",
+            content,
+            `--${boundary}--`,
+            "",
+          ].join("\r\n"),
+        });
+        return {
+          id: file.id,
+          md5: file.md5Checksum ?? "",
+          remove: async () => {
+            await trash(file.id);
+            await removeEmptyFolders();
+          },
+        };
+      } catch (error) {
+        await removeEmptyFolders();
+        throw error;
+      }
     },
 
     list: async (workingDirectory: string): Promise<string[]> => {
@@ -239,18 +295,20 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
       const rootId = await findFolder([...cloudFolders(workingDirectory), ...subFolders]);
       if (!rootId) return [];
       const results: string[] = [];
-      const walk = async (parentId: string, prefix: string, depth: number) => {
-        if (depth > 3) return;
+      const seen = new Set<string>();
+      const walk = async (parentId: string, prefix: string) => {
+        if (seen.has(parentId)) return;
+        seen.add(parentId);
         const found = await search(`${quote(parentId)} in parents`);
         for (const item of found) {
           if (item.mimeType === FOLDER) {
-            await walk(item.id, `${prefix}/${item.name}`, depth + 1);
+            await walk(item.id, `${prefix}/${item.name}`);
           } else if (!item.mimeType.startsWith(GOOGLE_TYPES)) {
             results.push(`${prefix}/${item.name}`);
           }
         }
       };
-      await walk(rootId, subFolders.join("/"), 1);
+      await walk(rootId, subFolders.join("/"));
       return results;
     },
 
@@ -317,12 +375,7 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
       const parts = [...cloudFolders(workingDirectory), ...cloudFolders(relPath)];
       if (recursive) {
         const folderId = await findFolder(parts);
-        if (!folderId) return;
-        await json<DriveFile>(`${FILES}/${folderId}?fields=${FIELDS}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ trashed: true }),
-        });
+        if (folderId) await trash(folderId);
         return;
       }
       const name = parts.pop();
@@ -331,12 +384,7 @@ export const createDrive = (tokens: AccessTokens, fetcher: Fetch = fetch): Drive
       if (!parentId) return;
       const matches = await search(`name = ${quote(name)} and ${quote(parentId)} in parents`);
       const target = matches.find((f) => !f.mimeType.startsWith(GOOGLE_TYPES));
-      if (!target) return;
-      await json<DriveFile>(`${FILES}/${target.id}?fields=${FIELDS}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ trashed: true }),
-      });
+      if (target) await trash(target.id);
     },
   };
 };

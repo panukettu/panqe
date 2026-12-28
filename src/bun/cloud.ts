@@ -1,4 +1,4 @@
-import { cloudFolders } from "../shared/cloud";
+import { cloudFolders, cloudPath } from "../shared/cloud";
 import type { CloudChange, CloudEntry, CloudLocation, Doc, Drive } from "../shared/types";
 
 /**
@@ -16,6 +16,13 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
     const run = queue.then(task, task);
     queue = run.catch(() => {});
     return run;
+  };
+
+  const read = async (location: CloudLocation, kept?: CloudEntry) => {
+    if (!kept && drive.openWithContent) return drive.openWithContent(location);
+    const file = kept ?? (await drive.open(location));
+    const md5 = await drive.md5(file.id);
+    return { file, md5, content: await drive.download(file.id) };
   };
 
   /** Send the cloud's newer text once per md5. */
@@ -85,6 +92,36 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
           if (inWorkspace === removed || inWorkspace.startsWith(`${removed}/`)) entries.delete(p);
         }
       }),
+    /** Internal edits never register a document or advance an editor's saved base. */
+    edit: (location: CloudLocation, change: (text: string) => string) =>
+      serial(async () => {
+        const { file, md5, content } = await read(location);
+        const next = change(content);
+        if (next === content) return true;
+        const open = entries.get(file.path);
+        if (open && (open.id !== file.id || open.base !== md5)) return false;
+        if ((await drive.md5(file.id)) !== md5) return false;
+        await drive.upload(file.id, next, file.mimeType);
+        return true;
+      }),
+
+    /** Create in one operation. A failed batch may undo only its own unchanged files. */
+    writeNew: (location: CloudLocation, content: string) =>
+      serial(async () => {
+        if (!drive.createFile)
+          throw new Error("Creating files isn't supported for this cloud provider.");
+        const path = cloudPath(location);
+        if (entries.has(path)) throw new Error(`${path} is already open.`);
+        const created = await drive.createFile(location, content);
+        return () =>
+          serial(async () => {
+            if ((await drive.md5(created.id)) !== created.md5)
+              throw new Error(`${path} changed while copying.`);
+            await created.remove();
+            if (entries.get(path)?.id === created.id) entries.delete(path);
+          });
+      }),
+
     /**
      * The file `location` names, or with `keep` the file at that path: it has
      * unsaved edits, which stay based on the cloud text they began from.
@@ -93,24 +130,8 @@ export const createCloudFiles = (drive: Drive, notify: (change: CloudChange) => 
     open: (location: CloudLocation, keep?: string) =>
       serial(async (): Promise<{ doc: Doc; changed: boolean; md5: string }> => {
         const kept = keep === undefined ? undefined : entries.get(keep);
-        if (!kept && drive.openWithContent) {
-          const { file, md5, content } = await drive.openWithContent(location);
-          const entry: CloudEntry = { ...file, base: md5 };
-          entries.set(entry.path, entry);
-          return {
-            doc: {
-              kind: "cloud",
-              path: entry.path,
-              content,
-              ...(file.lastModifiedMs !== undefined && { lastModifiedMs: file.lastModifiedMs }),
-            },
-            changed: false,
-            md5,
-          };
-        }
-        const entry = kept ?? { ...(await drive.open(location)), base: "" };
-        const md5 = await drive.md5(entry.id);
-        const content = await drive.download(entry.id);
+        const { file, md5, content } = await read(location, kept);
+        const entry = kept ?? { ...file, base: md5 };
         const changed = !!kept && md5 !== kept.base;
         if (changed) entry.sent = md5;
         else {

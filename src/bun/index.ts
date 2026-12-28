@@ -1530,15 +1530,9 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         const name = "panqe-image-" + crypto.randomUUID() + ".svg";
         const svg = imageSvg(url, width, height);
         if (store && provider) {
-          await withCloud(async () => {
-            const opened = await store.open({
-              workingDirectory: directory,
-              defaultFilename: name,
-              provider,
-            });
-            if (opened.doc.content || !(await store.save(opened.doc.path, svg, false)))
-              throw new Error("Couldn't save the pasted image.");
-          });
+          await withCloud(() =>
+            store.writeNew({ workingDirectory: directory, defaultFilename: name, provider }, svg),
+          );
         } else await writeFile(join(directory, name), svg, { flag: "wx" });
         return name;
       },

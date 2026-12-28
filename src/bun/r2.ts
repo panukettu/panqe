@@ -282,6 +282,28 @@ export const createR2 = (
       };
     },
 
+    createFile: async ({ workingDirectory, defaultFilename: name }, content) => {
+      const id = [...cloudFolders(workingDirectory), name].join("/");
+      const url = objectUrl(id);
+      const put = await send(
+        "PUT",
+        url,
+        { "content-type": NEW_FILE_TYPE, "if-none-match": "*" },
+        content,
+      );
+      if (put.status === 412) throw new Error(`"${name}" already exists in Cloudflare R2.`);
+      if (!put.ok) throw new Error(`Cloudflare R2: ${await describe(put)}`);
+      return {
+        id,
+        md5:
+          stripEtag(put.headers.get("etag")) ||
+          createHash("md5").update(content, "utf8").digest("hex"),
+        remove: async () => {
+          await checked("DELETE", url);
+        },
+      };
+    },
+
     readMany: async (
       workingDirectory: string,
       relPaths: string[],

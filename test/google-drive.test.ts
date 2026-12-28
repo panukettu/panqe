@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createCloudFiles } from "../src/bun/cloud";
 import { createDrive, quote } from "../src/bun/google-drive";
 import type { CloudLocation, DriveFile } from "../src/shared/types";
 
@@ -168,4 +169,107 @@ test("new Drive sketches start with a blank SVG", async () => {
   const { drive, calls } = setup(() => []);
   await drive.open(location("notes.sketch.svg"));
   expect(calls.find((c) => c.method === "PATCH")?.body).toStartWith("<svg ");
+});
+
+test("listTree includes deeply nested list files and visits each folder ID once", async () => {
+  const folder = (id: string) => ({ id, name: id, mimeType: "application/vnd.google-apps.folder" });
+  const file = (id: string) => ({ id, name: id, mimeType: "text/plain" });
+  const tree: Record<string, DriveFile[]> = {
+    root: [folder("tasks")],
+    tasks: [folder("work")],
+    work: [file("work.md"), folder("ship")],
+    ship: [folder("docs")],
+    docs: [folder("a")],
+    a: [folder("b")],
+    b: [folder("c")],
+    c: [
+      file("note.md"),
+      folder("ship"),
+      { id: "s", name: "link", mimeType: "application/vnd.google-apps.shortcut" },
+    ],
+  };
+  const { drive, calls } = setup((q) => {
+    if (calls.length > Object.keys(tree).length) throw new Error("Repeated folder lookup");
+    return tree[q.match(/'([^']+)' in parents/)![1]!]!;
+  });
+  expect(await drive.listTree!("", "tasks/work")).toEqual([
+    "tasks/work/work.md",
+    "tasks/work/ship/docs/a/b/c/note.md",
+  ]);
+  expect(calls).toHaveLength(Object.keys(tree).length);
+});
+
+test("Drive creates the pasted SVG in one upload while retention is queued", async () => {
+  const at = { ...location("panqe-image-test.svg"), workingDirectory: "" };
+  const svg = "<svg>image</svg>";
+  const methods: string[] = [];
+  const drive = createDrive(
+    { get: async () => "tok", invalidate: () => {} },
+    async (input, init) => {
+      methods.push(init?.method ?? "GET");
+      if (init?.method !== "POST") {
+        cloud.retain(new Set());
+        return Response.json({ files: [] });
+      }
+      expect(new URL(input).searchParams.get("uploadType")).toBe("multipart");
+      const boundary = new Headers(init.headers).get("content-type")!.split("boundary=")[1]!;
+      const parts = String(init.body).split("--" + boundary);
+      expect(JSON.parse(parts[1]!.split("\r\n\r\n")[1]!)).toEqual({
+        name: at.defaultFilename,
+        parents: ["root"],
+        mimeType: "text/plain",
+      });
+      expect(parts[2]).toEndWith("\r\n\r\n" + svg + "\r\n");
+      return Response.json({ id: "image", md5Checksum: "m1" });
+    },
+  );
+  const cloud = createCloudFiles(drive, () => {});
+  await cloud.writeNew(at, svg);
+  expect(methods).toEqual(["GET", "POST"]);
+  await expect(cloud.save("/cloud/gdrive/panqe-image-test.svg", "x", false)).rejects.toThrow(
+    "Not an open",
+  );
+  const existing = setup(() => [{ id: "other", name: at.defaultFilename, mimeType: "text/plain" }]);
+  await expect(existing.drive.createFile!(at, svg)).rejects.toThrow("already exists");
+  expect(existing.calls.map((c) => c.method)).toEqual(["GET"]);
+});
+
+test("a failed Drive upload never creates a placeholder image", async () => {
+  const { drive, calls } = setup(() => [], [0, 503]);
+  const cloud = createCloudFiles(drive, () => {});
+  const at = { ...location("panqe-image-test.svg"), workingDirectory: "" };
+  await expect(cloud.writeNew(at, "<svg/>")).rejects.toThrow("Google Drive: nope");
+  expect(calls.map((c) => c.method)).toEqual(["GET", "POST"]);
+  expect(calls[1]?.url.searchParams.get("uploadType")).toBe("multipart");
+  expect(calls[1]?.body).toContain("<svg/>");
+});
+
+test("Drive rollback trashes the created ID and keeps folders containing someone else's files", async () => {
+  const trashed: string[] = [];
+  const drive = createDrive(
+    { get: async () => "tok", invalidate: () => {} },
+    async (input, init) => {
+      const url = new URL(input);
+      if (init?.method === "POST") {
+        if (url.searchParams.has("uploadType"))
+          return Response.json({ id: "copy", md5Checksum: "created" });
+        return Response.json({ id: JSON.parse(String(init.body)).name });
+      }
+      if (init?.method === "PATCH") {
+        trashed.push(url.pathname.split("/").at(-1)!);
+        return Response.json({});
+      }
+      if (url.pathname.endsWith("/copy")) return Response.json({ md5Checksum: "created" });
+      const q = url.searchParams.get("q")!;
+      // Drive-native files are invisible to listTree, but must prevent folder deletion.
+      const files = q.startsWith("'panqe' in parents")
+        ? [{ id: "doc", name: "other", mimeType: "application/vnd.google-apps.document" }]
+        : [];
+      return Response.json({ files });
+    },
+  );
+  const cloud = createCloudFiles(drive, () => {});
+  const undo = await cloud.writeNew(location("copy.md"), "text");
+  await undo();
+  expect(trashed).toEqual(["copy", "sub"]);
 });

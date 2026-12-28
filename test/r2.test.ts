@@ -255,3 +255,17 @@ test("new R2 sketches start with the SVG stored in the bucket", async () => {
   expect(opened.content).toStartWith("<svg ");
   expect(calls[1].body).toBe(opened.content);
 });
+
+test("new cloud files use one conditional PUT with the final content, including on conflict", async () => {
+  const at = location("panqe-image-test.svg");
+  for (const status of [200, 412, 503]) {
+    const { r2, calls } = setup(() => new Response(null, { status, headers: { etag: '"abc"' } }));
+    const write = r2.createFile!(at, "<svg/>");
+    if (status === 200) expect((await write).md5).toBe("abc");
+    else await expect(write).rejects.toThrow(status === 412 ? "already exists" : "Cloudflare R2");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("PUT");
+    expect(calls[0]?.headers.get("if-none-match")).toBe("*");
+    expect(calls[0]?.body).toBe("<svg/>");
+  }
+});

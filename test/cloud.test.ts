@@ -188,3 +188,38 @@ describe("cloud files", () => {
     expect(await files.save("/cloud/gdrive/panqe/sub/notes.md", "x", false)).toBe(true);
   });
 });
+
+test("internal edits leave the editor's base and pending conflicts intact", async () => {
+  const { files, uploads, sent } = setup();
+  await files.open(location);
+  expect(await files.edit(location, (text) => text + " updated")).toBe(true);
+  expect(await files.save(path, "old buffer", false)).toBe(false);
+  expect(sent).toEqual([{ path, md5: "m2", content: "one updated" }]);
+  expect(await files.edit(location, () => "overwrite")).toBe(false);
+  expect(uploads).toEqual(["one updated"]);
+  expect(await files.save(path, "explicit", true)).toBe(true);
+});
+
+test("internal edits recheck the read version before upload and leave no editor entry", async () => {
+  const { files, edit, uploads, sent } = setup();
+  const saved = await files.edit(location, (text) => {
+    edit("concurrent change");
+    return text + " updated";
+  });
+  expect(saved).toBe(false);
+  expect(uploads).toEqual([]);
+  expect(sent).toEqual([]);
+  await expect(files.save(path, "x", false)).rejects.toThrow("Not an open cloud file");
+});
+
+test("an editor open queued during an internal edit sees the completed write", async () => {
+  const { files } = setup();
+  let reopened: ReturnType<typeof files.open> | undefined;
+  await files.edit(location, (text) => {
+    files.retain(new Set());
+    reopened = files.open(location);
+    return text + " updated";
+  });
+  expect((await reopened)?.doc.content).toBe("one updated");
+  expect(await files.save(path, "next", false)).toBe(true);
+});

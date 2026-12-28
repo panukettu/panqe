@@ -1,4 +1,5 @@
-import { TableView, PromptForm } from "./document-tools";
+import { TableView, PromptForm, type TableInput } from "./document-tools";
+import { applyCloudChange } from "./cloud-change";
 import { saveClipboardImage } from "./pasted-image";
 import type { Text as EditorText } from "@codemirror/state";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
@@ -322,8 +323,8 @@ function App() {
   const shownPath = useRef<string>(undefined);
   const [promptSource, setPromptSource] = useState<string>();
   const [tableSource, setTableSource] = useState<string>();
-  const tableInput = useRef<() => boolean>(null);
-  const finishTableInput = () => tableInput.current?.() ?? true;
+  const tableInput = useRef<TableInput>(null);
+  const finishTableInput = () => tableInput.current?.commit() ?? true;
   const closeTable = () => {
     if (!finishTableInput()) return;
     setTableSource(undefined);
@@ -3129,10 +3130,7 @@ function App() {
   const reloadCloudChange = () => {
     const change = pendingCloudChange;
     if (!change || change.path !== shownPath.current || !editor.current) return;
-    if (!finishTableInput()) return;
-    saver.show(change.path, change.content);
-    editor.current.replace(change.content);
-    saver.track(change.path, editor.current.source());
+    applyCloudChange(change, "reload", saver, editor.current, tableInput.current);
     const reloadedAt = Date.now();
     lastSavedRef.current.set(change.path, reloadedAt);
     setLastSavedAt(reloadedAt);
@@ -3504,17 +3502,17 @@ function App() {
     const stopCli = onCli(runCliAction);
     const stopWorkspaceChanged = onWorkspaceChanged(applyWorkspaceChange);
     const stopCloudChanged = onCloudChanged((change) => {
-      const { path, md5, content } = change;
-      if (path === shownPath.current && isSketch(path)) finishSketchInput();
-      if ((path === shownPath.current && !finishTableInput()) || saver.isDirty(path)) {
-        if (path === shownPath.current) setPendingCloudChange(change);
+      const { path, md5 } = change;
+      if (path !== shownPath.current || !editor.current) {
+        if (saver.isDirty(path)) setError(cloudChangedNotice(path));
+        return;
+      }
+      if (isSketch(path)) finishSketchInput();
+      if (!applyCloudChange(change, "auto", saver, editor.current, tableInput.current)) {
+        setPendingCloudChange(change);
         setError(cloudChangedNotice(path));
         return;
       }
-      if (path !== shownPath.current) return;
-      saver.show(path, content);
-      editor.current?.replace(content);
-      if (editor.current) saver.track(path, editor.current.source());
       const syncedAt = Date.now();
       lastSavedRef.current.set(path, syncedAt);
       setLastSavedAt(syncedAt);

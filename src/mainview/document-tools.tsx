@@ -61,6 +61,8 @@ export function PromptForm({
   );
 }
 
+export type TableInput = { commit: () => boolean; discard: () => void };
+
 const pageSize = 100;
 export function TableView({
   ref,
@@ -70,7 +72,7 @@ export function TableView({
   replace,
   close,
 }: {
-  ref: Ref<() => boolean>;
+  ref: Ref<TableInput>;
   source: string;
   json: boolean;
   canEdit: () => boolean;
@@ -119,7 +121,7 @@ export function TableView({
     cancel();
     return true;
   };
-  useImperativeHandle(ref, () => commit);
+  useImperativeHandle(ref, () => ({ commit, discard: cancel }));
   return (
     <section
       className="data-grid"

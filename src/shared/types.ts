@@ -796,6 +796,11 @@ export type Drive = {
   openWithContent?: (
     location: CloudLocation,
   ) => Promise<{ file: CloudFile; md5: string; content: string }>;
+  /** Create with the final content, refusing collisions. Remove targets this exact file. */
+  createFile?: (
+    location: CloudLocation,
+    content: string,
+  ) => Promise<{ id: string; md5: string; remove: () => Promise<void> }>;
   /** Plain file names inside `workingDirectory`, most recently modified first. */
   list?: (workingDirectory: string) => Promise<string[]>;
   /** Rename an open file to `newName` in the same folder; returns the updated CloudFile. */

@@ -223,6 +223,18 @@ describe("cloud templates", () => {
         if (!objects.has(id)) objects.set(id, initialContent(id));
         return { id, mimeType: "text/plain", path: cloudPath(at) };
       },
+      createFile: async (at, content) => {
+        const id = [...cloudFolders(at.workingDirectory), at.defaultFilename].join("/");
+        if (objects.has(id)) throw new Error("already exists");
+        const md5 = await drive.upload(id, content, "text/plain");
+        return {
+          id,
+          md5,
+          remove: async () => {
+            objects.delete(id);
+          },
+        };
+      },
       md5: async (id) => Bun.hash(objects.get(id)!).toString(),
       download: async (id) => objects.get(id)!,
       upload: async (id, content) => {
@@ -257,7 +269,7 @@ describe("cloud templates", () => {
       },
       (_key, task) => task(),
     );
-    return { objects, store, cloud, notices, fail: (id?: string) => (failing = id) };
+    return { objects, store, cloud, drive, notices, fail: (id?: string) => (failing = id) };
   };
   const task = {
     "tasks/work/work.md": "# work\n\n- [x] ship\n",
@@ -265,6 +277,59 @@ describe("cloud templates", () => {
     "tasks/work/ship/run.ts": "run()",
     "tasks/work/ship/deep/a/b/c/d.md": "- [x] deep\n",
   };
+
+  test("retaining only editor documents during a copy and closed list edit cannot evict writes", async () => {
+    const { cloud, drive, store, objects } = setup(task);
+    const create = drive.createFile!;
+    const download = drive.download;
+    drive.createFile = async (at, content) => {
+      cloud.retain(new Set());
+      return create(at, content);
+    };
+    drive.download = async (id) => {
+      cloud.retain(new Set());
+      return download(id);
+    };
+    await saveTemplate(store, "work", "ship", "release");
+    const { listMainPath } = await createFromTemplate(store, "release", "work", "next");
+    await updateTemplateList(store, "work", "next", listMainPath);
+    expect(objects.get("notes/tasks/work/next/deep/a/b/c/d.md")).toBe("- [ ] deep\n");
+    expect(objects.get("notes/tasks/work/work.md")).toContain("- [ ] next");
+  });
+
+  test("rollback preserves a colliding empty file and unlisted deep files", async () => {
+    const { drive, store, objects } = setup(task);
+    const dir = "notes/task-templates/release";
+    const read = drive.readMany!;
+    drive.readMany = async (...args) => {
+      // Another client adds files after the sibling check.
+      objects.set(`${dir}/run.ts`, "");
+      objects.set(`${dir}/x/y/z/u/v/foreign.md`, "mine");
+      return read(...args);
+    };
+    drive.listTree = async () => [];
+    await expect(saveTemplate(store, "work", "ship", "release")).rejects.toThrow("exists");
+    expect(objects.has(`${dir}/release.md`)).toBe(false);
+    expect(objects.get(`${dir}/run.ts`)).toBe("");
+    expect(objects.get(`${dir}/x/y/z/u/v/foreign.md`)).toBe("mine");
+  });
+
+  test("rollback skips a modified copy but continues removing other owned files", async () => {
+    const { drive, store, objects, fail } = setup(task);
+    const dir = "notes/task-templates/release";
+    fail(`${dir}/deep/a/b/c/d.md`);
+    const create = drive.createFile!;
+    drive.createFile = async (at, content) => {
+      if (at.defaultFilename === "d.md") objects.set(`${dir}/run.ts`, "their edit");
+      return create(at, content);
+    };
+    await expect(saveTemplate(store, "work", "ship", "release")).rejects.toThrow(
+      "Part of the copy",
+    );
+    expect(objects.get(`${dir}/run.ts`)).toBe("their edit");
+    expect(objects.has(`${dir}/release.md`)).toBe(false);
+    expect(objects.has(`${dir}/deep/a/b/c/d.md`)).toBe(false);
+  });
 
   test("saving template sources stops at an announced conflict and preserves the remote file", async () => {
     const { cloud, objects, notices } = setup(task);
@@ -356,8 +421,16 @@ describe("cloud templates", () => {
     const { cloud, store } = setup(task);
     await saveTemplate(store, "work", "ship", "release");
     await saveTemplate(store, "work", "ship", "release-2");
-    const deleted = store.path("task-templates/release/deep/a/b/c/d.md");
-    const kept = store.path("task-templates/release-2/deep/a/b/c/d.md");
+    const open = async (name: string) =>
+      (
+        await cloud.open({
+          ...location,
+          workingDirectory: `notes/task-templates/${name}/deep/a/b/c`,
+          defaultFilename: "d.md",
+        })
+      ).doc.path;
+    const deleted = await open("release");
+    const kept = await open("release-2");
     expect(await deleteTemplate(store, "release")).toBe("/cloud/r2/notes/task-templates/release");
     await expect(cloud.save(deleted, "gone", false)).rejects.toThrow("Not an open cloud file");
     expect(await cloud.save(kept, "still here", false)).toBe(true);

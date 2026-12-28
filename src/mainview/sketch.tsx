@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import {
   labelFont,
   labelSize,
+  transform,
   viewBox,
   type Label,
   type Layer,
@@ -11,6 +12,15 @@ import {
   type Size,
   type SketchDocument,
 } from "../shared/sketch-format";
+import {
+  addArrow,
+  arrowPath,
+  detach,
+  linkAt,
+  linkedArrow,
+  reconnect,
+  type Link,
+} from "./sketch-connect";
 import { ellipsePath, inkStroke, type Ink, type Sample } from "./sketch-ink";
 import { Layers } from "./sketch-layers";
 import { Drawing, Shape } from "./sketch-marks";
@@ -61,13 +71,7 @@ function path({ start, tool, width }: Drag, { x, y }: Point) {
   if (tool === "diamond") return `M${cx} ${start.y} L${x} ${cy} L${cx} ${y} L${start.x} ${cy} Z`;
   const end = `L${x} ${y}`;
   if (tool === "line") return `${from} ${end}`;
-  const angle = Math.atan2(y - start.y, x - start.x);
-  const size = Math.min(16 + width, Math.hypot(y - start.y, x - start.x) / 2);
-  const wings = [-0.5, 0.5].map(
-    (offset) =>
-      `${Math.round(x - size * Math.cos(angle + offset))} ${Math.round(y - size * Math.sin(angle + offset))}`,
-  );
-  return `${from} ${end} M${wings[0]} ${end} L${wings[1]}`;
+  return arrowPath(start, { x, y }, width);
 }
 
 type LabelProps = { width: number; at: Label; onFinish: (text: string) => void };
@@ -129,7 +133,13 @@ function moveMark(mark: Mark, { x, y }: Point): Mark {
   return { ...mark, offset: { x: (mark.offset?.x ?? 0) + x, y: (mark.offset?.y ?? 0) + y } };
 }
 
-function move(current: Move, end: Point, props: CanvasProps, finish: boolean) {
+function move(
+  current: Move,
+  end: Point,
+  props: CanvasProps,
+  finish: boolean,
+  follow: (marks: Mark[]) => void,
+) {
   const { active, size, update } = props;
   const { index, group, reach } = current;
   const mark = active.marks[index];
@@ -137,10 +147,13 @@ function move(current: Move, end: Point, props: CanvasProps, finish: boolean) {
   if (!finish) {
     group.dataset["moving"] = "true";
     group.style.translate = `${delta.x}px ${delta.y}px`;
+    // The group's translation moves the shape itself; only its arrows need new paths.
+    if ("d" in mark && mark.id !== undefined)
+      follow(reconnect(active.marks.with(index, moveMark(mark, delta))).with(index, mark));
     return;
   }
   if (!delta.x && !delta.y) return;
-  update(active.marks.with(index, moveMark(mark, delta)), "move", {
+  update(active.marks.with(index, detach(moveMark(mark, delta))), "move", {
     x: reach.x + delta.x,
     y: reach.y + delta.y,
   });
@@ -204,10 +217,16 @@ function usePointer({ active, brush }: CanvasProps) {
   const [editing, edit] = useState<Editing>();
   const drag = useRef<Drag | Move | null>(null);
   const [preview, setPreview] = useState<Stroke>();
+  const [following, follow] = useState<Mark[]>();
+  const [link, setLink] = useState<Link>({});
+  const target = (next: Link) =>
+    setLink((old) => (old.from === next.from && old.to === next.to ? old : next));
   const reset = () => {
     release(drag.current);
     drag.current = null;
     setPreview(undefined);
+    follow(undefined);
+    target({});
   };
   useLayoutEffect(() => {
     window.addEventListener("blur", reset);
@@ -225,7 +244,19 @@ function usePointer({ active, brush }: CanvasProps) {
     const mark = active.marks[index];
     if (mark && !("d" in mark)) edit({ label: mark, index });
   };
-  return { editing, edit, drag, preview, setPreview, cancel, doubleClick };
+  return {
+    editing,
+    edit,
+    drag,
+    preview,
+    setPreview,
+    cancel,
+    doubleClick,
+    following,
+    follow,
+    link,
+    target,
+  };
 }
 
 function pointerDown(
@@ -283,6 +314,7 @@ function drawStroke(
   props: CanvasProps,
   finish: boolean,
   preview: (stroke?: Stroke) => void,
+  link: Link,
 ) {
   const { active, update } = props;
   if (!validDrag(current, end)) return preview();
@@ -299,7 +331,10 @@ function drawStroke(
   } else {
     current.reach = { x: Math.max(current.start.x, end.x), y: Math.max(current.start.y, end.y) };
     stroke = { color: current.color, width: current.width, d: path(current, end) };
+    if (current.tool === "arrow") stroke = linkedArrow(current.start, end, stroke, link);
   }
+  if (finish && (link.from || link.to))
+    return update(addArrow(active.marks, stroke, link), "connect", current.reach);
   if (finish) update([...active.marks, stroke], current.tool, current.reach);
   else preview(stroke);
 }
@@ -308,9 +343,21 @@ function useDrawing(props: CanvasProps) {
   const pointer = usePointer(props);
   const begin = pointerDown(props, pointer);
   const { editing, edit, drag, preview, setPreview, cancel, doubleClick } = pointer;
+  const { following, follow, link, target } = pointer;
+  const { active, brush, size } = props;
+  const hover = (e: CanvasEvent) => {
+    if (brush.tool !== "arrow" || active.locked || active.hidden) return;
+    const inverse = e.currentTarget.getScreenCTM()?.inverse();
+    if (!inverse) return;
+    target(e.altKey ? {} : linkAt(active.marks, point(e.nativeEvent, inverse, size)));
+  };
+  const leave = () => {
+    if (!drag.current) target({});
+  };
   const draw = (e: CanvasEvent) => {
     const current = drag.current;
-    if (!current || current.id !== e.pointerId) return;
+    if (!current) return hover(e);
+    if (current.id !== e.pointerId) return;
     const finish = e.type === "pointerup";
     const inverse = e.currentTarget.getScreenCTM()?.inverse();
     if (!inverse || (!finish && !e.buttons)) return cancel(e);
@@ -322,20 +369,45 @@ function useDrawing(props: CanvasProps) {
       appendSample(current, e.nativeEvent, end);
       if (!finish && count === current.samples.length) return;
     }
-    if ("index" in current) move(current, end, props, finish);
-    else drawStroke(current, end, props, finish, setPreview);
+    if ("index" in current) move(current, end, props, finish, follow);
+    else {
+      const arrow = current.tool === "arrow" && !e.altKey;
+      const next = arrow ? linkAt(active.marks, current.start, end) : {};
+      target(next);
+      drawStroke(current, end, props, finish, setPreview, next);
+    }
     if (finish) cancel(e);
   };
-  return { editing, edit, preview, begin, draw, cancel, doubleClick };
+  return { editing, edit, preview, begin, draw, cancel, doubleClick, following, link, leave };
 }
 
 type StackProps = Pick<CanvasProps, "active" | "layers" | "fill"> & {
   tool: Brush["tool"];
   preview?: Stroke;
   editing?: number;
+  following?: Mark[];
+  link: Link;
 };
 
-function Stack({ layers, active, preview, editing, tool, fill }: StackProps) {
+/** Outlines of the shapes the arrow being drawn attaches to. */
+function Targets({ link, marks }: { link: Link; marks: Mark[] }) {
+  return [link.from, link.to].map(
+    (shape, i) =>
+      shape &&
+      marks.includes(shape) && (
+        <path
+          key={i}
+          className="sketch-target"
+          d={shape.d}
+          transform={transform(shape)}
+          strokeWidth={(shape.width ?? 0) + 6}
+        />
+      ),
+  );
+}
+
+function Stack(props: StackProps) {
+  const { layers, active, preview, editing, tool, fill, following, link } = props;
   const hitArea = tool === "move" || tool === "eraser";
   return layers.map((layer) => {
     if (layer.hidden) return null;
@@ -349,10 +421,11 @@ function Stack({ layers, active, preview, editing, tool, fill }: StackProps) {
       >
         {background && <rect width="100%" height="100%" fill={background} pointerEvents="none" />}
         <Drawing
-          marks={layer.marks}
+          marks={(layer === active && following) || layer.marks}
           hitArea={layer === active && hitArea}
           editing={layer === active ? editing : undefined}
         />
+        {layer === active && tool === "arrow" && <Targets link={link} marks={layer.marks} />}
         {draft && <Shape mark={draft} />}
       </g>
     );
@@ -361,7 +434,8 @@ function Stack({ layers, active, preview, editing, tool, fill }: StackProps) {
 
 function Canvas(props: CanvasProps) {
   const { active, layers, update, fill } = props;
-  const { editing, edit, preview, begin, draw, cancel, doubleClick } = useDrawing(props);
+  const drawing = useDrawing(props);
+  const { editing, edit, preview, begin, draw, cancel, doubleClick } = drawing;
   const finish = (text: string) => {
     edit(undefined);
     if (!editing || !text.trim() || text === editing.label.text) return;
@@ -392,11 +466,14 @@ function Canvas(props: CanvasProps) {
         onPointerMove={draw}
         onPointerUp={draw}
         onPointerCancel={cancel}
+        onPointerLeave={drawing.leave}
         onLostPointerCapture={cancel}
         onDoubleClick={doubleClick}
       >
         <Stack
           {...{ active, layers, preview, fill }}
+          following={drawing.following}
+          link={drawing.link}
           tool={props.brush.tool}
           editing={editing?.index}
         />
@@ -490,7 +567,7 @@ export function Sketch(props: Props) {
       {
         width: reach && reach.x + margin > doc.width ? size.width : doc.width,
         height: reach && reach.y + margin > doc.height ? size.height : doc.height,
-        layers: layers.with(layers.indexOf(active), { ...active, marks }),
+        layers: layers.with(layers.indexOf(active), { ...active, marks: reconnect(marks) }),
       },
       action,
     );

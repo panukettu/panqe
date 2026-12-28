@@ -2505,6 +2505,12 @@ body {
 .sketch-paper[data-tool="move"] [data-mark]:active {
   cursor: grabbing;
 }
+.sketch-target {
+  fill: none;
+  stroke: var(--accent);
+  opacity: 0.45;
+  pointer-events: none;
+}
 .sketch-paper[data-tool="text"] svg[aria-disabled="false"] {
   cursor: text;
 }

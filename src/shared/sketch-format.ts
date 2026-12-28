@@ -2,7 +2,17 @@ export const sketchSuffix = ".sketch.svg";
 export const isSketch = (path?: string) => !!path?.endsWith(sketchSuffix);
 
 export type Point = { x: number; y: number };
-export type Stroke = { color: string; width?: number; d: string; offset?: Point };
+export type Stroke = {
+  color: string;
+  width?: number;
+  d: string;
+  offset?: Point;
+  /** Set on shapes that arrows attach to; unique within a layer. */
+  id?: number;
+  /** Ids of the shapes an attached arrow starts and ends at. */
+  from?: number;
+  to?: number;
+};
 export type Label = Point & { color: string; text: string };
 export type Mark = Stroke | Label;
 export type Layer = {
@@ -55,9 +65,15 @@ const unescapeText = (text: string) =>
 export const transform = (mark: Stroke) =>
   mark.offset ? `translate(${mark.offset.x} ${mark.offset.y})` : undefined;
 
+function writeLinks(stroke: Stroke) {
+  return (["id", "from", "to"] as const)
+    .map((key) => (stroke[key] === undefined ? "" : ` data-${key}="${stroke[key]}"`))
+    .join("");
+}
+
 function writeMark(mark: Mark) {
   if ("d" in mark) {
-    const offset = mark.offset ? ` transform="${transform(mark)}"` : "";
+    const offset = (mark.offset ? ` transform="${transform(mark)}"` : "") + writeLinks(mark);
     if (mark.width === undefined) return `<path fill="${mark.color}" d="${mark.d}"${offset}/>`;
     return `<path fill="none" stroke="${mark.color}" stroke-width="${mark.width}" d="${mark.d}"${offset}/>`;
   }
@@ -83,13 +99,16 @@ export const initialContent = (path: string) => (isSketch(path) ? writeSketch(bl
 
 function readMark(line: string): Mark | undefined {
   const path =
-    /^<path fill="(?:(#[\da-f]{6})|none" stroke="(#[\da-f]{6})" stroke-width="(\d+(?:\.\d)?))" d="([MLHVZAQ\d .-]+)"(?: transform="translate\((-?\d+) (-?\d+)\)")?\/>$/.exec(
+    /^<path fill="(?:(#[\da-f]{6})|none" stroke="(#[\da-f]{6})" stroke-width="(\d+(?:\.\d)?))" d="([MLHVZAQ\d .-]+)"(?: transform="translate\((-?\d+) (-?\d+)\)")?(?: data-id="(\d+)")?(?: data-from="(\d+)")?(?: data-to="(\d+)")?\/>$/.exec(
       line,
     );
   if (path) {
     const stroke: Stroke = { color: path[1] ?? path[2], d: path[4] };
     if (path[3]) stroke.width = Number(path[3]);
     if (path[5]) stroke.offset = { x: Number(path[5]), y: Number(path[6]) };
+    if (path[7]) stroke.id = Number(path[7]);
+    if (path[8]) stroke.from = Number(path[8]);
+    if (path[9]) stroke.to = Number(path[9]);
     return stroke;
   }
   const label = /^<text fill="(#[\da-f]{6})" x="(\d+)" y="(\d+)">([^<>]*)<\/text>$/.exec(line);

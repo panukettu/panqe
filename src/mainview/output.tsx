@@ -74,18 +74,30 @@ export const useRuns = () => {
     }
   };
 
-  /** Run all runnable fenced code blocks in a Markdown document sequentially. */
-  const startAll = async (path: string, blocks: readonly RunnableBlockInput[]) => {
+  /**
+   * Run fenced code blocks of a Markdown document sequentially. `onStart` gets the run's id
+   * first; `false` when it couldn't start (no exit follows).
+   */
+  const startAll = async (
+    path: string,
+    blocks: readonly RunnableBlockInput[],
+    onStart?: (id: number) => void,
+  ) => {
     const id = ++nextId.current;
+    onStart?.(id);
     runningRef.current = true;
     log.current = emptyLog(id);
-    const label = `${fileName(path)} (${blocks.length} ${blocks.length === 1 ? "block" : "blocks"})`;
+    const only = blocks.length === 1 ? blocks[0]?.name : undefined;
+    const count = `${blocks.length} ${blocks.length === 1 ? "block" : "blocks"}`;
+    const label = `${fileName(path)} (${only ? `#${only}` : count})`;
     setRun({ id, kind: "run", path, name: label, hasOutput: false });
     try {
       await rpc.request.runAll({ id, path, blocks: [...blocks] });
+      return true;
     } catch (error) {
       if (log.current.id === id) runningRef.current = false;
       setRun((shown) => (shown?.id === id ? { ...shown, failed: errorMessage(error) } : shown));
+      return false;
     }
   };
 

@@ -1,6 +1,7 @@
 import { Electroview } from "electrobun/view";
 import type {
   AppRPC,
+  BlockResult,
   CliAction,
   CloudChange,
   CloudState,
@@ -35,6 +36,7 @@ const cloud = channel<CloudState>();
 const cloudChanged = channel<CloudChange>();
 const runOutput = channel<RunOutput>();
 const runExit = channel<RunExit>();
+const blockResult = channel<BlockResult>();
 const update = channel<UpdateState>();
 const workspaceChanged = channel<WorkspaceChange>();
 const lspMessage = channel<string>();
@@ -57,6 +59,8 @@ export const onCloudChanged = cloudChanged.on;
 /** A chunk of the current run's output, and how it ended. */
 export const onRunOutput = runOutput.on;
 export const onRunExit = runExit.on;
+/** A named Markdown block's result (docs/dynamic-markdown.md). */
+export const onBlockResult = blockResult.on;
 /** App auto-update status changed. */
 export const onUpdate = update.on;
 /** The `panqe` command changed files in a workspace. */
@@ -105,6 +109,7 @@ export const rpc = Electroview.defineRPC<AppRPC>({
       cloudChanged: (change) => cloudChanged.emit(change),
       runOutput: (chunk) => runOutput.emit(chunk),
       runExit: (exit) => runExit.emit(exit),
+      blockResult: (result) => blockResult.emit(result),
       update: (state) => update.emit(state),
       workspaceChanged: (change) => workspaceChanged.emit(change),
       lspMessage: ({ message }) => lspMessage.emit(message),

@@ -8,6 +8,8 @@ type MarkdownPreviewProps = {
   isMdx: boolean;
   full: boolean;
   closeShortcut?: string;
+  runAllShortcut?: string;
+  onRunAll: () => void;
   onToggleFull: () => void;
   onClose: () => void;
   actions: PreviewActions;
@@ -19,6 +21,8 @@ export function MarkdownPreview({
   isMdx,
   full,
   closeShortcut,
+  runAllShortcut,
+  onRunAll,
   onToggleFull,
   onClose,
   actions,
@@ -46,6 +50,14 @@ export function MarkdownPreview({
           preview · {filename}
           {isMdx && <span className="preview-badge">mdx</span>}
         </span>
+        <button
+          type="button"
+          className="output-button"
+          title={`run all code blocks${runAllShortcut ? ` (${runAllShortcut})` : ""}`}
+          onClick={onRunAll}
+        >
+          ▶ run all
+        </button>
         <button
           type="button"
           className="output-button"

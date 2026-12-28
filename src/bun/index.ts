@@ -73,6 +73,7 @@ import { setFullFrameRate } from "./frame-rate";
 import { createGoogleAuth, SignedOutError } from "./google-auth";
 import { createDrive } from "./google-drive";
 import { createHotkey } from "./hotkey";
+import { executeHttp } from "./http";
 import { cls, onMainThread, sel, send, withPool } from "./objc";
 import { providersPath, readProviders } from "./providers";
 import { createR2 } from "./r2";
@@ -381,10 +382,54 @@ const syncProviders = (): Promise<void> => {
 const missingProviderMessage = (provider: CloudProvider) =>
   providersError ??
   `No ${cloudLabel(provider)} credentials found: add "${provider}" to ${providersFile}.`;
-const runner = createRunner({
-  output: (chunk) => rpc.send.runOutput(chunk),
-  exit: (exit) => rpc.send.runExit(exit),
-});
+/** Scripts see the saved files of the workspace their document is in. */
+const scriptTarget = (docPath: string): CliTarget => {
+  const provider = cloudProviderFromPath(docPath);
+  return provider ? { kind: "cloud", provider } : { kind: "local" };
+};
+const runner = createRunner(
+  {
+    output: (chunk) => rpc.send.runOutput(chunk),
+    exit: (exit) => rpc.send.runExit(exit),
+    block: (result) => rpc.send.blockResult(result),
+  },
+  process.execPath,
+  {
+    read: async (docPath, rel) => {
+      const { settings } = await loadState();
+      const target = scriptTarget(docPath);
+      if (!isValidRelativePath(rel)) throw new Error(`Invalid workspace path: ${rel}`);
+      if (target.kind === "local") {
+        const path = localRelativePath(settings.local.workingDirectory, home, rel);
+        if (!(await localFileInfo(path))) throw new Error(`${rel} doesn't exist.`);
+        return Bun.file(path).text();
+      }
+      // Not store.open: that creates missing files and rebases an open document's sync state.
+      const { location, store } = await getCloudStoreForTask(settings, target.provider);
+      const files = await withCloud(() => store.readMany(location.workingDirectory, [rel]));
+      const content = files.get(rel);
+      if (content === undefined) throw new Error(`${rel} doesn't exist or couldn't be read.`);
+      return content;
+    },
+    list: async (docPath, rel) => {
+      const { settings } = await loadState();
+      const target = scriptTarget(docPath);
+      if (rel && !isValidRelativePath(rel)) throw new Error(`Invalid workspace path: ${rel}`);
+      // Cloud listings of a missing folder are just empty.
+      if (target.kind === "cloud" && rel && !(await entryIn(settings, target, rel))?.dir) {
+        throw new Error(`${rel} isn't a folder.`);
+      }
+      return listIn(settings, target, rel);
+    },
+    tasks: async (docPath) => {
+      const { settings } = await loadState();
+      const target = scriptTarget(docPath);
+      if (target.kind === "cloud") await getCloudStoreForTask(settings, target.provider);
+      return listTasksIn(settings, target.kind, target.provider);
+    },
+    http: executeHttp,
+  },
+);
 // A run outlives nothing: quitting stops it.
 process.on("exit", () => runner.stop());
 

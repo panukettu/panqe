@@ -2249,6 +2249,140 @@ body {
   max-height: 16em;
   vertical-align: middle;
 }
+/* Dynamic Markdown: named blocks and the results shown in place of {{…}}. */
+.preview-body .cm-placeholder-token:has(> .md-value) {
+  background: none;
+  color: inherit;
+}
+.md-value-block {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  white-space: normal;
+}
+.md-value-block:has(.md-value-chart, .md-value-markdown) {
+  width: 100%;
+}
+.md-value[data-status="stale"],
+.md-value[data-status="running"],
+.md-value[data-status="stopped"] {
+  opacity: 0.6;
+}
+.md-value-plain {
+  white-space: pre-wrap;
+}
+.md-value-error {
+  color: var(--error);
+}
+.md-value-empty {
+  color: var(--muted);
+}
+.md-value-code {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-height: 30em;
+  overflow: auto;
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  font-family: var(--md-code-family);
+}
+.md-value-table {
+  max-height: 30em;
+  overflow: auto;
+}
+.md-value table {
+  border-collapse: collapse;
+}
+.md-value :is(th, td) {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+.md-value th {
+  background: var(--panel);
+}
+.md-value td.md-value-number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.md-value-markdown > :first-child {
+  margin-top: 0;
+}
+.md-value-markdown > :last-child {
+  margin-bottom: 0;
+}
+.md-value-chart svg {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+}
+.md-chart-grid {
+  stroke: var(--border);
+}
+.md-chart-axis {
+  stroke: var(--muted);
+}
+.md-chart-label {
+  fill: var(--muted);
+  font: 11px var(--font);
+}
+.md-chart-bar {
+  fill: var(--accent);
+}
+.md-chart-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.md-chart-dot {
+  fill: var(--accent);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.md-chart-hit {
+  fill: transparent;
+}
+.md-chart-hit:hover {
+  fill: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.md-block-status {
+  margin-inline-start: 8px;
+  color: var(--muted);
+  font: 450 var(--ui-font-size) / 1.6 var(--font);
+}
+.md-block-status[data-status="error"] {
+  color: var(--error);
+}
+.md-block-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.md-block-collapsed .md-block-status {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-block-collapsed .md-run-button {
+  color: var(--success);
+}
+.md-block-expand {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
 
 .sketch {
   outline: none;

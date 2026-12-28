@@ -3,6 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import { PANQE_TYPES } from "../shared/dynamic-markdown";
 import { findRunnableFences } from "../shared/fences";
 import { isRunnable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
 import type { CheckResult } from "../shared/types";
@@ -115,6 +116,7 @@ const runBunCheck = async (
   const tempName = `.${basename(displayName, extname(displayName))}.panqe-check-${crypto.randomUUID()}.${ext}`;
   const temp = join(dir, tempName);
   let declarations: string | undefined;
+  let panqeTypes: string | undefined;
   try {
     await Bun.write(temp, code);
     const args = [bun, "check", "--no-script", "--no-pretty"];
@@ -144,6 +146,12 @@ const runBunCheck = async (
       args.push("--typeRoots", roots.join(","), "--skipLibCheck");
       ({ raw, exitCode } = await check(args));
     }
+    if (/error TS2304: Cannot find name 'panqe'/.test(raw)) {
+      panqeTypes = `${temp}.panqe.d.ts`;
+      await Bun.write(panqeTypes, `export {};\n${PANQE_TYPES}\n`);
+      args.push(panqeTypes);
+      ({ raw, exitCode } = await check(args));
+    }
     const runtime = missingRuntime(raw, code);
     if (runtime) {
       // bun check groups inputs by tsconfig. A sibling declaration keeps the
@@ -171,6 +179,7 @@ const runBunCheck = async (
   } finally {
     await rm(temp, { force: true });
     if (declarations) await rm(declarations, { force: true });
+    if (panqeTypes) await rm(panqeTypes, { force: true });
   }
 };
 

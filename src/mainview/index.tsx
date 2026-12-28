@@ -15,7 +15,8 @@ import {
   isListedLocalFile,
 } from "../shared/cloud";
 import { isConfigDocKind, resolveCloseAction } from "../shared/close-action";
-import { findRunnableFences, resolveRunnableTarget } from "../shared/fences";
+import { blockProblem } from "../shared/dynamic-markdown";
+import { findRunnableFences, type RunnableFence, resolveRunnableTarget } from "../shared/fences";
 import { resolveFormatterRule } from "../shared/formatter";
 import { DEFAULT_KEYBINDINGS } from "../shared/keybindings";
 import { isFormattable, languageForPath, RUNNABLE_EXTENSIONS } from "../shared/languages";
@@ -63,17 +64,20 @@ import type {
 import { copyText } from "./clipboard";
 import { createEditor, EDITOR_COMMANDS, type JumpStatus, type ScratchEditor } from "./editor";
 import { previewStyle } from "./preview-style";
+import { createBlockResults } from "./block-results";
 import { MarkdownPreview } from "./markdown-preview";
 import { Output, useRuns } from "./output";
 import { Palette, type PaletteCommand, type PaletteInitialMode } from "./palette";
 import {
   errorMessage,
+  onBlockResult,
   onCloud,
   onCli,
   onCloudChanged,
   onKeybindings,
   onMenuAction,
   onPrepareClose,
+  onRunExit,
   onSettings,
   onSnips,
   onToggleSettings,
@@ -475,6 +479,46 @@ function App() {
   const outputViewRef = useRef<{ kind: "run" | "check"; path: string } | undefined>(undefined);
   outputViewRef.current = runs.run ? { kind: runs.run.kind, path: runs.run.path } : undefined;
 
+  /** Results of named Markdown blocks, for this window's lifetime. */
+  const [blockResults] = useState(createBlockResults);
+  useEffect(() => {
+    const stopResults = onBlockResult(blockResults.settle);
+    const stopExits = onRunExit(({ id }) => blockResults.finish(id));
+    return () => {
+      stopResults();
+      stopExits();
+    };
+  }, [blockResults]);
+
+  /** Run fences of the open document in order, collecting the named ones' results. */
+  const runFences = (path: string, fences: readonly RunnableFence[]) => {
+    const problem = blockProblem(fences.flatMap(({ block }) => (block ? [block] : [])));
+    setError(problem);
+    if (problem) return;
+    const blocks = fences.map(({ code, ext, lang, startLine, block }) => ({
+      code,
+      ext,
+      lang,
+      startLine,
+      ...(block && { name: block.name }),
+    }));
+    let runId = 0;
+    void runsRef.current
+      .startAll(path, blocks, (id) => blockResults.begin(path, (runId = id), blocks))
+      .then((started) => {
+        if (!started) blockResults.finish(runId);
+      });
+  };
+
+  /** Run one named block, whatever its cache says. */
+  const runNamedBlock = (name: string) => {
+    const path = shownPath.current;
+    if (closingRef.current || !path || !editor.current) return;
+    const named = findRunnableFences(editor.current.text()).filter((f) => f.block?.name === name);
+    if (named.length) runFences(path, named);
+    else setError(`#${name} can't run inside a list or quote: move it to the top level.`);
+  };
+
   const flash = (message: string) => {
     setToast(message);
     clearTimeout(toastTimer.current);
@@ -499,6 +543,13 @@ function App() {
         if (!path) return;
         setError(undefined);
         void runsRef.current.start(path, code, { ext, name: `${fileName(path)} (${lang})` });
+      },
+      dynamic: {
+        get: (name: string) =>
+          shownPath.current ? blockResults.get(shownPath.current, name) : undefined,
+        subscribe: blockResults.subscribe,
+        run: runNamedBlock,
+        openLink: (url: string) => rpc.send.openExternal({ url }),
       },
     }),
     [],
@@ -573,7 +624,8 @@ function App() {
       cursor,
       lastFenceIndexRef.current.get(path),
     );
-    if (!target) return;
+    // Named blocks only run when asked to.
+    if (!target || target.block) return;
     if (target.fenceIndex !== undefined) lastFenceIndexRef.current.set(path, target.fenceIndex);
     void runs.start(
       path,
@@ -643,6 +695,7 @@ function App() {
     ].filter((path): path is string => path !== undefined);
     const retained = saver.retain(paths);
     const kept = new Set(retained);
+    blockResults.forget((path) => !kept.has(path));
     for (const path of lastFenceIndexRef.current.keys()) {
       if (!kept.has(path)) lastFenceIndexRef.current.delete(path);
     }
@@ -1128,6 +1181,7 @@ function App() {
       );
       if (closingRef.current || shownPath.current !== oldPath) return;
       setTableSource(undefined);
+      blockResults.rename(oldPath, doc.path);
       editor.current.rename(oldPath, doc.path);
       setHttpSource(isHttp(doc.path) ? editor.current.text() : undefined);
       setSketch(isSketch(doc.path) ? readSketch(editor.current.text()) : undefined);
@@ -1427,6 +1481,7 @@ function App() {
   const forgetEditorFiles = (match: (path: string) => boolean) => {
     editor.current?.forget(match);
     forgetLanguageExtensions(match);
+    blockResults.forget(match);
   };
 
   /** The `panqe` command removed or created files: drop removed buffers and reload the lists. */
@@ -2486,6 +2541,7 @@ function App() {
     if (target) {
       setError(undefined);
       if (target.fenceIndex !== undefined) lastFenceIndexRef.current.set(path, target.fenceIndex);
+      if (target.block) return runNamedBlock(target.block.name);
       void runs.start(
         path,
         target.code,
@@ -2516,16 +2572,12 @@ function App() {
       setError("no runnable JS/TS code blocks in this Markdown file.");
       return;
     }
-    setError(undefined);
-    void runs.startAll(
-      path,
-      fences.map((fence) => ({
-        code: fence.code,
-        ext: fence.ext,
-        lang: fence.lang,
-        startLine: fence.startLine,
-      })),
+    const due = fences.filter(
+      ({ block, code }) =>
+        !block?.cacheMs || !blockResults.isFresh(path, block.name, code, block.cacheMs),
     );
+    if (due.length) runFences(path, due);
+    else flash("all blocks are cached · run one to refresh it");
   };
 
   const closeThemes = (revert = true) => {
@@ -4619,6 +4671,8 @@ function App() {
           isMdx={isMdxFile}
           full={previewFull}
           closeShortcut={kbBadge("view.markdownPreview")}
+          runAllShortcut={kbBadge("run.allBlocks")}
+          onRunAll={runAllBlocksShown}
           onToggleFull={() => setPreviewFull((f) => !f)}
           onClose={() => {
             closePreview();

@@ -16,13 +16,18 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { fenceExtension } from "../shared/fences";
+import { parseBlockInfo } from "../shared/dynamic-markdown";
 import { checkboxParentChanges } from "../shared/tasks";
+import type { DynamicPreview } from "../shared/types";
+import { dynamicMarkdown, inConcealedBlock } from "./dynamic-markdown";
 
 export type PreviewActions = {
   loadImage?: (name: string) => Promise<string>;
   openLink: (url: string) => void;
   copyCode: (code: string) => void;
   runCode: (code: string, ext: string, lang: string) => void;
+  /** Named blocks and their `{{…}}` results (docs/dynamic-markdown.md). */
+  dynamic?: DynamicPreview;
 };
 
 /** A `URL` node under these is a link's or image's target, not a bare URL. */
@@ -135,13 +140,15 @@ export function fenceAt(state: EditorState, from: number) {
   const fence = syntaxTree(state).resolve(from, 1).parent;
   if (fence?.name !== "FencedCode" || fence.from !== from) return undefined;
   const info = fence.getChild("CodeInfo");
-  const language = info ? fenceExtension(state.sliceDoc(info.from, info.to)) : undefined;
+  const tag = info ? state.sliceDoc(info.from, info.to) : "";
+  const language = fenceExtension(tag);
+  const name = language && parseBlockInfo(tag)?.name;
   // CodeText excludes the Markdown prefixes inside lists and quotes.
   const code = fence
     .getChildren("CodeText")
     .map((node) => state.sliceDoc(node.from, node.to))
     .join("");
-  return { code, language };
+  return { code, language, ...(name && { name }) };
 }
 
 class FenceActions extends WidgetType {
@@ -171,6 +178,7 @@ class FenceActions extends WidgetType {
         const fence = fenceAt(view.state, this.from);
         if (!fence) return;
         if (action === "copy") this.actions.copyCode(fence.code);
+        else if (fence.name && this.actions.dynamic) this.actions.dynamic.run(fence.name);
         else if (fence.language)
           this.actions.runCode(fence.code, fence.language.ext, fence.language.lang);
       };
@@ -270,6 +278,7 @@ export function previewDecorations(
         lineStyle(to, "md-code-end");
         return false;
       } else if (name === "FencedCode") {
+        if (inConcealedBlock(state, from)) return false;
         lineStyles(from, to, "md-code-line");
         // Keep the body in CodeMirror, including any mounted syntax highlighter.
         const node = ref.node;
@@ -364,6 +373,8 @@ export function previewDecorations(
           cells.push(
             Decoration.mark({
               class: "md-cell",
+              // Wrap a widget that replaces the whole cell too.
+              inclusive: true,
               attributes: { style: `grid-column: ${column + 1}; text-align: ${direction}` },
             }).range(child.from, child.to),
           );
@@ -384,6 +395,7 @@ export function previewDecorations(
 export const liveMarkdown = (actions: PreviewActions, mdx: boolean) => [
   placeholder("(empty document)"),
   EditorView.lineWrapping,
+  ...(actions.dynamic ? dynamicMarkdown(actions.dynamic) : []),
   EditorView.contentAttributes.of({ "aria-label": "Markdown preview editor" }),
   ViewPlugin.fromClass(
     class {

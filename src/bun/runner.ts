@@ -4,7 +4,14 @@ import { basename, dirname, extname, join } from "node:path";
 import type { Subprocess } from "bun";
 import { isRunnable, RUNNABLE_EXTENSIONS } from "../shared/languages";
 import { usesBunTest } from "../shared/test-output";
-import type { RunnableBlockInput, RunOutput, RunSink } from "../shared/types";
+import type {
+  BlockOutcome,
+  RunnableBlockInput,
+  RunOutput,
+  RunSink,
+  ScriptHost,
+} from "../shared/types";
+import { openScriptSession } from "./script-api";
 
 export { usesBunTest };
 
@@ -62,7 +69,12 @@ const prepare = async (
 };
 
 /** Runs one script at a time with Bun (the app's own: no PATH lookup), streaming its output. */
-export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
+export const createRunner = (
+  sink: RunSink,
+  bun: string = process.execPath,
+  /** What the scripts' `panqe` global reaches; without it they run without one. */
+  host?: ScriptHost,
+) => {
   let generation = 0;
   let shuttingDown = false;
   const children = new Set<Subprocess>();
@@ -88,6 +100,43 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
       timer.unref();
       terminating.set(child, timer);
     }
+  };
+
+  /** The files, arguments and `panqe` session of one script, and how to clean them up. */
+  const stage = async (
+    id: number,
+    path: string,
+    local: boolean,
+    { code, ext, name }: Pick<RunnableBlockInput, "code" | "name"> & { ext?: string },
+  ) => {
+    const { script, cwd, temp } = await prepare(id, path, code, local, ext);
+    let session: Awaited<ReturnType<typeof openScriptSession>> | undefined;
+    const cleanup = async () => {
+      try {
+        await session?.close();
+      } finally {
+        if (temp) await rm(temp, { force: true });
+      }
+    };
+    try {
+      if (host) session = await openScriptSession(host, path);
+      else if (name) throw new Error("Named code blocks aren't available here.");
+    } catch (error) {
+      // Only a named block depends on the session: anything else still runs.
+      if (name) {
+        await cleanup();
+        throw error;
+      }
+      console.error("panqe script api:", error);
+    }
+    const preload = session ? ["--preload", session.script] : [];
+    const args = name
+      ? [bun, session!.script]
+      : usesBunTest(code)
+        ? [bun, "test", ...preload, script]
+        : [bun, ...preload, script];
+    const env = { ...runEnv(), ...session?.env, ...(name && { PANQE_BLOCK: script }) };
+    return { args, cwd, env, cleanup, outcome: () => session?.outcome() };
   };
 
   const createOutputPump = (id: number) => {
@@ -134,14 +183,16 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
     stop();
     const token = generation;
     const started = performance.now();
-    const { script, cwd, temp } = await prepare(id, path, content, local, ext);
+    const { args, cwd, env, cleanup } = await stage(id, path, local, {
+      code: content,
+      ...(ext && { ext }),
+    });
     if (token !== generation) {
-      if (temp) await rm(temp, { force: true });
+      await cleanup();
       sink.exit({ id, code: null, signal: "SIGTERM", ms: Math.round(performance.now() - started) });
       return { done: Promise.resolve() };
     }
     let child;
-    const args = usesBunTest(content) ? [bun, "test", script] : [bun, script];
     try {
       child = Bun.spawn(args, {
         cwd,
@@ -149,10 +200,10 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        env: runEnv(),
+        env,
       });
     } catch (error) {
-      if (temp) await rm(temp, { force: true });
+      await cleanup();
       throw error;
     }
     children.add(child);
@@ -168,7 +219,7 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
         clearTimeout(terminating.get(child));
         terminating.delete(child);
         try {
-          if (temp) await rm(temp, { force: true });
+          await cleanup();
         } finally {
           sink.exit({
             id,
@@ -206,7 +257,7 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
     stop();
     const token = generation;
     const started = performance.now();
-    const allBunTest = blocks.every((block) => usesBunTest(block.code));
+    const allBunTest = blocks.every((block) => !block.name && usesBunTest(block.code));
     const { flush, emit, pump } = createOutputPump(id);
 
     const done = (async () => {
@@ -225,18 +276,21 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
             const prefix = i > 0 ? "\n" : "";
             emit(
               "stdout",
-              `${prefix}── [${i + 1}/${blocks.length}] ${block.lang} (line ${block.startLine}) ──\n`,
+              `${prefix}── [${i + 1}/${blocks.length}] ${block.name ? `#${block.name}` : block.lang} (line ${block.startLine}) ──\n`,
             );
           }
-          const { script, cwd, temp } = await prepare(id, path, block.code, local, ext);
+          const blockStarted = performance.now();
+          const { args, cwd, env, cleanup, outcome } = await stage(id, path, local, {
+            ...block,
+            ext,
+          });
           if (token !== generation) {
-            if (temp) await rm(temp, { force: true });
+            await cleanup();
             exitCode = null;
             exitSignal = "SIGTERM";
             break;
           }
           let child: Subprocess<"ignore", "pipe", "pipe">;
-          const args = usesBunTest(block.code) ? [bun, "test", script] : [bun, script];
           try {
             child = Bun.spawn(args, {
               cwd,
@@ -244,10 +298,10 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
               stdin: "ignore",
               stdout: "pipe",
               stderr: "pipe",
-              env: runEnv(),
+              env,
             });
           } catch (error) {
-            if (temp) await rm(temp, { force: true });
+            await cleanup();
             throw error;
           }
           children.add(child);
@@ -259,12 +313,30 @@ export const createRunner = (sink: RunSink, bun: string = process.execPath) => {
               exitSignal = child.signalCode;
               break;
             }
+            if (block.name) {
+              let reported: BlockOutcome | undefined = outcome();
+              if (!reported) {
+                const error = `exited with code ${child.exitCode} before returning a value.`;
+                reported = { ok: false, error };
+                emit("stderr", `#${block.name} ${error}\n`);
+                exitCode ||= 1;
+              }
+              if (reported.ok) {
+                const shown = JSON.stringify(reported.value);
+                emit(
+                  "stdout",
+                  `#${block.name} = ${shown.length > 200 ? `${shown.slice(0, 200)}…` : shown}\n`,
+                );
+              }
+              const ms = Math.round(performance.now() - blockStarted);
+              sink.block?.({ id, name: block.name, ms, outcome: reported });
+            }
             if (child.exitCode && exitCode === 0) exitCode = child.exitCode;
           } finally {
             children.delete(child);
             clearTimeout(terminating.get(child));
             terminating.delete(child);
-            if (temp) await rm(temp, { force: true });
+            await cleanup();
           }
         }
       } catch (error) {

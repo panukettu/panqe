@@ -1,4 +1,6 @@
+import { PANQE_TYPES, parseBlockInfo } from "./dynamic-markdown";
 import { isRunnable, languageForPath } from "./languages";
+import type { BlockInfo } from "./types";
 
 /** Markdown fenced code blocks that Bun can run directly via runShortcut. */
 export type RunnableFence = {
@@ -14,6 +16,8 @@ export type RunnableFence = {
   to: number;
   /** 1-based line number in the Markdown document where `code` starts. */
   startLine: number;
+  /** Set for a named (dynamic) block. */
+  block?: BlockInfo;
 };
 
 /** Resolved runnable code for either a runnable file or a Markdown embedded fence. */
@@ -22,6 +26,7 @@ export type RunnableTarget = {
   ext?: string;
   lang?: string;
   fenceIndex?: number;
+  block?: BlockInfo;
 };
 
 const FENCE_EXTENSIONS: Record<string, string> = {
@@ -56,6 +61,7 @@ export const findRunnableFences = (text: string): RunnableFence[] => {
           from: number;
           bodyStart: number;
           startLine: number;
+          block?: BlockInfo;
         };
       }
     | undefined;
@@ -75,6 +81,7 @@ export const findRunnableFences = (text: string): RunnableFence[] => {
         // CommonMark: backtick info strings cannot contain backticks.
         if (marker[0] !== "`" || !info.includes("`")) {
           const parsed = fenceExtension(info);
+          const block = parsed && parseBlockInfo(info);
           open = {
             char: marker[0]!,
             length: marker.length,
@@ -85,6 +92,7 @@ export const findRunnableFences = (text: string): RunnableFence[] => {
                 from: offset,
                 bodyStart: Math.min(nextOffset, text.length),
                 startLine: lineNumber + 1,
+                ...(block && { block }),
               },
             }),
           };
@@ -101,6 +109,7 @@ export const findRunnableFences = (text: string): RunnableFence[] => {
             from: open.runnable.from,
             to: lineEnd,
             startLine: open.runnable.startLine,
+            ...(open.runnable.block && { block: open.runnable.block }),
           });
         }
         open = undefined;
@@ -119,6 +128,7 @@ export const findRunnableFences = (text: string): RunnableFence[] => {
       from: open.runnable.from,
       to: text.length,
       startLine: open.runnable.startLine,
+      ...(open.runnable.block && { block: open.runnable.block }),
     });
   }
 
@@ -163,7 +173,13 @@ export const resolveRunnableTarget = (
           : -1;
   if (idx === -1) return undefined;
   const fence = fences[idx]!;
-  return { code: fence.code, ext: fence.ext, lang: fence.lang, fenceIndex: idx };
+  return {
+    code: fence.code,
+    ext: fence.ext,
+    lang: fence.lang,
+    fenceIndex: idx,
+    ...(fence.block && { block: fence.block }),
+  };
 };
 
 /** Language server view of a Markdown file's JS/TS fences (see `maskFences`). */
@@ -219,5 +235,6 @@ export const maskFences = (text: string): MaskedFences | undefined => {
   }
   blankUntil(text.length);
   parts.push(unclosedBlock ? "\n}\nexport {};\n" : "\nexport {};\n");
+  if (fences.some(({ code }) => /\bpanqe\b/.test(code))) parts.push(`${PANQE_TYPES}\n`);
   return { text: parts.join(""), ext: fenceLanguage(fences) };
 };

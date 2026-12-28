@@ -362,6 +362,67 @@ export type RunnableBlockInput = {
   ext: string;
   lang: string;
   startLine: number;
+  /** A dynamic Markdown block: its default export is reported as a `BlockResult`. */
+  name?: string;
+};
+
+/** What follows the language of a named fence, e.g. `ts #users hidden cache=5m`. */
+export type BlockInfo = {
+  name: string;
+  hidden?: boolean;
+  collapsed?: boolean;
+  /** Run All reuses a result younger than this. */
+  cacheMs?: number;
+  /** A modifier that couldn't be read. */
+  error?: string;
+};
+
+/** A parsed `{{name.path | renderer arg}}` token. */
+export type BlockExpression = { name: string; path: string[]; renderer: string; arg?: string };
+
+/** A named block's default export as JSON data, or why there is none. */
+export type BlockOutcome = { ok: true; value: unknown } | { ok: false; error: string };
+export type BlockResult = { id: number; name: string; ms: number; outcome: BlockOutcome };
+
+/** A named block's latest run, kept in the webview's memory. */
+export type BlockState = {
+  runId: number;
+  /** The code that ran: the block's result is stale once it differs. */
+  code: string;
+  status: "running" | "ready" | "error" | "stopped";
+  /** The last value; a rerun keeps showing it until it settles. */
+  value?: unknown;
+  error?: string;
+  ms?: number;
+  /** Epoch ms when it settled. */
+  at?: number;
+};
+
+/** A named block's place in the document (character offsets). */
+export type NamedBlock = BlockInfo & { from: number; to: number; bodyFrom: number; bodyTo: number };
+
+/** What the Markdown preview needs to show and run the open document's named blocks. */
+export type DynamicPreview = {
+  get: (name: string) => BlockState | undefined;
+  subscribe: (listener: () => void) => () => void;
+  run: (name: string) => void;
+  openLink: (url: string) => void;
+};
+
+/** An element (or text) of a rendered block value. */
+export type ViewNode =
+  | string
+  | { tag: string; className?: string; attrs?: Record<string, string>; children: ViewNode[] };
+
+/** What executing a saved .http file returns (src/bun/http.ts). */
+export type HttpResult = { body: unknown; status: number; headers: Record<string, string> };
+
+/** The main process side of the `panqe` script global. `docPath` picks the workspace. */
+export type ScriptHost = {
+  read: (docPath: string, path: string) => Promise<string>;
+  list: (docPath: string, path: string) => Promise<DirEntry[]>;
+  tasks: (docPath: string) => Promise<TaskList[]>;
+  http: (source: string) => Promise<HttpResult>;
 };
 
 export type AppRPC = {
@@ -649,6 +710,8 @@ export type AppRPC = {
       cloudChanged: CloudChange;
       runOutput: RunOutput;
       runExit: RunExit;
+      /** A named Markdown block finished; sent before its run's `runExit`. */
+      blockResult: BlockResult;
       /** App auto-update state changed (checking, downloading, ready, up-to-date, error). */
       update: UpdateState;
     };
@@ -695,7 +758,11 @@ export type SecretStore = {
 };
 
 /** Where a run's output and exit go (RPC messages to the webview). */
-export type RunSink = { output: (chunk: RunOutput) => void; exit: (exit: RunExit) => void };
+export type RunSink = {
+  output: (chunk: RunOutput) => void;
+  exit: (exit: RunExit) => void;
+  block?: (result: BlockResult) => void;
+};
 
 /** Access tokens for API calls; `invalidate` drops a cached one the API refused. */
 export type AccessTokens = { get: () => Promise<string>; invalidate: () => void };

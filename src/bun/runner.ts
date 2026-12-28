@@ -85,8 +85,10 @@ export const createRunner = (
     try {
       if (process.platform === "win32") child.kill(name);
       else process.kill(-child.pid, name);
+      return true;
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+      return false;
     }
   };
   const stop = () => {
@@ -158,13 +160,56 @@ export const createRunner = (
       pending = pending ? { ...pending, text: pending.text + text } : { id, stream, text };
       timer ??= setTimeout(flush, FLUSH_MS);
     };
-    const pump = async (stream: ReadableStream<Uint8Array>, name: RunOutput["stream"]) => {
+    const pump = async (
+      stream: ReadableStream<Uint8Array>,
+      name: RunOutput["stream"],
+      drain?: AbortSignal,
+    ) => {
       const decoder = new TextDecoder();
-      for await (const chunk of stream) emit(name, decoder.decode(chunk, { stream: true }));
+      const reader = stream.getReader();
+      const cancel = () => void reader.cancel().catch(() => {});
+      drain?.addEventListener("abort", cancel);
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          emit(name, decoder.decode(value, { stream: true }));
+        }
+      } finally {
+        drain?.removeEventListener("abort", cancel);
+        reader.releaseLock();
+      }
       const rest = decoder.decode();
       if (rest) emit(name, rest);
     };
-    return { flush, emit, pump };
+    const pumpNamed = async (child: Subprocess<"ignore", "pipe", "pipe">) => {
+      // A descendant can inherit the pipes past the block's exit. Allow buffered logs
+      // to drain, then stop only our detached group. Other groups can still hold a pipe.
+      const drain = new AbortController();
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const stopWriters = () => {
+        if (process.platform === "win32" || !signal(child, "SIGTERM")) {
+          drain.abort();
+          return;
+        }
+        timeout = setTimeout(() => {
+          signal(child, "SIGKILL");
+          drain.abort();
+        }, 250);
+      };
+      try {
+        await Promise.all([
+          pump(child.stdout, "stdout", drain.signal),
+          pump(child.stderr, "stderr", drain.signal),
+          child.exited.then(() => {
+            if (children.has(child)) timeout = setTimeout(stopWriters, 100);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
+    return { flush, emit, pump, pumpNamed };
   };
 
   const launch = async (
@@ -258,7 +303,7 @@ export const createRunner = (
     const token = generation;
     const started = performance.now();
     const allBunTest = blocks.every((block) => !block.name && usesBunTest(block.code));
-    const { flush, emit, pump } = createOutputPump(id);
+    const { flush, emit, pump, pumpNamed } = createOutputPump(id);
 
     const done = (async () => {
       let exitCode: number | null = 0;
@@ -306,8 +351,11 @@ export const createRunner = (
           }
           children.add(child);
           try {
-            await Promise.all([pump(child.stdout, "stdout"), pump(child.stderr, "stderr")]);
-            await child.exited;
+            if (block.name) await pumpNamed(child);
+            else {
+              await Promise.all([pump(child.stdout, "stdout"), pump(child.stderr, "stderr")]);
+              await child.exited;
+            }
             if (child.signalCode) {
               exitCode = null;
               exitSignal = child.signalCode;

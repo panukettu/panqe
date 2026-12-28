@@ -17,13 +17,13 @@ There are {{users.total}} users.
 
 A block is dynamic when `#name` follows its language: `ts`, `typescript`, `mts`, `tsx`, `js`, `javascript`, `mjs` or `jsx`. Names start with a letter or `_`, then take letters, digits, `_` and `-`. They must be unique in the document. Fences without a name work as before.
 
-The result is the block's `export default`. A promise is awaited, and a function is called and its result awaited. Results are plain data:
+The result is the block's `export default`. Panqe calls an exported function and awaits its result. It also awaits promises in the export, including array items and object properties. Results are plain data:
 
 - Dates become ISO strings, Maps objects, Sets and typed arrays arrays, and bigints strings.
 - A `Blob` becomes a `data:` URL. Give it a type (`new Blob([bytes], { type: "image/png" })`) to show it with `image`.
 - Circular references and results over 2 MB as JSON are errors.
 
-The block's process ends once its default export settles, even with timers or servers still open.
+The block's process ends once its default export settles, even with timers or servers still open. If a child process keeps stdout or stderr open, Panqe briefly drains the output and stops the remaining processes in the block's group. A child in a separate process group can continue running, but its output is disconnected.
 
 | Modifier    | Effect                                                                           |
 | ----------- | -------------------------------------------------------------------------------- |
@@ -43,7 +43,7 @@ Blocks run only when you ask. Opening or saving a document never runs a named bl
 
 Running one block always ignores its cache. Each block is its own Bun process next to the document, so relative imports and `node_modules` resolve as in a file there. Blocks don't share variables. Logs and errors appear in the output panel.
 
-Results belong to one document and stay in memory. They are never written to the document, and are gone after panqe quits or lets go of the document. After an edit to the block they are dimmed until it runs again.
+Run All checks for duplicate names before skipping cached blocks. Results stay in the window's memory across file switches, including runs that finish in the background. Panqe keeps up to 64 completed block names per file across 12 recent files and protects running blocks from eviction. Renaming a file in Panqe moves its results to the new path. Deleting the file or closing the window clears its results. After an edit to a block its result is dimmed until it runs again.
 
 ## Showing results
 

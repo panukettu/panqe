@@ -49,7 +49,7 @@ const toData = async (value, parents = []) => {
   if (Array.isArray(value) || value instanceof Set || ArrayBuffer.isView(value)) {
     const items = [];
     for (const item of value instanceof DataView ? [] : value) {
-      items.push((await toData(item, next)) ?? null);
+      items.push((await toData(await item, next)) ?? null);
     }
     return items;
   }

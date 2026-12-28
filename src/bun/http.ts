@@ -41,10 +41,13 @@ export async function sendHttp(source: string, context: HttpContext): Promise<Ht
     );
   }
   if (bytes > MAX_BYTES) throw new Error("Response exceeds the 1 MiB playground limit.");
+  const responseHeaders = Object.fromEntries(response.headers);
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length) responseHeaders["set-cookie"] = cookies.join("\n");
   const result: HttpResponse = {
     status: response.status,
     statusText: response.statusText,
-    headers: Object.fromEntries(response.headers),
+    headers: responseHeaders,
     body: text,
     elapsedMs: Math.round(performance.now() - started),
     bytes,
@@ -55,7 +58,16 @@ export async function sendHttp(source: string, context: HttpContext): Promise<Ht
     /^\s*[[{]/.test(text)
   ) {
     try {
-      result.body = JSON.parse(text);
+      // Bun supplies the original token even when the parsed number has already rounded.
+      result.body = JSON.parse(text, (_key, value, context?: { source?: string }) => {
+        const source = context?.source;
+        return typeof value === "number" &&
+          !Number.isSafeInteger(value) &&
+          source &&
+          /^-?\d+$/.test(source)
+          ? source
+          : value;
+      });
     } catch {
       /* Keep malformed JSON readable. */
     }

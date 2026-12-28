@@ -23,6 +23,18 @@ describe(".http documents", () => {
     expect(() => readHttp("# @env dev\n# @use prod\nGET http://localhost")).toThrow("environment");
   });
 
+  test("request line versions and blank GET/HEAD bodies are ignored without trimming other bodies", () => {
+    for (const method of ["GET", "HEAD"]) {
+      for (const version of ["HTTP/1.0", "HTTP/1.1", "HTTP/2", "HTTP/3"]) {
+        const doc = readHttp(`${method} http://localhost/HTTP/1.1?q=x ${version}  \r\n\r\n \t\r\n`);
+        expect(doc.url).toBe("http://localhost/HTTP/1.1?q=x");
+        expect(prepareHttp(doc).body).toBe("");
+        expect(() => prepareHttp({ ...doc, body: " x " })).toThrow("cannot send a body");
+      }
+    }
+    expect(prepareHttp(readHttp("POST http://localhost\n\n \n")).body).toBe(" \n");
+  });
+
   test("invalid inputs and missing values fail before any fetch", () => {
     for (const source of [
       "GET file:///tmp/example",
@@ -36,6 +48,37 @@ describe(".http documents", () => {
       "# @assert unknown\nGET http://localhost",
     ])
       expect(() => prepareHttp(readHttp(source))).toThrow();
+  });
+
+  test("cURL rejects shell expansions and preserves quoted or escaped literals", () => {
+    for (const argument of ["$'a\\nb'", '"$VAR"', "$VAR", "${VAR}", '"$(whoami)"', '"`whoami`"'])
+      expect(() => importCurl("curl http://localhost -d " + argument)).toThrow();
+    expect(importCurl(`curl http://localhost -d '$VAR' -d "\\$VAR"`).request.body).toBe(
+      "$VAR&$VAR",
+    );
+  });
+
+  test("HEAD and bodies round-trip through cURL without URL.parse", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(URL, "parse");
+    try {
+      Reflect.deleteProperty(URL, "parse");
+      const head = exportCurl(readHttp("HEAD http://localhost/ HTTP/1.1\n\n\n"));
+      expect(head).toContain("--head");
+      expect(head).not.toContain("-X HEAD");
+      expect(importCurl(head).request.method).toBe("HEAD");
+      expect(importCurl("curl -I http://localhost").request.method).toBe("HEAD");
+      const doc = readHttp("PATCH http://localhost/\n\n@it's $5");
+      const command = exportCurl(doc);
+      expect(command).toContain("-H 'Content-Type:'");
+      expect(importCurl(command).request).toEqual(doc);
+      const typed = { ...doc, headers: "content-type: text/plain" };
+      expect(importCurl(exportCurl(typed)).request).toEqual(typed);
+      expect(importCurl("curl -d foo http://localhost").request.headers).toContain(
+        "application/x-www-form-urlencoded",
+      );
+    } finally {
+      if (descriptor) Object.defineProperty(URL, "parse", descriptor);
+    }
   });
 
   test("cURL parses quoted literals without a shell, keeps credentials private and round-trips the body", () => {
@@ -64,6 +107,42 @@ describe(".http documents", () => {
     ])
       expect(() => importCurl(command)).toThrow();
   });
+});
+
+test("scripts, assertions and chained requests see exact integer IDs and every cookie", async () => {
+  const cookies = ["first=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT", "second=2; HttpOnly"];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path !== "/") return Response.json({ path, type: request.headers.get("content-type") });
+      const headers = new Headers({ "content-type": "application/json" });
+      for (const cookie of cookies) headers.append("Set-Cookie", cookie);
+      return new Response(
+        '{"id":9223372036854775807,"items":[-9007199254740993,9007199254740991,1.25,1e20]}',
+        { headers },
+      );
+    },
+  });
+  try {
+    const response = await executeHttp(`# @assert body.id = 9223372036854775807
+# @assert headers.set-cookie contains first=1
+# @assert headers.set-cookie contains second=2
+GET ${server.url} HTTP/1.1\n\n\n`);
+    expect(response.body).toEqual({
+      id: "9223372036854775807",
+      items: ["-9007199254740993", Number.MAX_SAFE_INTEGER, 1.25, 1e20],
+    });
+    expect(response.headers["set-cookie"]).toBe(cookies.join("\n"));
+    expect(response.assertions.map(({ passed }) => passed)).toEqual([true, true, true]);
+    const chained = await sendHttp(`POST ${server.url}{{previous.body.id}}\n\nplain`, {
+      previous: response,
+    });
+    expect(chained.body).toEqual({ path: "/9223372036854775807", type: null });
+  } finally {
+    server.stop(true);
+  }
 });
 
 test("standalone executor and playground use real loopback requests, including chaining, private auth and checks", async () => {

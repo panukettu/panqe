@@ -29,7 +29,8 @@ Content-Type: application/json
 - **variables** adds or removes named environments. Select one in **Environment** and enter one `name=value` per line. The selected name and all environments are saved. The default environment is `default`.
 - **params** appends URL-encoded `name=value` pairs, one per line. Repeated keys are allowed. A query already in the URL stays there.
 - **headers** accepts one `Name: value` per line. Bun manages Host, Content-Length and Transfer-Encoding.
-- **body** is text. Set Content-Type in headers for JSON or other formats. GET and HEAD must have an empty body.
+- An optional version such as `HTTP/1.1` after the URL is ignored.
+- **body** is text. Set Content-Type in headers for JSON or other formats. GET and HEAD ignore whitespace-only bodies and reject other bodies.
 - **assertions** takes one rule per line. Compare `status`, `headers.<name>`, `body` or a path like `body.items.0.id` with `=` or `contains`. Comparisons use text. A missing path fails. See **checks** for each result.
 
 Panqe replaces `{{name}}` once in the URL, parameter names and values, header values, body and expected values. In the URL and body, substitution is literal. Supply any required escaping yourself. Missing values and malformed rules stop the request before it is sent.
@@ -40,13 +41,17 @@ Use **auth** for a bearer token, Basic `username:password` or an X-API-Key value
 
 **All other request fields are plain text and can sync**, including variables, URLs, custom headers and bodies. Avoid putting secrets there. A server may also echo sensitive data in its response.
 
-Paste a single command into **cURL**, review the URL, headers and body for secrets, then choose **Replace from cURL**. This replaces the whole document, including its environments and assertions. Panqe parses literal quoted arguments and line continuations without running a shell. It accepts common options including `-X`, `-H`, `-u`, `--url`, `-d`, `--data-raw`, `--data-binary` and `--json`. File uploads, shell expansion and arbitrary flags are unsupported. Recognized bearer, Basic and X-API-Key values go to the private field. Cookie headers are rejected.
+Paste a single command into **cURL**, review the URL, headers and body for secrets, then choose **Replace from cURL**. This replaces the whole document, including its environments and assertions. Panqe parses literal quoted arguments and line continuations without running a shell. It accepts common options including `-X`, `-I`/`--head`, `-H`, `-u`, `--url`, `-d`, `--data-raw`, `--data-binary` and `--json`. File uploads, shell expansion and arbitrary flags are unsupported. Single-quote literal dollar signs and backticks or escape them with a backslash. Recognized bearer, Basic and X-API-Key values go to the private field. Cookie headers are rejected.
 
 **Copy as cURL** resolves saved variables, substitutes placeholders for private auth and masks common sensitive headers. Requests that require previous response data must have those references removed or replaced before export.
+
+HEAD exports use `--head`. For bodies without a Content-Type, `-H 'Content-Type:'` suppresses cURL's default form encoding header. Importing the command preserves that omission.
 
 ## Responses and chaining
 
 The response shows status, elapsed milliseconds, byte count, formatted JSON or UTF-8 text, headers and checks. Redirects appear as responses. Panqe sends no automatic follow-up. Requests time out after eight seconds and responses over 1 MiB are rejected.
+
+JSON integer literals outside JavaScript's safe integer range arrive as strings with all digits intact in the preview, assertions, chained requests and scripts. Each Set-Cookie header appears on a separate line. Scripts receive the values joined by newlines in `headers["set-cookie"]`.
 
 The window keeps the latest 12 responses across files in memory. **Response history** shows entries for the current file and environment. **Clear history** removes those entries. Closing the window's session discards the history. Responses never become part of the synced file.
 

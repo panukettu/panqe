@@ -106,7 +106,7 @@ export function readHttp(source: string): HttpRequest {
       "Expected METHOD URL, then headers and an optional blank line before the body.",
     );
   request.method = match[1]!.toUpperCase();
-  request.url = match[2]!;
+  request.url = match[2]!.replace(/\s+HTTP\/\d+(?:\.\d+)?\s*$/i, "");
   const separator = lines.indexOf("", index + 1);
   request.headers = lines
     .slice(index + 1, separator === -1 ? undefined : separator)
@@ -174,6 +174,22 @@ function lookup(previous: HttpContext["previous"], path: string): unknown {
 
 const asText = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
 
+export function parseHttpUrl(text: string) {
+  try {
+    const url = new URL(text);
+    if (
+      ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      !/[\r\n]/.test(text)
+    )
+      return url;
+  } catch {
+    // URL constructor errors can contain the resolved URL.
+  }
+  throw new Error("Enter an HTTP(S) URL without embedded credentials.");
+}
+
 export function resolveHttpUrl(request: HttpRequest, context: HttpContext = {}) {
   const vars = new Map(pairs(request.environments[request.environment]!, "=", "variable=value"));
   const expand = (text: string) =>
@@ -185,9 +201,7 @@ export function resolveHttpUrl(request: HttpRequest, context: HttpContext = {}) 
       if (value === undefined) throw new Error(`No value for {{${name}}}.`);
       return asText(value);
     });
-  const url = URL.parse(expand(request.url));
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password)
-    throw new Error("Enter an HTTP(S) URL without embedded credentials.");
+  const url = parseHttpUrl(expand(request.url));
   for (const [name, value] of pairs(request.params, "=", "parameter=value"))
     url.searchParams.append(expand(name), expand(value));
   return { url, expand };
@@ -225,9 +239,11 @@ export function prepareHttp(request: HttpRequest, context: HttpContext = {}) {
           : credential;
     headers.set(name, value);
   }
-  const body = expand(request.body);
-  if (body && (method === "GET" || method === "HEAD"))
-    throw new Error(`${method} cannot send a body.`);
+  let body = expand(request.body);
+  if (method === "GET" || method === "HEAD") {
+    if (body.trim()) throw new Error(`${method} cannot send a body.`);
+    body = "";
+  }
   const assertions = request.assertions
     .split("\n")
     .filter((line) => line.trim())

@@ -108,7 +108,7 @@ function Responses({ entries, clear }: { entries: HttpEntry[]; clear: () => void
         <pre>
           {tab === "headers"
             ? Object.entries(headers)
-                .map(([name, value]) => name + ": " + value)
+                .flatMap(([name, value]) => value.split("\n").map((line) => name + ": " + line))
                 .join("\n")
             : typeof body === "string"
               ? body || "(empty body)"

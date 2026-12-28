@@ -15,7 +15,6 @@ import {
   isListedLocalFile,
 } from "../shared/cloud";
 import { isConfigDocKind, resolveCloseAction } from "../shared/close-action";
-import { blockProblem } from "../shared/dynamic-markdown";
 import { findRunnableFences, type RunnableFence, resolveRunnableTarget } from "../shared/fences";
 import { resolveFormatterRule } from "../shared/formatter";
 import { DEFAULT_KEYBINDINGS } from "../shared/keybindings";
@@ -493,11 +492,12 @@ function App() {
   }, [blockResults]);
 
   /** Run fences of the open document in order, collecting the named ones' results. */
-  const runFences = (path: string, fences: readonly RunnableFence[]) => {
-    const problem = blockProblem(fences.flatMap(({ block }) => (block ? [block] : [])));
+  const runFences = (path: string, fences: readonly RunnableFence[], useCache = false) => {
+    const { problem, due } = blockResults.plan(path, fences, useCache);
     setError(problem);
     if (problem) return;
-    const blocks = fences.map(({ code, ext, lang, startLine, block }) => ({
+    if (!due.length) return flash("all blocks are cached · run one to refresh it");
+    const blocks = due.map(({ code, ext, lang, startLine, block }) => ({
       code,
       ext,
       lang,
@@ -697,7 +697,7 @@ function App() {
     ].filter((path): path is string => path !== undefined);
     const retained = saver.retain(paths);
     const kept = new Set(retained);
-    blockResults.forget((path) => !kept.has(path));
+    if (shownPath.current) blockResults.visit(shownPath.current);
     for (const path of lastFenceIndexRef.current.keys()) {
       if (!kept.has(path)) lastFenceIndexRef.current.delete(path);
     }
@@ -2622,12 +2622,7 @@ function App() {
       setError("no runnable JS/TS code blocks in this Markdown file.");
       return;
     }
-    const due = fences.filter(
-      ({ block, code }) =>
-        !block?.cacheMs || !blockResults.isFresh(path, block.name, code, block.cacheMs),
-    );
-    if (due.length) runFences(path, due);
-    else flash("all blocks are cached · run one to refresh it");
+    runFences(path, fences, true);
   };
 
   const closeThemes = (revert = true) => {

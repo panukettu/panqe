@@ -74,6 +74,60 @@ const setup = (overrides: Partial<ScriptHost> = {}) => {
 };
 
 describe("named Markdown blocks", () => {
+  test("awaits promises in nested arrays and reports rejected items", async () => {
+    const { block, runBlocks } = setup();
+    expect(
+      await runBlocks(
+        block("array", 'export default [panqe.files.read("one.md"), [Promise.resolve(2n)]]'),
+        block("failure", 'export default [Promise.reject(new Error("array item failed"))]'),
+      ),
+    ).toEqual([
+      { ok: true, value: ["saved one.md", ["2"]] },
+      { ok: false, error: "array item failed" },
+    ]);
+  });
+
+  for (const detached of [false, true]) {
+    const group = detached ? "a separate group" : "the block's group";
+    test.skipIf(process.platform === "win32")(
+      `inherited output pipes in ${group} do not delay the next block`,
+      async () => {
+        const { block, runBlocks, exits, text } = setup();
+        const [parent, next] = await runBlocks(
+          block(
+            "parent",
+            `const child = Bun.spawn(["/bin/sleep", "3"], {
+  detached: ${detached}, stdout: "inherit", stderr: "inherit"
+});
+child.unref();
+console.log("before exit");
+export default child.pid;`,
+          ),
+          block("next", "export default 2"),
+        );
+        if (!parent?.ok) throw new Error("no child pid");
+        const pid = Number(parent.value);
+        try {
+          expect(exits[0]?.ms).toBeLessThan(2000);
+          expect(exits[0]?.code).toBe(0);
+          expect(next).toEqual({ ok: true, value: 2 });
+          expect(text("stdout")).toContain("before exit");
+          expect(await readdir(dir)).toEqual([]);
+          if (detached) expect(process.kill(pid, 0)).toBe(true);
+          else expect(() => process.kill(pid, 0)).toThrow();
+        } finally {
+          if (detached) {
+            try {
+              process.kill(pid, "SIGTERM");
+            } catch {
+              // Already exited.
+            }
+          }
+        }
+      },
+    );
+  }
+
   test("report their default export as data, with relative imports, and leave no files", async () => {
     await Bun.write(join(dir, "dep.ts"), "export const items = [1, 2];");
     const { block, runBlocks, exits, text } = setup();

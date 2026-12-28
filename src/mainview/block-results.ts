@@ -1,4 +1,9 @@
+import { blockProblem } from "../shared/dynamic-markdown";
+import type { RunnableFence } from "../shared/fences";
 import type { BlockResult, BlockState, RunnableBlockInput } from "../shared/types";
+
+const MAX_DOCUMENTS = 12;
+const MAX_BLOCKS = 64;
 
 /**
  * Results of named Markdown blocks, by document and block name. They live in
@@ -8,8 +13,43 @@ export const createBlockResults = () => {
   const documents = new Map<string, Map<string, BlockState>>();
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((listener) => listener());
+  // Editor buffers can go away on every file switch. Keep a separate recency order.
+  const visit = (path: string) => {
+    const states = documents.get(path);
+    if (!states) return;
+    documents.delete(path);
+    documents.set(path, states);
+  };
+  const trim = () => {
+    for (const [path, states] of documents) {
+      if (states.size > MAX_BLOCKS) {
+        const completed = [...states].filter(([, state]) => state.status !== "running");
+        for (const [name] of completed.slice(0, -MAX_BLOCKS)) states.delete(name);
+      }
+      if (
+        documents.size > MAX_DOCUMENTS &&
+        ![...states.values()].some((s) => s.status === "running")
+      )
+        documents.delete(path);
+    }
+  };
+  const isFresh = (path: string, name: string, code: string, cacheMs: number, now = Date.now()) => {
+    const state = documents.get(path)?.get(name);
+    return state?.status === "ready" && state.code === code && now - state.at! < cacheMs;
+  };
 
   return {
+    visit,
+    isFresh,
+    plan: (path: string, fences: readonly RunnableFence[], useCache: boolean) => {
+      const problem = blockProblem(fences.flatMap(({ block }) => (block ? [block] : [])));
+      if (problem) return { problem, due: [] };
+      const due = fences.filter(
+        ({ block, code }) =>
+          !useCache || !block?.cacheMs || !isFresh(path, block.name, code, block.cacheMs),
+      );
+      return { problem, due };
+    },
     get: (path: string, name: string) => documents.get(path)?.get(name),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -21,6 +61,7 @@ export const createBlockResults = () => {
       for (const { name, code } of blocks) {
         if (!name) continue;
         const { value } = states.get(name) ?? {};
+        states.delete(name);
         states.set(name, {
           runId: id,
           code,
@@ -33,7 +74,7 @@ export const createBlockResults = () => {
     },
     /** Found by run, not path: the document may have been renamed meanwhile. */
     settle: ({ id, name, ms, outcome }: BlockResult) => {
-      for (const states of documents.values()) {
+      for (const [path, states] of documents) {
         const state = states.get(name);
         if (state?.runId !== id) continue;
         const base = { runId: id, code: state.code, ms, at: Date.now() };
@@ -43,7 +84,10 @@ export const createBlockResults = () => {
             ? { ...base, status: "ready", value: outcome.value }
             : { ...base, status: "error", error: outcome.error },
         );
+        visit(path);
+        trim();
         changed();
+        return;
       }
     },
     /** Run `id` is over: blocks it never got to are stopped. */
@@ -56,18 +100,16 @@ export const createBlockResults = () => {
           any = true;
         }
       }
-      if (any) changed();
-    },
-    /** Whether Run All can keep this block's result (`cache=5m`, same code). */
-    isFresh: (path: string, name: string, code: string, cacheMs: number, now = Date.now()) => {
-      const state = documents.get(path)?.get(name);
-      return state?.status === "ready" && state.code === code && now - state.at! < cacheMs;
+      if (any) {
+        trim();
+        changed();
+      }
     },
     rename: (from: string, to: string) => {
       const states = documents.get(from);
-      if (!states) return;
       documents.delete(from);
-      documents.set(to, states);
+      documents.delete(to);
+      if (states) documents.set(to, states);
     },
     forget: (match: (path: string) => boolean) => {
       for (const path of documents.keys()) if (match(path)) documents.delete(path);

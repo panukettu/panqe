@@ -198,6 +198,56 @@ describe("block results", () => {
     expect(results.isFresh("/a.md", "a", "1", 1000, at! + 1000)).toBe(false);
     expect(results.isFresh("/a.md", "a", "2", 1000, at)).toBe(false);
   });
+
+  test("file switches keep recent results and pending runs, but deletion and path reuse discard them", () => {
+    const results = createBlockResults();
+    results.begin("/pending.md", 1, [block]);
+    results.begin("/recent.md", 2, [block]);
+    results.settle(ready(2, "recent"));
+    for (let id = 3; id < 25; id++) {
+      results.visit("/recent.md");
+      results.begin(`/${id}.md`, id, [block]);
+      results.settle(ready(id, id));
+      results.finish(id);
+    }
+    results.settle(ready(1, "late"));
+    expect(results.get("/pending.md", "a")?.value).toBe("late");
+    expect(results.get("/recent.md", "a")?.value).toBe("recent");
+    expect(results.get("/3.md", "a")).toBeUndefined();
+    results.begin("/deleted.md", 25, [block]);
+    results.forget((path) => path === "/deleted.md");
+    results.settle(ready(25, "discarded"));
+    expect(results.get("/deleted.md", "a")).toBeUndefined();
+    results.rename("/uncached.md", "/recent.md");
+    expect(results.get("/recent.md", "a")).toBeUndefined();
+  });
+
+  test("a document retains a bounded number of completed names", () => {
+    const results = createBlockResults();
+    for (let id = 1; id <= 70; id++) {
+      const name = "block" + id;
+      results.begin("/a.md", id, [{ ...block, name }]);
+      results.settle({ ...ready(id, id), name });
+      results.finish(id);
+    }
+    expect(results.get("/a.md", "block1")).toBeUndefined();
+    expect(results.get("/a.md", "block70")?.value).toBe(70);
+  });
+
+  test("Run All validates even when one or both duplicate names have fresh results", () => {
+    const results = createBlockResults();
+    const source = "```ts #a cache=5m\n1\n```\n";
+    const fences = findRunnableFences(source);
+    results.begin("/a.md", 1, [{ ...block, code: fences[0]!.code }]);
+    results.settle(ready(1, 1));
+    expect(results.plan("/a.md", fences, true).due).toEqual([]);
+    expect(results.plan("/a.md", fences, false).due).toEqual(fences);
+    for (const other of [source, source.replace("1", "2")]) {
+      const plan = results.plan("/a.md", findRunnableFences(source + other), true);
+      expect(plan.problem).toContain("two code blocks");
+      expect(plan.due).toEqual([]);
+    }
+  });
 });
 
 describe("dynamic Markdown preview", () => {

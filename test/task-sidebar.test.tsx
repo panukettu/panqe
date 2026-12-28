@@ -25,6 +25,8 @@ const defaults = {
   onOpenRelPath: noop,
   onQuickAddTask: noop,
   onDeleteTask: noop,
+  onSaveTemplate: noop,
+  onUseTemplate: noop,
   onNewTaskFile: noop,
   onNewListFile: noop,
   onDeleteFile: noop,

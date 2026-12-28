@@ -117,6 +117,15 @@ import {
   writeLocalFiles,
 } from "./store";
 import { loadWindowFrame, saveWindowFrame } from "./window-state";
+import {
+  cloudTemplates,
+  createFromTemplate,
+  deleteTemplate,
+  listTemplates,
+  localTemplates,
+  saveTemplate,
+  type TemplateStore,
+} from "./task-templates";
 import { watchTasks } from "./task-watch";
 import { createAppUpdater } from "./updater";
 
@@ -757,6 +766,27 @@ const taskTreeStore = async (settings: Settings, kind: Workspace, provider?: Clo
   };
 };
 
+/** Run a template action in a workspace, one at a time so two copies can't claim one name. */
+const withTemplates = async <T>(
+  kind: Workspace,
+  provider: CloudProvider | undefined,
+  action: (store: TemplateStore) => Promise<T>,
+): Promise<T> => {
+  const { settings } = await loadState();
+  await moveTaskFolderOnce(settings, kind, provider);
+  if (kind === "local") return action(localTemplates(settings.local.workingDirectory, home));
+  const { location, store } = await getCloudStoreForTask(settings, provider);
+  const templates = cloudTemplates(
+    store,
+    location,
+    (relPath) => cloudLocationForRelPath(location, relPath),
+    serializeCloudEdit,
+  );
+  return serializeCloudEdit(`${location.provider}:templates`, () =>
+    withCloud(() => action(templates)),
+  );
+};
+
 const taskFolderMoves = new Map<string, Promise<void>>();
 
 /** Once per workspace and run: move a pre-0.9 `todos/` folder to `tasks/`. */
@@ -1049,6 +1079,22 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           listMainPath,
           ...(listMainContent !== undefined && { listMainContent }),
         };
+      },
+      listTaskTemplates: async ({ kind, provider }) => ({
+        templates: await withTemplates(kind, provider, listTemplates),
+      }),
+      saveTaskTemplate: ({ kind, provider, listName, taskName, templateName }) =>
+        withTemplates(kind, provider, (store) =>
+          saveTemplate(store, listName, taskName, templateName),
+        ),
+      createTaskFromTemplate: ({ kind, provider, templateName, listName, taskName }) =>
+        withTemplates(kind, provider, (store) =>
+          createFromTemplate(store, templateName, listName, taskName),
+        ),
+      deleteTaskTemplate: async ({ kind, provider, templateName }) => {
+        if (!(await dialogs.confirmDelete(`template "${templateName}"`))) return { deleted: false };
+        await withTemplates(kind, provider, (store) => deleteTemplate(store, templateName));
+        return { deleted: true };
       },
       createTaskFile: async ({ kind, provider, listName, taskName, filename }) => {
         const cleanList = listName.trim();

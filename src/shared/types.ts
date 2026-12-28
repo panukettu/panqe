@@ -408,6 +408,43 @@ export type AppRPC = {
         params: { kind: Workspace; provider?: CloudProvider; listName: string; taskName: string };
         response: { relativePath: string; listMainPath?: string; listMainContent?: string };
       };
+      /** Names of the task templates saved in a workspace (`task-templates/<name>/`). */
+      listTaskTemplates: {
+        params: { kind: Workspace; provider?: CloudProvider };
+        response: { templates: string[] };
+      };
+      /** Copy a task folder to a new template, unchecking its Markdown checkboxes. */
+      saveTaskTemplate: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          listName: string;
+          taskName: string;
+          templateName: string;
+        };
+        response: { files: number };
+      };
+      /** Copy a template to a new task. `warning`: the task exists but `<list>.md` wasn't updated. */
+      createTaskFromTemplate: {
+        params: {
+          kind: Workspace;
+          provider?: CloudProvider;
+          templateName: string;
+          listName: string;
+          taskName: string;
+        };
+        response: {
+          relativePath: string;
+          listMainPath?: string;
+          listMainContent?: string;
+          warning?: string;
+        };
+      };
+      /** Delete a task template (with native confirmation). */
+      deleteTaskTemplate: {
+        params: { kind: Workspace; provider?: CloudProvider; templateName: string };
+        response: { deleted: boolean };
+      };
       /** Create a sibling file inside a task list or task folder. */
       createTaskFile: {
         params: {

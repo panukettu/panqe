@@ -43,6 +43,8 @@ type TaskSidebarProps = WorkspaceFileProps & {
   onOpenRelPath: (relPath: string) => void;
   onQuickAddTask: (list: TaskList, taskName: string) => void;
   onDeleteTask: (list: TaskList, task: Task) => void;
+  onSaveTemplate: (list: TaskList, task: Task) => void;
+  onUseTemplate: (list: TaskList) => void;
   onNewTaskFile: (list: TaskList, task: Task) => void;
   onNewListFile: (list: TaskList) => void;
   onDeleteFile: (list: TaskList, relPath: string) => void;
@@ -495,6 +497,19 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
                   use a plain name without slashes or a leading dot
                 </span>
               )}
+              <button
+                type="button"
+                className="task-text-action"
+                aria-label={`new task in ${list.name} from a template`}
+                // Keep the input focused: losing focus hides this form before the click.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setAddingTask(false);
+                  sidebar.onUseTemplate(list);
+                }}
+              >
+                from template…
+              </button>
             </form>
           )}
           <ul className="task-checklist">
@@ -626,6 +641,17 @@ function TaskGroup({ list, selected, open, setOpen, sidebar }: GroupProps) {
                         }}
                       >
                         + file
+                      </button>
+                      <button
+                        type="button"
+                        className="task-text-action"
+                        aria-label={`save ${task.name} as a template`}
+                        onClick={() => {
+                          setActionsFor(undefined);
+                          sidebar.onSaveTemplate(list, task);
+                        }}
+                      >
+                        save as template
                       </button>
                       <button
                         type="button"

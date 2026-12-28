@@ -644,7 +644,7 @@ const isSameFsEntry = async (a: string, b: string): Promise<boolean> => {
 
 /** Per-file serialization queue so rapid concurrent `<list>.md` updates never drop edits. */
 const pathQueues = new Map<string, Promise<unknown>>();
-const serializePath = <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
+export const serializePath = <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
   const prev = pathQueues.get(filePath) ?? Promise.resolve();
   const next = prev.then(task, task);
   const settled = next.then(

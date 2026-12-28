@@ -99,6 +99,7 @@ import {
 import { finishSketchInput, Sketch } from "./sketch";
 import { isSketch, readSketch, type SketchDocument } from "../shared/sketch-format";
 import { type SidebarTab, TaskSidebar } from "./task-sidebar";
+import { TemplatePalette, type TemplateRequest } from "./task-templates";
 
 /** Each autosave of a cloud file is an upload: not more often than this. */
 const CLOUD_MIN_AUTOSAVE_MS = 2000;
@@ -371,8 +372,8 @@ function App() {
   const [selectionStats, setSelectionStats] = useState<string>();
   const [jumpStatus, setJumpStatus] = useState<JumpStatus | null>(null);
   const [fatal, setFatal] = useState<string>();
-  const [paletteMode, setPaletteMode] = useState<PaletteInitialMode | null>(null);
-  const paletteModeRef = useRef<PaletteInitialMode | null>(null);
+  const [paletteMode, setPaletteMode] = useState<PaletteInitialMode | "template" | null>(null);
+  const paletteModeRef = useRef<PaletteInitialMode | "template" | null>(null);
   paletteModeRef.current = paletteMode;
   const [themeOpen, setThemeOpen] = useState(false);
   const themeOpenRef = useRef(false);
@@ -406,6 +407,8 @@ function App() {
   const paletteFilesSeqRef = useRef(0);
   const toggleSeqRef = useRef(new Map<string, number>());
   const [taskLoading, setTaskLoading] = useState(false);
+  const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
+  const [taskTemplates, setTaskTemplates] = useState<string[]>();
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(false);
   const taskSidebarOpenRef = useRef(false);
   taskSidebarOpenRef.current = taskSidebarOpen;
@@ -1821,6 +1824,122 @@ function App() {
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
+    }
+  };
+
+  const loadTemplates = async () => {
+    const target = workspaceRef.current;
+    const provider = activeTaskProvider();
+    try {
+      const { templates } = await withCloudOp(target === "cloud", () =>
+        rpc.request.listTaskTemplates(
+          { kind: target, ...(provider && { provider }) },
+          { maxRequestTime: Infinity },
+        ),
+      );
+      if (target === workspaceRef.current && provider === activeTaskProvider())
+        setTaskTemplates(templates);
+    } catch (err) {
+      if (paletteModeRef.current === "template") closePalette();
+      setError(errorMessage(err));
+    }
+  };
+
+  const openTemplates = (request: TemplateRequest) => {
+    if (closingRef.current) return;
+    closeThemes(true);
+    closePalette();
+    setTemplateRequest(request);
+    setTaskTemplates(undefined);
+    paletteModeRef.current = "template";
+    setPaletteMode("template");
+    void loadTemplates();
+  };
+
+  const handleSaveTemplate = async (list: TaskList, task: Task, templateName: string) => {
+    if (closingRef.current) return;
+    const target = workspaceRef.current;
+    const provider = activeTaskProvider();
+    const folder = fullPathForRel(`${TASKS_DIR}/${list.name}/${task.name}`);
+    try {
+      // The template is copied from the saved files, so save this task's edits first.
+      finishSketchInput();
+      for (const path of saver.dirtyPaths()) {
+        if (!folder || !path.startsWith(`${folder}/`)) continue;
+        if (await saver.savePath(path, true)) continue;
+        setError(`save ${fileName(path)} before saving this task as a template.`);
+        return;
+      }
+      const { files } = await withCloudOp(target === "cloud", () =>
+        rpc.request.saveTaskTemplate(
+          {
+            kind: target,
+            ...(provider && { provider }),
+            listName: list.name,
+            taskName: task.name,
+            templateName,
+          },
+          { maxRequestTime: Infinity },
+        ),
+      );
+      flash(`saved template "${templateName}" (${files} file${files === 1 ? "" : "s"})`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      editor.current?.focus();
+    }
+  };
+
+  const handleCreateFromTemplate = async (
+    list: TaskList,
+    templateName: string,
+    taskName: string,
+  ) => {
+    if (closingRef.current) return;
+    const target = workspaceRef.current;
+    const provider = activeTaskProvider();
+    try {
+      if (!(await flushListMainIfDirty(list.name))) return;
+      const { relativePath, listMainPath, listMainContent, warning } = await withCloudOp(
+        target === "cloud",
+        () =>
+          rpc.request.createTaskFromTemplate(
+            {
+              kind: target,
+              ...(provider && { provider }),
+              templateName,
+              listName: list.name,
+              taskName,
+            },
+            { maxRequestTime: Infinity },
+          ),
+      );
+      syncListMainBuffer(listMainPath, listMainContent);
+      await refreshTasks(target, provider);
+      await switchTo(target, undefined, provider, relativePath);
+      if (warning) setError(warning);
+      else flash(`created task "${taskName}" from "${templateName}"`);
+    } catch (err) {
+      setError(errorMessage(err));
+      editor.current?.focus();
+    }
+  };
+
+  const handleDeleteTemplate = async (templateName: string) => {
+    const target = workspaceRef.current;
+    const provider = activeTaskProvider();
+    try {
+      const { deleted } = await withCloudOp(target === "cloud", () =>
+        rpc.request.deleteTaskTemplate(
+          { kind: target, ...(provider && { provider }), templateName },
+          { maxRequestTime: Infinity },
+        ),
+      );
+      if (!deleted) return;
+      flash(`deleted template "${templateName}"`);
+      await loadTemplates();
+    } catch (err) {
+      setError(errorMessage(err));
     }
   };
 
@@ -3711,6 +3830,18 @@ function App() {
             },
           },
           {
+            id: "tasks:create-from-template",
+            label: "tasks: create task from template",
+            keywords: "new task reuse copy",
+            run: () => {
+              const list = activeTaskList ?? (taskSidebarOpen ? sidebarList : undefined);
+              if (list) return openTemplates({ list });
+              closePalette();
+              setError("open a task list first to create a task.");
+              editor.current?.focus();
+            },
+          },
+          {
             id: "tasks:create-file",
             label: "tasks: create file",
             keywords: "add sibling json ts notes in task",
@@ -3776,6 +3907,12 @@ function App() {
                         keywords: "edit task name",
                         shortcut: kbBadge("tasks.renameTask"),
                         run: () => {},
+                      } satisfies PaletteCommand,
+                      {
+                        id: "tasks:save-template",
+                        label: "tasks: save task as template",
+                        keywords: "reuse copy new template",
+                        run: () => openTemplates({ list: activeTaskList, task: activeTask }),
                       } satisfies PaletteCommand,
                       {
                         id: "tasks:delete-task",
@@ -4343,6 +4480,8 @@ function App() {
           onOpenRelPath={openTaskRelPath}
           onQuickAddTask={(list, name) => void handleCreateTask(name, list, !!activeTaskList)}
           onDeleteTask={(list, task) => void handleDeleteTask(task, list)}
+          onSaveTemplate={(list, task) => openTemplates({ list, task })}
+          onUseTemplate={(list) => openTemplates({ list })}
           onNewTaskFile={(list, task) => {
             pendingFileListRef.current = list;
             pendingFileTaskRef.current = task;
@@ -4606,7 +4745,26 @@ function App() {
       >
         <CogIcon />
       </button>
-      {paletteMode !== null && (
+      {paletteMode === "template" && templateRequest && (
+        <TemplatePalette
+          request={templateRequest}
+          templates={taskTemplates}
+          onSave={(list, task, name) => {
+            closePalette();
+            void handleSaveTemplate(list, task, name);
+          }}
+          onCreate={(list, template, name) => {
+            closePalette();
+            void handleCreateFromTemplate(list, template, name);
+          }}
+          onDelete={(name) => void handleDeleteTemplate(name)}
+          onClose={() => {
+            closePalette();
+            editor.current?.focus();
+          }}
+        />
+      )}
+      {paletteMode !== null && paletteMode !== "template" && (
         <Palette
           key={paletteMode}
           initialMode={paletteMode}

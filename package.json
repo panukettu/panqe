@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "hutch electrobun dev --watch",
     "start": "hutch electrobun dev",
-    "release": "hutch electrobun build --env=stable",
+    "release": "hutch run release",
     "tools": "hutch lint && hutch fmt"
   },
   "dependencies": {

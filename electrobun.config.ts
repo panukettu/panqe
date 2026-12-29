@@ -57,6 +57,7 @@ export default {
     identifier: appCheck ? `dev.pk.panqe.check.${checkId}` : "dev.pk.panqe",
     version: "0.13.1",
   },
+  scripts: { postBuild: "scripts/macos-launcher.ts" },
   build: {
     mainProcess: "bun",
     bun: {
@@ -108,6 +109,7 @@ export default {
       ),
     },
     mac: {
+      codesign: true,
       bundleCEF: false,
       // Rendered from assets/icon.svg by hutch scripts/render-icon.ts.
       icons: "assets/icon.iconset",

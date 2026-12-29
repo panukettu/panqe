@@ -5,7 +5,13 @@ export default {
     start: ["hutch", "electrobun", "dev"],
     dev: ["hutch", "electrobun", "dev", "--watch"],
     // Not "build": `hutch build` is hutch's own bun-build pass-through and can't be overridden.
-    release: ["hutch", "electrobun", "build", "--env=stable"],
+    // Let Electrobun sign after it writes the final version.json. Default to ad hoc.
+    release: [
+      "sh",
+      "-c",
+      'ELECTROBUN_DEVELOPER_ID="${ELECTROBUN_DEVELOPER_ID:--}" exec hutch electrobun build --env=stable "$@"',
+      "release",
+    ],
     lint: ["hutch", "pm", "exec", "oxlint", ".", "--fix"],
     fmt: ["hutch", "pm", "exec", "oxfmt", "."],
     "fmt:check": ["hutch", "pm", "exec", "oxfmt", "--check", "."],

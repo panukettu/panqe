@@ -29,6 +29,8 @@ _(Downloads the latest `macos-arm64-panqe.dmg` from GitHub Releases into `/Appli
 
 Scripts also run without `run` (`hutch dev`, `hutch release`) unless the name is a hutch built-in. Plain `hutch build` is hutch's `bun build` pass-through, not the app build.
 
+On macOS, the build gives Panqe's launcher a distinct UUID so Local Network permissions stay separate from other Electrobun apps. Use `hutch run release` to sign the finished app ad hoc. To use a signing identity, set `ELECTROBUN_DEVELOPER_ID` before running the command.
+
 ## Layout
 
 ```

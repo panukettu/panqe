@@ -55,7 +55,7 @@ export default {
   app: {
     name: appCheck ? "panqe-check" : "panqe",
     identifier: appCheck ? `dev.pk.panqe.check.${checkId}` : "dev.pk.panqe",
-    version: "0.13.1",
+    version: "0.13.2",
   },
   scripts: { postBuild: "scripts/macos-launcher.ts" },
   build: {

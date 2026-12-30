@@ -197,7 +197,9 @@ try {
   assert.ok(existsSync(join(cwd, linked.split("](")[1]!.slice(0, -1))));
   checks.push("Table edits, reusable prompts and pasted Markdown image previews");
   await checkHttpPlayground(cwd, open, evaluate, waitUntil);
-  checks.push("HTTP sends only on demand and keeps credentials and responses out of saved files");
+  checks.push(
+    "HTTP keeps shared settings, request bodies, credentials and concurrent responses separate",
+  );
   const external = join(cwd, "package.json");
   await writeFile(external, "{}");
   await open("./package.json");

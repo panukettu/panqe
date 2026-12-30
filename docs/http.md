@@ -1,10 +1,41 @@
 # HTTP playground
 
-Choose **http: open scratch.http** in the command palette (Cmd+Shift+P), or create or open any `.http` file. Each file holds one request. Edits use Panqe's normal editor, autosave, Cmd+S and workspace sync. Use **source** to edit the file as text.
+Choose **http: open scratch.http** in the command palette (Cmd+Shift+P), or create or open any `.http` file. Each file can hold several requests. Edits use Panqe's normal editor, autosave, Cmd+S and workspace sync. Use **source** to edit the file as text.
 
-**Send**, **http: send request** and **Opt+R** send the current edits, including unsaved changes. Opt+R follows the `run.code` binding in keybindings.json. Opening, editing, saving, importing cURL and browsing history never send a request.
+**Send**, **http: send request** and **Opt+R** send only the selected request, including unsaved changes. Opt+R follows the `run.code` binding in keybindings.json. Opening, editing, saving, importing cURL and browsing history never send a request.
 
-## Example
+## Try a collection
+
+1. Set **Base URL** to `http://localhost:3000/someapi` once for the file.
+2. Select **GET**, enter `/user?name=foobar` in the path field and choose **Send**. The line under the path shows the full URL.
+3. Choose **+ Request**, select **POST** and enter `/register`. The body editor opens. Choose **JSON** and type `{"name":"foobar"}`. This sets the Content-Type header.
+4. Add a **PUT** request for `/items` with its own body. Click a method and path in the request list to return to its draft and last response. To remove the selected request, choose **×** and confirm.
+
+A full URL overrides the base. Paths with or without a leading slash append to the base path. Keep query strings in the request. Click an open tab again to give the response more room.
+
+**Variables** lets you reuse values across the file. Enter `user` under Name and `foobar` under Value. In the path field, type `/user?name=`, then choose **Insert variable → user**. The field now reads `/user?name={{user}}` and the URL preview ends in `/user?name=foobar`. Insert also works at the cursor in the body, headers, params and assertions. For more than one set of values, add an environment under **Variables → Environments**.
+
+## Source format
+
+Single requests still work as before. In a collection, put shared settings above the first `###` line. Each request starts with `###` and a unique identifier. Titles can include spaces. To include a literal line beginning with `###` inside a body, prefix it with a backslash. The form does this automatically.
+
+```http
+# @base http://localhost:3000/someapi
+### user
+GET /user?name=foobar
+### register
+POST /register
+Content-Type: application/json
+
+{"name":"foobar"}
+### items
+PUT /items
+Content-Type: application/json
+
+{"id":42,"quantity":3}
+```
+
+## Environments and checks
 
 With a local API listening on port 3000, paste this into **source** and adjust the path and expected status to match your API.
 
@@ -26,7 +57,7 @@ Content-Type: application/json
 {"name":"{{name}}"}
 ```
 
-- **variables** adds or removes named environments. Select one in **Environment** and enter one `name=value` per line. The selected name and all environments are saved. The default environment is `default`.
+- **variables** adds or removes named environments. Select an environment next to the base URL and enter one name and value per row. The selected name and all environments are saved. The default environment is `default`.
 - **params** appends URL-encoded `name=value` pairs, one per line. Repeated keys are allowed. A query already in the URL stays there.
 - **headers** accepts one `Name: value` per line. Bun manages Host, Content-Length and Transfer-Encoding.
 - An optional version such as `HTTP/1.1` after the URL is ignored.
@@ -37,11 +68,11 @@ Panqe replaces `{{name}}` once in the URL, parameter names and values, header va
 
 ## Authentication and cURL
 
-Use **auth** for a bearer token, Basic `username:password` or an X-API-Key value. Resolve the URL first. Panqe saves the mode as `# @auth bearer`, `# @auth basic` or `# @auth api-key`. The masked credential lives in memory for the open file, environment and destination origin. Clear it by emptying the field or switching files. Check the destination before sending.
+Use **auth** for a bearer token, Basic `username:password` or an X-API-Key value. Resolve the URL first. Panqe saves the mode as `# @auth bearer`, `# @auth basic` or `# @auth api-key`. The masked credential lives in memory for the open file, request, environment and destination origin. Clear it by emptying the field or switching files. Check the destination before sending.
 
 **All other request fields are plain text and can sync**, including variables, URLs, custom headers and bodies. Avoid putting secrets there. A server may also echo sensitive data in its response.
 
-Paste a single command into **cURL**, review the URL, headers and body for secrets, then choose **Replace from cURL**. This replaces the whole document, including its environments and assertions. Panqe parses literal quoted arguments and line continuations without running a shell. It accepts common options including `-X`, `-I`/`--head`, `-H`, `-u`, `--url`, `-d`, `--data-raw`, `--data-binary` and `--json`. File uploads, shell expansion and arbitrary flags are unsupported. Single-quote literal dollar signs and backticks or escape them with a backslash. Recognized bearer, Basic and X-API-Key values go to the private field. Cookie headers are rejected.
+Paste a single command into **cURL**, review the URL, headers and body for secrets, then choose **Replace from cURL**. This replaces only the selected request. Shared settings and other requests stay intact. Panqe parses literal quoted arguments and line continuations without running a shell. It accepts common options including `-X`, `-I`/`--head`, `-H`, `-u`, `--url`, `-d`, `--data-raw`, `--data-binary` and `--json`. File uploads, shell expansion and arbitrary flags are unsupported. Single-quote literal dollar signs and backticks or escape them with a backslash. Recognized bearer, Basic and X-API-Key values go to the private field. Cookie headers are rejected.
 
 **Copy as cURL** resolves saved variables, substitutes placeholders for private auth and masks common sensitive headers. Requests that require previous response data must have those references removed or replaced before export.
 
@@ -53,13 +84,13 @@ The response shows status, elapsed milliseconds, byte count, formatted JSON or U
 
 JSON integer literals outside JavaScript's safe integer range arrive as strings with all digits intact in the preview, assertions, chained requests and scripts. Each Set-Cookie header appears on a separate line. Scripts receive the values joined by newlines in `headers["set-cookie"]`.
 
-The window keeps the latest 12 responses across files in memory. **Response history** shows entries for the current file and environment. **Clear history** removes those entries. Closing the window's session discards the history. Responses never become part of the synced file.
+The window keeps the latest 12 responses in memory and preserves the last result for each of the 12 most recently used requests. **Response history** shows entries for the selected request and environment. **Clear history** removes those entries. Closing the window's session discards the history. Responses never become part of the synced file.
 
-For a second request, use **Chain from** to choose a response in the same workspace and environment. The default is the latest response for this file. For example, after creating a user, send `GET {{base}}/users/{{previous.body.id}}`. You can also use `{{previous.headers.etag}}` or `{{previous.status}}`. Only the reference text is saved. Selecting a history entry for viewing leaves the chain selection unchanged.
+After a response arrives, choose **Insert result → Body ID** in another request to reference an ID. **Chain from** appears when the request uses previous response data. Use it to choose a response in the same workspace and environment. The default is the latest response for the selected request. When you insert a result into a new request, Panqe selects the latest response from this file if available. For example, after creating a user, send `GET {{base}}/users/{{previous.body.id}}`. You can also use `{{previous.headers.etag}}` or `{{previous.status}}`. Only the reference text is saved. Selecting a history entry for viewing leaves the chain selection unchanged.
 
 ## Scripting in Panqe
 
-Use a saved request from a trusted script or named Markdown block. The path is relative to the workspace root. The script uses the saved environment. Private Auth credentials and previous responses belong to the playground, so choose a request that does not require either.
+Use a saved request from a trusted script or named Markdown block. The path is relative to the workspace root. The script runs the first request with the saved environment and base URL. Switching requests in the playground does not affect scripts. Private Auth credentials and previous responses belong to the playground, so choose a request that does not require either.
 
 ```ts
 const { status, body } = await panqe.http("users.http");

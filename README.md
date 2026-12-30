@@ -161,7 +161,7 @@ In `.ts`, `.tsx`, `.js` and `.jsx` files (local and cloud), and in a Markdown fi
 
 ## Document tools
 
-- **[HTTP playground](docs/http.md)**. Open a `.http` file to edit a request, select an environment and inspect responses. Use **Send** or `Opt+R`. Credentials entered in **Auth** and response history stay in memory.
+- **[HTTP playground](docs/http.md)**. Set a shared base URL in a `.http` file, add requests with **+ Request** and switch between their drafts and responses. Use **Send** or `Opt+R`. Credentials entered in **Auth** and response history stay in memory.
 - **[Dynamic Markdown and scripting](docs/dynamic-markdown.md)**. A named block such as `~~~ts #users` can export data for `{{users.total}}` or `{{users.rows | table}}` in preview. Call `await panqe.http("users.http")` from trusted code to use a saved request. Scripts run with your user account's permissions.
 - **[Sketch connectors](docs/connectors.md)**. Draw arrows between shapes on the same layer to keep them attached while rearranging the drawing.
 - **[Task templates](docs/task-templates.md)**. Save a task from its **…** menu. Choose **from template…** when adding a task to reuse its folder with a fresh checklist.

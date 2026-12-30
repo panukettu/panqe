@@ -1,4 +1,5 @@
-import { prepareHttp, readHttp, type HttpContext, type HttpResponse } from "../shared/http";
+import { prepareHttp, type HttpContext, type HttpResponse } from "../shared/http";
+import { readHttpFile, selectedHttp } from "../shared/http-file";
 
 const MAX_BYTES = 1024 * 1024;
 
@@ -8,7 +9,10 @@ export async function executeHttp(source: string): Promise<HttpResponse> {
 }
 
 export async function sendHttp(source: string, context: HttpContext): Promise<HttpResponse> {
-  const { method, url, headers, body, assertions } = prepareHttp(readHttp(source), context);
+  const { method, url, headers, body, assertions } = prepareHttp(
+    selectedHttp(readHttpFile(source), context.requestId),
+    context,
+  );
   // Stay below the webview RPC deadline. Do not silently send to another destination.
   const signal = AbortSignal.timeout(8000);
   const started = performance.now();

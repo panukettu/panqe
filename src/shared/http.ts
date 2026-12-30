@@ -3,6 +3,7 @@ export const isHttp = (path?: string) => !!path?.toLowerCase().endsWith(".http")
 export type HttpRequest = {
   method: string;
   url: string;
+  baseUrl: string;
   params: string;
   headers: string;
   body: string;
@@ -25,6 +26,7 @@ export type HttpResponse = {
 
 /** Never serialized into the request file. */
 export type HttpContext = {
+  requestId?: string;
   credential?: string;
   previous?: Pick<HttpResponse, "status" | "headers" | "body">;
 };
@@ -32,6 +34,7 @@ export type HttpContext = {
 export const emptyHttp = (): HttpRequest => ({
   method: "GET",
   url: "",
+  baseUrl: "",
   params: "",
   headers: "",
   body: "",
@@ -44,8 +47,11 @@ export const emptyHttp = (): HttpRequest => ({
 
 export const validEnvironment = (name: string) => /^[\w.-]+$/.test(name);
 
-/** One HTTP request per document. Directives are comments above the request line. */
-export function readHttp(source: string): HttpRequest {
+/** One request, including any inherited file settings. */
+export function readHttp(
+  source: string,
+  part: "single" | "settings" | "item" = "single",
+): HttpRequest {
   const request = emptyHttp();
   if (!source.trim()) return request;
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
@@ -59,7 +65,17 @@ export function readHttp(source: string): HttpRequest {
     if (!line.trim()) continue;
     if (!line.startsWith("#")) break;
     const [, directive, value = ""] = /^# @(\S+)(?: (.*))?$/.exec(line) ?? [];
+    if (directive) {
+      const shared = ["base", "env", "var", "use"].includes(directive);
+      if (part === "settings" && !shared)
+        throw new Error("Put request settings below a ### request line.");
+      if (part === "item" && shared)
+        throw new Error("Put shared settings above the first ### request.");
+    }
     switch (directive) {
+      case "base":
+        request.baseUrl = value;
+        break;
       case "env":
         if (!validEnvironment(value) || variables.has(value))
           throw new Error("Invalid or duplicate environment name.");
@@ -98,6 +114,7 @@ export function readHttp(source: string): HttpRequest {
     if (!Object.hasOwn(request.environments, request.environment))
       throw new Error("Select an existing environment with # @use.");
   } else if (request.environment !== "default") throw new Error("Unknown environment.");
+  if (part === "settings") return request;
   request.params = params.join("\n");
   request.assertions = assertions.join("\n");
   const match = /^([a-zA-Z]+) (.*)$/.exec(lines[index] ?? "");
@@ -116,11 +133,12 @@ export function readHttp(source: string): HttpRequest {
   return request;
 }
 
-export function writeHttp(request: HttpRequest): string {
+export function writeHttp(request: HttpRequest, part: "single" | "settings" = "single"): string {
   const lines = [...request.comments];
   function directive(key: string, value: string) {
     if (value) for (const line of value.split("\n")) lines.push(`# @${key} ${line}`);
   }
+  directive("base", request.baseUrl);
   const environments = Object.entries(request.environments);
   if (
     environments.length > 1 ||
@@ -133,6 +151,7 @@ export function writeHttp(request: HttpRequest): string {
       directive("var", vars);
     }
   }
+  if (part === "settings") return lines.length ? lines.join("\n") + "\n" : "";
   if (request.auth !== "none") directive("auth", request.auth);
   directive("param", request.params);
   directive("assert", request.assertions);
@@ -201,7 +220,19 @@ export function resolveHttpUrl(request: HttpRequest, context: HttpContext = {}) 
       if (value === undefined) throw new Error(`No value for {{${name}}}.`);
       return asText(value);
     });
-  const url = parseHttpUrl(expand(request.url));
+  const target = expand(request.url).trim();
+  if (!target) throw new Error("Enter a path or a full URL.");
+  let url: URL;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+    url = parseHttpUrl(target);
+  } else {
+    if (!request.baseUrl.trim()) throw new Error("Set a base URL above or enter a full URL.");
+    const base = parseHttpUrl(expand(request.baseUrl).trim());
+    if (/[?#]/.test(base.href))
+      throw new Error("Put query parameters in the request path, not the base URL.");
+    // Append to the base path even for a leading slash. A path cannot change the host.
+    url = parseHttpUrl(base.href.replace(/\/+$/, "") + "/" + target.replace(/^\/+/, ""));
+  }
   for (const [name, value] of pairs(request.params, "=", "parameter=value"))
     url.searchParams.append(expand(name), expand(value));
   return { url, expand };

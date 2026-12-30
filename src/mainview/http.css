@@ -1,5 +1,6 @@
 .http-playground {
   position: absolute;
+  container-type: inline-size;
   inset: var(--header-h, 0px) 0 var(--output-h, 0px) var(--sidebar-w, 0px);
   display: flex;
   flex-direction: column;
@@ -13,11 +14,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 6px;
-}
-.http-origin {
-  overflow-wrap: anywhere;
-  color: var(--fg);
 }
 .http-target {
   flex-wrap: nowrap;
@@ -68,7 +66,7 @@
   color: var(--bg);
   filter: brightness(1.1);
 }
-.http-target select {
+.http-target select[aria-label="Method"] {
   font-weight: 600;
   color: var(--accent);
 }
@@ -88,7 +86,7 @@
   flex: 1 0 auto;
 }
 .http-request {
-  flex-basis: 24%;
+  flex: none;
 }
 .http-response,
 .http-empty {
@@ -122,4 +120,165 @@
 }
 .http-success {
   color: var(--success);
+}
+
+.http-shared {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.http-shared label {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.http-shared button[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.http-variables {
+  display: grid;
+  gap: 6px;
+  flex: none;
+  max-height: 38vh;
+  overflow: auto;
+  padding: 2px 2px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.http-switcher {
+  flex-wrap: nowrap;
+}
+.http-list {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+  max-height: 7em;
+  overflow: auto;
+  padding: 2px;
+}
+.http-playground .http-list button {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 6px;
+  max-width: min(30ch, 100%);
+}
+.http-list span,
+.http-origin {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.http-origin {
+  flex: none;
+  color: var(--muted);
+}
+.http-list button:not([aria-pressed="true"]) {
+  background: transparent;
+}
+.http-request textarea {
+  flex: none;
+  width: 100%;
+  height: clamp(94px, 20vh, 300px);
+  resize: vertical;
+}
+.http-request textarea[aria-label="source"] {
+  height: 36vh;
+}
+.http-tabs,
+.http-response-tabs {
+  gap: 2px;
+}
+.http-tabs button:nth-last-child(2) {
+  margin-left: auto;
+}
+.http-response select,
+.http-request label {
+  flex: 1;
+  min-width: 0;
+}
+.http-response .http-response-tabs button {
+  border: none;
+  background: transparent;
+  padding: 3px 6px;
+}
+.http-empty {
+  text-align: center;
+}
+
+.http-variables summary {
+  cursor: pointer;
+}
+.http-variables details[open] summary {
+  margin-bottom: 6px;
+}
+.http-chain {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.http-response .http-clear {
+  margin-left: auto;
+  color: var(--muted);
+  border-color: transparent;
+  background: transparent;
+}
+.http-response-tabs {
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+.http-playground .http-target select[aria-label^="Insert"],
+.http-playground .http-request select[aria-label^="Insert"] {
+  max-width: 21ch;
+}
+
+.http-response select {
+  flex: 1 1 16ch;
+}
+.http-target select,
+.http-chain select {
+  min-width: 0;
+}
+@container (max-width: 420px) {
+  .http-target {
+    flex-wrap: wrap;
+  }
+  .http-playground .http-target input {
+    flex-basis: calc(100% - 110px);
+  }
+  .http-send {
+    margin-left: auto;
+  }
+}
+
+.http-item {
+  display: flex;
+  max-width: 100%;
+  min-width: 0;
+}
+.http-playground .http-item .http-select {
+  flex: 0 1 auto;
+}
+.http-item:has(.http-remove) .http-select {
+  border-radius: 5px 0 0 5px;
+}
+.http-playground .http-item .http-remove {
+  border-radius: 0 5px 5px 0;
+  border-color: var(--accent);
+  border-left: none;
+  padding-inline: 6px;
+}
+.http-response-tabs button[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.http-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  margin-left: 4px;
+  vertical-align: middle;
+  background: var(--accent);
 }

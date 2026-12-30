@@ -11,13 +11,19 @@ export async function checkHttpPlayground(
 ) {
   const calls: string[] = [];
   const queries: (string | null)[] = [];
+  const slow = Promise.withResolvers<Response>();
   const fixture = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
       calls.push(request.headers.get("authorization") ?? "");
       queries.push(new URL(request.url).searchParams.get("name"));
-      return Response.json({ result: "local response" });
+      const url = new URL(request.url);
+      if (url.pathname === "/slow") return slow.promise;
+      return Response.json({
+        result: "local response",
+        request: request.method + " " + url.pathname + url.search,
+      });
     },
   });
   const url = `http://127.0.0.1:${fixture.port}/items`;
@@ -81,6 +87,127 @@ export async function checkHttpPlayground(
         readFileSync(path, "utf8") ===
         saved.replace("GET ", "# @param name={{previous.body.result}}\nGET "),
     );
+    const collectionPath = join(root, "collection.http");
+    await Bun.write(collectionPath, "");
+    await open("./collection.http");
+    await evaluate(`
+      const get = label => document.querySelector('[aria-label="'+label+'"]');
+      const set = async (label, value) => {
+        await wait(()=>get(label));
+        const el=get(label);
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,value);
+        el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));
+        await delay(20);
+      };
+      const requests = () => document.querySelectorAll(".http-list .http-select");
+      const expectBody = text => wait(()=>document.querySelector(".http-response pre")?.textContent.includes(text));
+      const send = async text => {
+        document.querySelector(".http-send").click();
+        await expectBody(text);
+      };
+      const add = async count => {
+        [...document.querySelectorAll(".http-switcher button")].find(b=>b.textContent==="+ Request").click();
+        await wait(()=>requests().length===count && get("URL").value==="");
+        if(document.querySelector(".http-response"))throw new Error("New request inherited the previous response");
+      };
+      await wait(()=>get("URL")?.value==="");
+      await set("Base URL","http://127.0.0.1:${fixture.port}/someapi");
+      document.querySelector(".http-shared button").click();
+      await set("Variable value 1","foobar");
+      if(editor.getValue().includes("# @var"))throw new Error("Persisted unnamed variable");
+      await set("Variable name 1","user");
+      editor.setValue(editor.getValue().replace("user=foobar","user=synced"));
+      await wait(()=>get("Variable value 1").value==="synced");
+      await set("Variable value 1","foobar");
+      document.querySelector(".http-shared button").click();
+      await set("URL","/user?name=");
+      get("URL").setSelectionRange(0,0);
+      await set("Insert variable in url","user");
+      await wait(()=>get("URL").value==="/user?name={{user}}");
+      await send("GET /someapi/user?name=foobar");
+      await add(2);
+      await set("Method","POST");
+      await set("URL","/register");
+      document.querySelector(".http-shared button").click();
+      await wait(()=>get("Variable name 1") && get("body"));
+      await set("Content type","json");
+      document.querySelector(".http-shared button").click();
+      await set("body",'{"name":"foobar"}');
+      await send("POST /someapi/register");
+      await add(3);
+      await set("Method","PUT");
+      await set("URL","/items");
+      await set("body","item update");
+      await send("PUT /someapi/items");
+      get("Response headers").click();
+      await wait(()=>get("Response headers").getAttribute("aria-pressed")==="true");
+      document.querySelector(".http-send").click();
+      await wait(()=>get("Response history")?.options.length===2);
+      if(get("Response headers").getAttribute("aria-pressed")!=="true")throw new Error("Lost response tab");
+      requests()[1].click();
+      await expectBody("POST /someapi/register");
+      if(get("body").value!=='{"name":"foobar"}' || get("Content type").value!=="json")throw new Error("Lost JSON draft");
+      requests()[0].click();
+      await expectBody("GET /someapi/user?name=foobar");
+      if(get("Method").value!=="GET" || get("body"))throw new Error("GET inherited body");
+      requests()[2].click();
+      await expectBody("PUT /someapi/items");
+      if(get("body").value!=="item update")throw new Error("Lost PUT draft");
+      editor.key({key:"s",code:"KeyS",metaKey:true});
+      return true;
+    `);
+    await waitUntil(() => readFileSync(collectionPath, "utf8").includes("item update"));
+    const savedCollection = readFileSync(collectionPath, "utf8");
+    assert.equal(savedCollection.split("# @base ").length, 2);
+    assert.ok(savedCollection.includes("GET /user?name={{user}}"));
+    assert.ok(
+      savedCollection.includes(
+        'POST /register\nContent-Type: application/json\n\n{"name":"foobar"}',
+      ),
+    );
+    assert.ok(savedCollection.includes("PUT /items\n\nitem update"));
+    assert.ok(!savedCollection.includes("local response"));
+    assert.deepEqual(calls.slice(3), ["", "", "", ""]);
+    assert.deepEqual(queries.slice(3), ["foobar", null, null, null]);
+    await evaluate(`
+      document.querySelectorAll(".http-list .http-select")[1].click();
+      await wait(()=>document.querySelector('[aria-label="Method"]').value==="POST");
+      document.querySelector('[aria-label="Remove request"]').click();
+      const remove=()=>[...document.querySelectorAll(".http-playground button")].find(b=>b.textContent==="Remove");
+      await wait(remove);
+      remove().click();
+      await wait(()=>document.querySelectorAll(".http-list .http-select").length===2);
+      await wait(()=>document.querySelector(".http-response pre")?.textContent.includes("PUT /someapi/items"));
+      editor.key({key:"s",code:"KeyS",metaKey:true});
+      return true;
+    `);
+    await waitUntil(() => !readFileSync(collectionPath, "utf8").includes("POST /register"));
+    const asyncPath = join(root, "parallel.http");
+    await Bun.write(
+      asyncPath,
+      `# @base http://127.0.0.1:${fixture.port}\n### slow\nGET /slow\n### fast\nGET /fast`,
+    );
+    await open("./parallel.http");
+    await evaluate(`
+      const send = () => document.querySelector(".http-send");
+      await wait(()=>document.querySelector('[aria-label="URL"]')?.value==="/slow");
+      send().click();
+      await wait(()=>send().disabled);
+      document.querySelectorAll(".http-list .http-select")[1].click();
+      await wait(()=>!send().disabled);
+      send().click();
+      await wait(()=>document.querySelector(".http-response pre")?.textContent.includes("GET /fast"));
+      return true;
+    `);
+    slow.resolve(new Response("x".repeat(1024 * 1024 + 1)));
+    await evaluate(`
+      const buttons = document.querySelectorAll(".http-list .http-select");
+      await wait(()=>buttons[0].querySelector(".http-error"));
+      if(document.querySelector(".http-playground [role=alert]"))throw new Error("Error leaked into the fast request");
+      buttons[0].click();
+      await wait(()=>document.querySelector(".http-playground [role=alert]")?.textContent.includes("1 MiB"));
+      return true;
+    `);
   } finally {
     fixture.stop(true);
   }

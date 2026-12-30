@@ -3,7 +3,13 @@ import { httpHistory } from "../src/mainview/http-history";
 import { executeHttp, sendHttp } from "../src/bun/http";
 import { emptyHttp, prepareHttp } from "../src/shared/http";
 import { exportCurl } from "../src/shared/http-curl";
-import { httpItem, readHttpFile, selectedHttp, writeHttpFile } from "../src/shared/http-file";
+import {
+  httpItem,
+  readHttpFile,
+  selectedHttp,
+  summarizeHttp,
+  writeHttpFile,
+} from "../src/shared/http-file";
 
 const collection = `# @base https://example.com/v1/
 # @use local
@@ -37,6 +43,17 @@ test("shared settings and separate methods, headers and bodies round trip", () =
   expect(() => selectedHttp(file, "missing")).toThrow("existing");
   expect(() => readHttpFile(collection + "\n### user\nGET /")).toThrow("unique");
   expect(() => readHttpFile("### a\n# @base https://localhost\nGET /")).toThrow("shared");
+});
+
+test("file lists show each request with a URL and skip invalid text", () => {
+  expect(summarizeHttp(collection)).toEqual([
+    { id: "user", method: "GET", url: "/someapi/user?name={{name}}" },
+    { id: "register", method: "POST", url: "/someapi/register" },
+    { id: "items", method: "PUT", url: "/someapi/items" },
+  ]);
+  expect(summarizeHttp("")).toEqual([]);
+  expect(summarizeHttp("### draft\nGET ")).toEqual([]);
+  expect(summarizeHttp("GE")).toBeUndefined();
 });
 
 test("paths append to the base, absolute URLs override it, and incomplete input cannot send", () => {

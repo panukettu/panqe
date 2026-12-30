@@ -19,6 +19,7 @@ import {
   cloudProviderFromPath,
   fileName,
   isCloudPath,
+  isValidFilename,
 } from "../shared/cloud";
 import { toMenuAccelerator } from "../shared/shortcut";
 import { seedSnips, SNIPS_FILENAME, type SnipsState } from "../shared/snips";
@@ -60,6 +61,7 @@ import type {
 } from "../shared/types";
 import type { CliProvider, CliRequest, CliResponse } from "../cli/panqe";
 import { isHttp } from "../shared/http";
+import { summarizeHttp, type HttpSummary } from "../shared/http-file";
 import { executeHttp, sendHttp } from "./http";
 import { checkCode } from "./checker";
 import { cliPath, realPath, targetLabel, type CliTarget } from "./cli-path";
@@ -104,6 +106,7 @@ import {
   openKeybindingsFile,
   openSettingsFile,
   plainFilename,
+  readLocalFiles,
   readKeybindings,
   readLocalTree,
   readSettings,
@@ -864,6 +867,19 @@ const moveTaskFolderOnce = async (
   await move;
 };
 
+/** The active cloud workspace, or undefined when none is configured or signed in. */
+const cloudWorkspace = async (settings: Settings, provider?: CloudProvider) => {
+  const activeProvider =
+    provider ??
+    (last.cloud ? cloudProviderFromPath(last.cloud) : undefined) ??
+    settings.cloud?.provider;
+  const location = resolveCloudLocation(settings, activeProvider);
+  if (!location) return undefined;
+  await syncProviders();
+  const store = cloudFilesFor(location.provider);
+  return store && { location, store };
+};
+
 /** Every task list in a workspace, with tasks' done states and sub-tasks. */
 const listTasksIn = async (
   settings: Settings,
@@ -871,15 +887,9 @@ const listTasksIn = async (
   provider?: CloudProvider,
 ): Promise<TaskList[]> => {
   if (kind === "cloud") {
-    const activeProvider =
-      provider ??
-      (last.cloud ? cloudProviderFromPath(last.cloud) : undefined) ??
-      settings.cloud?.provider;
-    const location = resolveCloudLocation(settings, activeProvider);
-    if (!location) return [];
-    await syncProviders();
-    const store = cloudFilesFor(location.provider);
-    if (!store) return [];
+    const cloud = await cloudWorkspace(settings, provider);
+    if (!cloud) return [];
+    const { location, store } = cloud;
     await moveTaskFolderOnce(settings, kind, location.provider);
     const relPaths = await withCloud(() => store.listTree(location.workingDirectory, TASKS_DIR));
     const prelim = parseTaskTree(relPaths);
@@ -1023,18 +1033,30 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       listFiles: async ({ kind, provider }) => {
         const now = await loadState();
         if (kind === "cloud") {
-          const activeProvider =
-            provider ??
-            (last.cloud ? cloudProviderFromPath(last.cloud) : undefined) ??
-            now.settings.cloud?.provider;
-          const location = resolveCloudLocation(now.settings, activeProvider);
-          if (!location) return { files: [] };
-          await syncProviders();
-          const store = cloudFilesFor(location.provider);
-          if (!store) return { files: [] };
+          const cloud = await cloudWorkspace(now.settings, provider);
+          if (!cloud) return { files: [] };
+          const { location, store } = cloud;
           return { files: await withCloud(() => store.list(location.workingDirectory)) };
         }
         return { files: await listLocalFiles(now.settings.local.workingDirectory, home) };
+      },
+      listHttpRequests: async ({ kind, provider, files }) => {
+        const { settings } = await loadState();
+        const names = files.filter((name) => isHttp(name) && isValidFilename(name));
+        let sources: Map<string, string>;
+        if (kind === "cloud") {
+          const cloud = names.length ? await cloudWorkspace(settings, provider) : undefined;
+          if (!cloud) return { requests: {} };
+          const { location, store } = cloud;
+          sources = await withCloud(() => store.readMany(location.workingDirectory, names));
+        } else {
+          sources = await readLocalFiles(settings.local.workingDirectory, home, names);
+        }
+        const requests: Record<string, HttpSummary[]> = {};
+        for (const [name, source] of sources) {
+          requests[name] = summarizeHttp(source) ?? [];
+        }
+        return { requests };
       },
       listTasks: async ({ kind, provider }) => ({
         lists: await listTasksIn((await loadState()).settings, kind, provider),

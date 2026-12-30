@@ -5,7 +5,9 @@ import { join } from "node:path";
 /** Exercise the real WebKit form, keybindings, saver and RPC against a loopback server. */
 export async function checkHttpPlayground(
   root: string,
+  workspace: string,
   open: (path: string) => Promise<string>,
+  command: (...args: string[]) => Promise<string>,
   evaluate: (body: string) => Promise<unknown>,
   waitUntil: (predicate: () => boolean) => Promise<void>,
 ) {
@@ -77,6 +79,8 @@ export async function checkHttpPlayground(
       await wait(command);
       command().click();
       await wait(() => document.querySelector('[aria-label="Response history"]')?.options.length === 3);
+      if (document.querySelector('[aria-label^="Insert variable"]'))
+        throw new Error("Offered to insert without any variables");
       editor.key({ key: "s", code: "KeyS", keyCode: 83, metaKey: true });
       return true;
     `);
@@ -173,15 +177,64 @@ export async function checkHttpPlayground(
       document.querySelectorAll(".http-list .http-select")[1].click();
       await wait(()=>document.querySelector('[aria-label="Method"]').value==="POST");
       document.querySelector('[aria-label="Remove request"]').click();
-      const remove=()=>[...document.querySelectorAll(".http-playground button")].find(b=>b.textContent==="Remove");
-      await wait(remove);
-      remove().click();
-      await wait(()=>document.querySelectorAll(".http-list .http-select").length===2);
+      const count=()=>document.querySelectorAll(".http-list .http-select").length;
+      await wait(()=>count()===2);
+      document.activeElement.blur();
+      editor.key({key:"z",code:"KeyZ",keyCode:90,metaKey:true});
+      await wait(()=>count()===3 && editor.getValue().includes("POST /register"));
+      document.querySelectorAll(".http-list .http-select")[1].click();
+      await wait(()=>document.querySelector('[aria-label="Method"]').value==="POST");
+      document.querySelector('[aria-label="Remove request"]').click();
+      await wait(()=>count()===2);
       await wait(()=>document.querySelector(".http-response pre")?.textContent.includes("PUT /someapi/items"));
       editor.key({key:"s",code:"KeyS",metaKey:true});
       return true;
     `);
     await waitUntil(() => !readFileSync(collectionPath, "utf8").includes("POST /register"));
+    const openPath = join(workspace, "open.http");
+    await Bun.write(openPath, "GET /opened");
+    await open(openPath);
+    await evaluate(`
+      const files = () => document.querySelector('.explorer-file-list[aria-label="workspace files"]');
+      const requests = name => [...files().querySelectorAll("button")]
+        .find(b=>b.title===name)?.querySelector(".explorer-requests")?.textContent;
+      await wait(()=>document.querySelector('[aria-label="URL"]')?.value==="/opened");
+      editor.key({key:"P",code:"KeyP",metaKey:true,shiftKey:true});
+      const command = () => document.querySelector('.palette-name[title="view: toggle files explorer"]');
+      await wait(command);
+      command().click();
+      await wait(files);
+      await wait(()=>requests("listed.http")==="GET /stored POST /unopened ");
+      await wait(()=>requests("open.http")==="GET /opened ");
+      const file = [...files().querySelectorAll("button")].find(b=>b.title==="listed.http");
+      if(file.scrollWidth>file.clientWidth)throw new Error("Requests overflow the sidebar");
+      editor.setValue("GET /edited");
+      await wait(()=>requests("open.http")==="GET /edited ");
+      editor.setValue("GE");
+      await delay(50);
+      if(requests("open.http")!=="GET /edited ")throw new Error("Lost the list during an incomplete edit");
+      editor.setValue("GET /opened");
+      editor.key({key:"s",code:"KeyS",metaKey:true});
+      return true;
+    `);
+    await waitUntil(() => readFileSync(openPath, "utf8") === "GET /opened");
+    // External edits arrive after a panqe command changes the workspace.
+    await Bun.write(join(workspace, "listed.http"), "GE");
+    await command("mkdir", "http-refresh");
+    await command("rm", "-r", "http-refresh");
+    await evaluate(`
+      const files = () => document.querySelector('.explorer-file-list[aria-label="workspace files"]');
+      const requests = name => [...files().querySelectorAll("button")]
+        .find(b=>b.title===name)?.querySelector(".explorer-requests")?.textContent;
+      await wait(()=>requests("listed.http")===undefined);
+      if(requests("open.http")!=="GET /opened ")throw new Error("Lost the open file's requests");
+      editor.key({key:"P",code:"KeyP",metaKey:true,shiftKey:true});
+      const toggle = () => document.querySelector('.palette-name[title="view: toggle files explorer"]');
+      await wait(toggle);
+      toggle().click();
+      await wait(()=>!files());
+      return true;
+    `);
     const asyncPath = join(root, "parallel.http");
     await Bun.write(
       asyncPath,
@@ -206,8 +259,22 @@ export async function checkHttpPlayground(
       if(document.querySelector(".http-playground [role=alert]"))throw new Error("Error leaked into the fast request");
       buttons[0].click();
       await wait(()=>document.querySelector(".http-playground [role=alert]")?.textContent.includes("1 MiB"));
+      const set = (el, value) => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
+        el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input", {bubbles:true}));
+      };
+      // A typed reference offers other requests' responses. This request has none of its own.
+      set(document.querySelector('[aria-label="URL"]'), "/{{previous.status}}");
+      const chain = () => document.querySelector('[aria-label="Chain from"]');
+      await wait(chain);
+      if(document.querySelector(".http-origin"))throw new Error("Resolved without a response");
+      const fast = [...chain().options].find(o=>o.textContent.includes("GET /fast"));
+      set(chain(), fast.value);
+      await wait(()=>document.querySelector(".http-origin")?.textContent.endsWith("/200"));
+      editor.key({key:"s",code:"KeyS",metaKey:true});
       return true;
     `);
+    await waitUntil(() => readFileSync(asyncPath, "utf8").includes("/{{previous.status}}"));
   } finally {
     fixture.stop(true);
   }

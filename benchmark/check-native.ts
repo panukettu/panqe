@@ -36,6 +36,7 @@ await Bun.write(
   }),
 );
 await Bun.write(scratch, initial);
+await Bun.write(join(output, "listed.http"), "### a\nGET /stored\n### b\nPOST /unopened");
 await Bun.write(
   settingsPath,
   JSON.stringify({
@@ -196,7 +197,7 @@ try {
   await waitUntil(() => readFileSync(join(cwd, "prompt.md"), "utf8") === linked);
   assert.ok(existsSync(join(cwd, linked.split("](")[1]!.slice(0, -1))));
   checks.push("Table edits, reusable prompts and pasted Markdown image previews");
-  await checkHttpPlayground(cwd, open, evaluate, waitUntil);
+  await checkHttpPlayground(cwd, output, open, command, evaluate, waitUntil);
   checks.push(
     "HTTP keeps shared settings, request bodies, credentials and concurrent responses separate",
   );

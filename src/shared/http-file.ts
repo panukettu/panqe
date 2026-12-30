@@ -3,6 +3,7 @@ import { emptyHttp, readHttp, writeHttp, type HttpRequest } from "./http";
 type Settings = Pick<HttpRequest, "baseUrl" | "environment" | "environments">;
 export type HttpItem = Omit<HttpRequest, keyof Settings> & { id: string };
 export type HttpFile = Settings & { requests: HttpItem[] };
+export type HttpSummary = Pick<HttpItem, "id" | "method" | "url">;
 
 export function httpItem(request: HttpRequest, id: string): HttpItem {
   const { baseUrl: _base, environment: _env, environments: _vars, ...item } = request;
@@ -47,6 +48,17 @@ export function readHttpFile(source: string): HttpFile {
     return httpItem(request, id);
   });
   return { baseUrl, environment, environments, requests };
+}
+
+/** The requests to list for a file. Skips new requests without a URL. Undefined while the text is invalid. */
+export function summarizeHttp(source: string): HttpSummary[] | undefined {
+  try {
+    return readHttpFile(source)
+      .requests.filter(({ url }) => url.trim())
+      .map(({ id, method, url }) => ({ id, method, url }));
+  } catch {
+    return undefined;
+  }
 }
 
 export function writeHttpFile(file: HttpFile): string {

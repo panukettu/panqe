@@ -1,6 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudShortLabel, isValidFilename } from "../shared/cloud";
 import { isSketch } from "../shared/sketch-format";
+import type { HttpSummary } from "../shared/http-file";
 import type { CloudProvider, Workspace } from "../shared/types";
 import { filterFiles } from "./palette";
 
@@ -9,6 +10,8 @@ export type WorkspaceFileProps = {
   cloudProvider?: CloudProvider;
   files: readonly string[];
   filesLoading?: boolean;
+  /** The requests inside a .http file, once known. */
+  httpRequests?: (filename: string) => readonly HttpSummary[] | undefined;
   activeFileName?: string;
   activeConfigName?: string;
   dirtyFileNames: ReadonlySet<string>;
@@ -33,6 +36,7 @@ export function FileExplorer({
   cloudProvider,
   files: workspaceFiles,
   filesLoading,
+  httpRequests,
   activeFileName,
   activeConfigName,
   activeRelPath,
@@ -48,6 +52,7 @@ export function FileExplorer({
   const [newFileName, setNewFileName] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const listId = useId();
   const activeRef = useRef<HTMLButtonElement>(null);
   const files = useMemo(
     () => (sketches ? workspaceFiles.filter(isSketch) : workspaceFiles),
@@ -200,6 +205,8 @@ export function FileExplorer({
         )}
         {matches.map((name, index) => {
           const isActive = name === active;
+          const requests = httpRequests?.(name);
+          const requestsId = requests?.length ? `${listId}-${index}` : undefined;
           return (
             <li key={name}>
               <button
@@ -209,6 +216,10 @@ export function FileExplorer({
                 aria-current={isActive ? "true" : undefined}
                 tabIndex={name === tabStop ? 0 : -1}
                 title={name}
+                aria-label={
+                  requestsId && (dirtyFileNames.has(name) ? `${name}, unsaved edits` : name)
+                }
+                aria-describedby={requestsId}
                 onClick={() => openFile(name)}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
@@ -227,6 +238,15 @@ export function FileExplorer({
                   <span className="task-tab-dirty" title="unsaved edits" />
                 )}
                 <span className="explorer-file-name">{name}</span>
+                {requestsId && (
+                  <span className="explorer-requests" id={requestsId}>
+                    {requests!.map(({ id, method, url }) => (
+                      <span key={id} title={`${id} · ${method} ${url}`}>
+                        <strong>{method}</strong> {url}{" "}
+                      </span>
+                    ))}
+                  </span>
+                )}
               </button>
             </li>
           );

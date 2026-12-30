@@ -9,11 +9,13 @@ Choose **http: open scratch.http** in the command palette (Cmd+Shift+P), or crea
 1. Set **Base URL** to `http://localhost:3000/someapi` once for the file.
 2. Select **GET**, enter `/user?name=foobar` in the path field and choose **Send**. The line under the path shows the full URL.
 3. Choose **+ Request**, select **POST** and enter `/register`. The body editor opens. Choose **JSON** and type `{"name":"foobar"}`. This sets the Content-Type header.
-4. Add a **PUT** request for `/items` with its own body. Click a method and path in the request list to return to its draft and last response. To remove the selected request, choose **×** and confirm.
+4. Add a **PUT** request for `/items` with its own body. Click a method and path in the request list to return to its draft and last response. To remove the selected request, choose **×**. Cmd+Z outside a text field brings it back, without its private credential, response history or **Chain from** choice.
 
 A full URL overrides the base. Paths with or without a leading slash append to the base path. Keep query strings in the request. Click an open tab again to give the response more room.
 
 **Variables** lets you reuse values across the file. Enter `user` under Name and `foobar` under Value. In the path field, type `/user?name=`, then choose **Insert variable → user**. The field now reads `/user?name={{user}}` and the URL preview ends in `/user?name=foobar`. Insert also works at the cursor in the body, headers, params and assertions. For more than one set of values, add an environment under **Variables → Environments**.
+
+The files tab in the sidebar lists the requests in each `.http` file under its name. New requests appear once they have a URL.
 
 ## Source format
 
@@ -86,7 +88,7 @@ JSON integer literals outside JavaScript's safe integer range arrive as strings 
 
 The window keeps the latest 12 responses in memory and preserves the last result for each of the 12 most recently used requests. **Response history** shows entries for the selected request and environment. **Clear history** removes those entries. Closing the window's session discards the history. Responses never become part of the synced file.
 
-After a response arrives, choose **Insert result → Body ID** in another request to reference an ID. **Chain from** appears when the request uses previous response data. Use it to choose a response in the same workspace and environment. The default is the latest response for the selected request. When you insert a result into a new request, Panqe selects the latest response from this file if available. For example, after creating a user, send `GET {{base}}/users/{{previous.body.id}}`. You can also use `{{previous.headers.etag}}` or `{{previous.status}}`. Only the reference text is saved. Selecting a history entry for viewing leaves the chain selection unchanged.
+Type a reference such as `{{previous.body.id}}` to use data from an earlier response. **Chain from** then appears. Use it to choose a response in the same workspace and environment. The default is the latest response for the selected request, so a new request needs a choice here. For example, after creating a user, enter `{{base}}/users/{{previous.body.id}}` in a GET request and choose the POST response. You can also use `{{previous.headers.etag}}` or `{{previous.status}}`. Only the reference text is saved. Selecting a history entry for viewing leaves the chain selection unchanged.
 
 ## Scripting in Panqe
 

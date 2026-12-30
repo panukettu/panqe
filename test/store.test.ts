@@ -10,6 +10,7 @@ import {
   openDoc,
   openSettingsFile,
   parseSettings,
+  readLocalFiles,
   readSettings,
   renameLocalFile,
   scratchPath,
@@ -400,6 +401,11 @@ describe("openDoc", () => {
     await utimes(newer, 2000, 2000);
     expect(await listLocalFiles("~/notes", home)).toEqual(["newer.ts", "older.md"]);
     expect(await listLocalFiles("~/missing", home)).toEqual([]);
+  });
+  test("readLocalFiles skips files removed since they were listed", async () => {
+    await Bun.write(join(home, "notes", "users.http"), "GET /user");
+    const texts = await readLocalFiles("~/notes", home, ["users.http", "gone.http"]);
+    expect([...texts]).toEqual([["users.http", "GET /user"]]);
   });
   test("renameLocalFile renames in place and refuses to overwrite an existing file", async () => {
     const dir = join(home, "ren");

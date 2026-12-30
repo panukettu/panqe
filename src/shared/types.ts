@@ -1,5 +1,6 @@
 import type { RPCSchema } from "electrobun";
 import type { HttpContext, HttpResponse } from "./http";
+import type { HttpSummary } from "./http-file";
 import type { APP_ICONS } from "./app-icons";
 import type { Keybindings, KeybindingsState } from "./keybindings";
 import type { FormatterLanguage } from "./languages";
@@ -454,6 +455,11 @@ export type AppRPC = {
       listFiles: {
         params: { kind: Workspace; provider?: CloudProvider };
         response: { files: string[] };
+      };
+      /** The requests inside these .http files from `listFiles`. Empty for invalid files, omits unreadable ones. */
+      listHttpRequests: {
+        params: { kind: Workspace; provider?: CloudProvider; files: string[] };
+        response: { requests: Record<string, HttpSummary[]> };
       };
       /** List all task lists, tasks, and sibling files under `<workspace>/tasks/`. */
       listTasks: {

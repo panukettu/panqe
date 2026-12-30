@@ -103,6 +103,7 @@ import {
   type TaskRow,
 } from "./task-navigation";
 import { isHttp } from "../shared/http";
+import { summarizeHttp, type HttpSummary } from "../shared/http-file";
 import { HttpPlayground, type HttpEntry } from "./http";
 import { finishSketchInput, Sketch } from "./sketch";
 import { isSketch, readSketch, type SketchDocument } from "../shared/sketch-format";
@@ -442,6 +443,12 @@ function App() {
   const [explorerFiles, setExplorerFiles] = useState<string[]>([]);
   const explorerFilesRef = useRef(explorerFiles);
   explorerFilesRef.current = explorerFiles;
+  /** Requests listed under .http files in the explorer, by full path. */
+  const [httpRequests, setHttpRequests] = useState<Record<string, HttpSummary[]>>({});
+  const httpRequestsRef = useRef(httpRequests);
+  httpRequestsRef.current = httpRequests;
+  /** The explorer key whose requests are loaded. Hidden explorers don't download cloud files. */
+  const httpLoadedKeyRef = useRef<string>(undefined);
   const [explorerLoading, setExplorerLoading] = useState(false);
   const explorerLoadedKeyRef = useRef<string | undefined>(undefined);
   const explorerSeqRef = useRef(0);
@@ -770,6 +777,50 @@ function App() {
     }
   };
 
+  /** Show the text of the open .http file in the playground and its requests in the explorer. */
+  const showHttp = (path: string) => {
+    const source = isHttp(path) ? editor.current?.text() : undefined;
+    setHttpSource(source);
+    // Keep the last valid list during an incomplete edit.
+    const requests = source === undefined ? undefined : summarizeHttp(source);
+    if (requests) setHttpRequests((old) => ({ ...old, [path]: requests }));
+  };
+
+  /** Load after the file list, which shouldn't wait for cloud downloads. */
+  const loadHttpRequests = async (
+    names: string[],
+    kind: Workspace,
+    provider: CloudProvider | undefined,
+  ) => {
+    const files = names.filter(isHttp);
+    const root = workspaceRootRef.current?.replace(/\/+$/, "");
+    const seq = explorerSeqRef.current;
+    const before = httpRequestsRef.current;
+    httpLoadedKeyRef.current = workspaceCacheKey(kind, provider, workspaceRootRef.current);
+    if (!files.length || !root) return;
+    try {
+      const { requests } = await rpc.request.listHttpRequests(
+        { kind, files, ...(provider && { provider }) },
+        { maxRequestTime: 60_000 },
+      );
+      if (seq !== explorerSeqRef.current) return;
+      setHttpRequests((old) => {
+        const next = { ...old };
+        for (const [name, found] of Object.entries(requests)) {
+          const path = `${root}/${name}`;
+          // An open or unsaved buffer, or one edited during this load, is newer than what was read.
+          const newer =
+            path === shownPath.current || saver.isDirty(path) || old[path] !== before[path];
+          if (!newer || !old[path]) next[path] = found;
+        }
+        return next;
+      });
+    } catch {
+      // The files stay listed without their requests. Try again when the tab is next selected.
+      if (seq === explorerSeqRef.current) httpLoadedKeyRef.current = undefined;
+    }
+  };
+
   const refreshExplorerFiles = async (
     target: Workspace = workspaceRef.current,
     provider: CloudProvider | undefined = target === "cloud" ? cloudProviderRef.current : undefined,
@@ -796,6 +847,12 @@ function App() {
       const listed =
         current && isSketch(current) && !files.includes(current) ? [current, ...files] : files;
       setExplorerFiles(listed);
+      httpLoadedKeyRef.current = undefined;
+      if (
+        taskSidebarOpenRef.current &&
+        (sidebarTabRef.current === "files" || isConfigKind(kindRef.current))
+      )
+        void loadHttpRequests(files, target, provider);
       return listed;
     } catch {
       if (seq === explorerSeqRef.current && explorerLoadedKeyRef.current !== targetKey) {
@@ -903,7 +960,7 @@ function App() {
             if (changedPath === shownPath.current && /\.(json|csv)$/i.test(changedPath)) {
               setTableSource((old) => (old === undefined ? undefined : src.text()));
             }
-            if (changedPath === shownPath.current && isHttp(changedPath)) setHttpSource(src.text());
+            if (changedPath === shownPath.current && isHttp(changedPath)) showHttp(changedPath);
             if (changedPath === shownPath.current && isSketch(changedPath)) setSketch(next);
             // Live-sync `- [ ]` / `- [x]` checkboxes when editing `<list>.md` or `<task>.md` directly.
             const ctx = parseTaskContext(changedPath, workspaceRootRef.current);
@@ -933,7 +990,7 @@ function App() {
       void editor.current.setOptions(effectiveOptions(latest.editor));
     }
     saver.track(doc.path, editor.current.source());
-    setHttpSource(isHttp(doc.path) ? editor.current.text() : undefined);
+    showHttp(doc.path);
     setSketch(isSketch(doc.path) ? readSketch(content) : undefined);
     if (previewOpenRef.current) setPreviewDocument((n) => n + 1);
     if (doc.kind === "local" || doc.kind === "cloud") {
@@ -1213,7 +1270,10 @@ function App() {
       setTableSource(undefined);
       blockResults.rename(oldPath, doc.path);
       editor.current.rename(oldPath, doc.path);
-      setHttpSource(isHttp(doc.path) ? editor.current.text() : undefined);
+      setHttpRequests(({ [oldPath]: requests, ...rest }) =>
+        requests && isHttp(doc.path) ? { ...rest, [doc.path]: requests } : rest,
+      );
+      showHttp(doc.path);
       setSketch(isSketch(doc.path) ? readSketch(editor.current.text()) : undefined);
       saver.rename(oldPath, doc.path, doc.content);
       const prevSaved = lastSavedRef.current.get(oldPath);
@@ -1371,6 +1431,8 @@ function App() {
     }
     if (explorerLoadedKeyRef.current !== cacheKey) {
       void refreshExplorerFiles(target, provider);
+    } else if (tab === "files" && httpLoadedKeyRef.current !== cacheKey) {
+      void loadHttpRequests(explorerFilesRef.current, target, provider);
     }
     if (tab === "sketch") return;
     // Load local tasks cheaply for the `tasks/ N` footer link; avoid eager cloud task scans when browsing Files.
@@ -1525,6 +1587,9 @@ function App() {
     if (change.removed.length) {
       saver.forget(removed);
       forgetEditorFiles(removed);
+      setHttpRequests((old) =>
+        Object.fromEntries(Object.entries(old).filter(([path]) => !removed(path))),
+      );
       const previous = lastPath.current[change.kind];
       if (previous && removed(previous)) delete lastPath.current[change.kind];
       for (const p of lastSavedRef.current.keys()) if (removed(p)) lastSavedRef.current.delete(p);
@@ -4600,6 +4665,9 @@ function App() {
           workspace={workspace}
           cloudProvider={cloudProvider}
           files={explorerFiles}
+          httpRequests={(name) =>
+            workspaceRoot ? httpRequests[`${workspaceRoot.replace(/\/+$/, "")}/${name}`] : undefined
+          }
           filesLoading={explorerLoading}
           activeFileName={activeWorkspaceFile}
           activeConfigName={inConfig && shownFilePath ? fileName(shownFilePath) : undefined}

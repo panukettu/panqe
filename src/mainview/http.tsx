@@ -254,7 +254,6 @@ export function HttpPlayground({
   const [selected, setSelected] = useState("");
   const [panel, setPanel] = useState<Tab | null | undefined>();
   const [showVariables, setShowVariables] = useState(false);
-  const [removing, setRemoving] = useState(false);
   const [sends, setSends] = useState(new Map<string, SendState>());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -322,7 +321,6 @@ export function HttpPlayground({
   function reset() {
     setError("");
     setNotice("");
-    setRemoving(false);
   }
   function update(next: HttpFile) {
     reset();
@@ -425,7 +423,7 @@ export function HttpPlayground({
     }
   }
   function insert(field: keyof typeof fields | "url") {
-    if (!variables.length && !available.length) return null;
+    if (!variables.length) return null;
     return (
       <select
         aria-label={`Insert variable in ${field}`}
@@ -437,9 +435,6 @@ export function HttpPlayground({
           const visited = focused.current.has(input);
           const start = visited ? (input.selectionStart ?? input.value.length) : input.value.length;
           const end = visited ? (input.selectionEnd ?? start) : start;
-          if (event.target.value.startsWith("previous.") && !previous && inFile[0]) {
-            setChains((current) => new Map(current).set(sendKey, inFile[0]!.responseId));
-          }
           edit({ [field]: input.value.slice(0, start) + token + input.value.slice(end) });
           requestAnimationFrame(() => {
             input.focus();
@@ -447,19 +442,12 @@ export function HttpPlayground({
           });
         }}
       >
-        <option value="">{variables.length ? "Insert variable" : "Insert result"}</option>
+        <option value="">Insert variable</option>
         {variables.map((key, i) => (
           <option key={i} value={key}>
             {key}
           </option>
         ))}
-        {!!available.length && (
-          <optgroup label="Previous response">
-            <option value="previous.body.id">Body ID</option>
-            <option value="previous.status">Status</option>
-            <option value="previous.body">Body</option>
-          </optgroup>
-        )}
       </select>
     );
   }
@@ -544,7 +532,7 @@ export function HttpPlayground({
                     disabled={[...sends].some(
                       ([key, state]) => belongsToRequest(key) && state.pending,
                     )}
-                    onClick={() => setRemoving(!removing)}
+                    onClick={remove}
                   >
                     ×
                   </button>
@@ -557,12 +545,6 @@ export function HttpPlayground({
           + Request
         </button>
       </div>
-      {removing && !parseError && requests.length > 1 && (
-        <div className="http-row">
-          Remove this request?<button onClick={remove}>Remove</button>
-          <button onClick={() => setRemoving(false)}>Cancel</button>
-        </div>
-      )}
       <div className="http-row http-target">
         <select
           aria-label="Method"
@@ -690,7 +672,7 @@ export function HttpPlayground({
             />
           ) : (
             <>
-              {(variables.length > 0 || available.length > 0 || tab === "body") && (
+              {(variables.length > 0 || tab === "body") && (
                 <div className="http-row">
                   {tab === "body" && (
                     <select

@@ -595,6 +595,26 @@ export const listLocalFiles = async (workingDirectory: string, home: string): Pr
   return files.map((f) => f.name);
 };
 
+/** Text of these files in `workingDirectory`, without the unreadable ones. */
+export const readLocalFiles = async (
+  workingDirectory: string,
+  home: string,
+  names: string[],
+): Promise<Map<string, string>> => {
+  const dir = expandHome(workingDirectory, home);
+  const texts = new Map<string, string>();
+  await Promise.all(
+    names.map(async (name) => {
+      try {
+        texts.set(name, await Bun.file(join(dir, name)).text());
+      } catch {
+        // Removed or made unreadable since it was listed.
+      }
+    }),
+  );
+  return texts;
+};
+
 /** Missing files may be created. Reject directories, devices and broken links before switching. */
 export const localFileInfo = async (path: string) => {
   const info = await stat(path).catch(async (error: NodeJS.ErrnoException) => {

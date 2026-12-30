@@ -1013,6 +1013,7 @@ body {
 .explorer-file-btn {
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 4px 6px;
@@ -1033,8 +1034,24 @@ body {
   color: var(--accent);
 }
 .explorer-file-name {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+.explorer-requests {
+  flex: 0 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-left: 10px;
+  color: var(--muted);
+  font-size: var(--ui-font-xs);
+}
+.explorer-requests > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .explorer-tasks-link {
   display: flex;

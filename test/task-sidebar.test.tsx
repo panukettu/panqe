@@ -82,6 +82,37 @@ test("empty sidebar offers a daily list and a named list once loaded", () => {
   expect(html).toContain('aria-label="new task list"');
 });
 
+test("files tab lists requests under their own .http file", () => {
+  const html = renderToStaticMarkup(
+    <TaskSidebar
+      {...defaults}
+      tab="files"
+      workspace="local"
+      lists={[]}
+      files={["users.http", "empty.http", "notes.md"]}
+      httpRequests={(name) =>
+        name === "users.http"
+          ? [
+              { id: "user", method: "GET", url: "/user" },
+              { id: "register", method: "POST", url: "/register" },
+            ]
+          : name === "empty.http"
+            ? []
+            : undefined
+      }
+    />,
+  );
+  const [users, empty, notes] = html.split("<li>").slice(1);
+  expect(users).toContain("users.http");
+  expect(users).toContain("<strong>GET</strong> /user");
+  expect(users).toContain('aria-label="users.http"');
+  const described = /aria-describedby="([^"]+)"/.exec(users!)?.[1];
+  expect(users).toContain(`id="${described}"`);
+  expect(users).toContain("<strong>POST</strong> /register");
+  expect(empty).not.toContain("explorer-requests");
+  expect(notes).not.toContain("explorer-requests");
+});
+
 test("sketch tab lists only drawings with a named sketch creator", () => {
   const html = renderToStaticMarkup(
     <TaskSidebar

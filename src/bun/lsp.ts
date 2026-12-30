@@ -94,16 +94,40 @@ const isInitialize = (message: string) => {
 /**
  * One language server process, started on the first message. When it exits,
  * `onExit` lets the webview start a fresh client; until that client's
- * `initialize` arrives, the old client's messages are dropped.
+ * `initialize` arrives, the old client's messages are dropped. A new client
+ * always gets a new process.
  */
 export const createLanguageServer = (opts: {
   binary: () => string | undefined;
   onMessage: (message: string) => void;
   onExit: (reason: string) => void;
+  /** Stop the server once the window has been hidden this long. `onExit` follows when it's shown again. */
+  hiddenMs?: number;
 }) => {
   let child: ReturnType<typeof Bun.spawn<"pipe", "pipe", "pipe">> | undefined;
   let needsInitialize = false;
   let exits = 0;
+  let hidden = false;
+  /** Stopped while hidden: the webview needs a new client once it's visible. */
+  let asleep = false;
+  let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const stop = () => {
+    clearTimeout(sleepTimer);
+    asleep = false;
+    const proc = child;
+    child = undefined;
+    needsInitialize = true;
+    proc?.kill();
+  };
+  const sleepWhenHidden = () => {
+    clearTimeout(sleepTimer);
+    if (!hidden || !child || opts.hiddenMs === undefined) return;
+    sleepTimer = setTimeout(() => {
+      stop();
+      asleep = true;
+    }, opts.hiddenMs);
+  };
 
   const start = () => {
     const binary = opts.binary();
@@ -117,9 +141,11 @@ export const createLanguageServer = (opts: {
       stderr: "pipe",
     });
     child = proc;
+    asleep = false;
+    sleepWhenHidden();
     const read = createFrameReader(opts.onMessage);
     void (async () => {
-      for await (const chunk of proc.stdout) read(chunk);
+      for await (const chunk of proc.stdout) if (child === proc) read(chunk);
     })();
     void (async () => {
       const decoder = new TextDecoder();
@@ -130,6 +156,7 @@ export const createLanguageServer = (opts: {
     })();
     void proc.exited.then((code) => {
       if (child !== proc) return;
+      clearTimeout(sleepTimer);
       child = undefined;
       needsInitialize = true;
       exits += 1;
@@ -140,6 +167,8 @@ export const createLanguageServer = (opts: {
 
   return {
     send: (message: string) => {
+      // Only look for the method near the start: document text can be large.
+      if (child && message.slice(0, 200).includes('"initialize"') && isInitialize(message)) stop();
       if (!child) {
         if (needsInitialize && !isInitialize(message)) return;
         if (exits > MAX_RESTARTS) return;
@@ -150,11 +179,13 @@ export const createLanguageServer = (opts: {
       void proc.stdin.flush();
     },
     /** Stop the server; only a new client's `initialize` starts it again. */
-    stop: () => {
-      const proc = child;
-      child = undefined;
-      needsInitialize = true;
-      proc?.kill();
+    stop,
+    setHidden: (next: boolean) => {
+      hidden = next;
+      sleepWhenHidden();
+      if (hidden || !asleep) return;
+      asleep = false;
+      opts.onExit("TypeScript language server stopped while the window was hidden");
     },
   };
 };

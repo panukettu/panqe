@@ -19,6 +19,7 @@ import { exportCurl, importCurl } from "../shared/http-curl";
 import { httpHistory } from "./http-history";
 import { copyText } from "./clipboard";
 import { errorMessage, rpc } from "./rpc";
+import { headLength } from "./shown-text";
 
 export type HttpEntry = {
   path: string;
@@ -57,6 +58,21 @@ const hasBody = (method: string) => ["POST", "PUT", "PATCH"].includes(method);
 // Multiple requests can finish in the same millisecond.
 let nextResponseId = 0;
 const timestamp = (entry: HttpEntry) => new Date(entry.time).toLocaleTimeString();
+
+function ResponseText({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const end = all ? text.length : headLength(text);
+  return (
+    <>
+      <pre>{text.slice(0, end)}</pre>
+      {end < text.length && (
+        <button className="http-more" onClick={() => setAll(true)}>
+          Show all · {(text.length - end).toLocaleString()} more characters
+        </button>
+      )}
+    </>
+  );
+}
 
 function Responses({ entries, clear }: { entries: HttpEntry[]; clear: () => void }) {
   const [selected, setSelected] = useState<{ latest: number; index: number }>();
@@ -119,15 +135,18 @@ function Responses({ entries, clear }: { entries: HttpEntry[]; clear: () => void
           ))}
         </div>
       ) : (
-        <pre>
-          {tab === "headers"
-            ? Object.entries(headers)
-                .flatMap(([name, value]) => value.split("\n").map((line) => name + ": " + line))
-                .join("\n")
-            : typeof body === "string"
-              ? body || "(empty body)"
-              : JSON.stringify(body, null, 2)}
-        </pre>
+        <ResponseText
+          key={entry.responseId + tab}
+          text={
+            tab === "headers"
+              ? Object.entries(headers)
+                  .flatMap(([name, value]) => value.split("\n").map((line) => name + ": " + line))
+                  .join("\n")
+              : typeof body === "string"
+                ? body || "(empty body)"
+                : JSON.stringify(body, null, 2)
+          }
+        />
       )}
     </section>
   );

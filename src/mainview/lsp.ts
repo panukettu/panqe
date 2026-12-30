@@ -14,7 +14,7 @@ import { ChangeSet, EditorState, Facet, Text, type Extension } from "@codemirror
 import { EditorView } from "@codemirror/view";
 import { fenceLanguage, findRunnableFences, maskFences } from "../shared/fences";
 import { languageForPath, type LanguageId } from "../shared/languages";
-import type { DocKind } from "../shared/types";
+import type { DocKind, EditorOptions } from "../shared/types";
 import { mayChangeFences } from "./fence-changes";
 import { onLspExit, onLspMessage, rpc } from "./rpc";
 
@@ -194,6 +194,7 @@ const completions: CompletionSource = (context) => {
 };
 
 let client: LSPClient | undefined;
+let autoImports = false;
 /** Per path (and fence language), so a stored editor state keeps an identical extension until the client resets. */
 const extensions = new Map<string, Extension>();
 export const forgetLanguageExtensions = (match: (path: string) => boolean) => {
@@ -211,6 +212,7 @@ const notifyChange = () => {
 const clientNow = () =>
   (client ??= new LSPClient({
     timeout: 5000,
+    initializationOptions: { userPreferences: { includeCompletionsForModuleExports: autoImports } },
     sanitizeHTML,
     workspace: (lspClient) => new PanqeWorkspace(lspClient),
     highlightLanguage: (name) =>
@@ -227,12 +229,14 @@ const clientNow = () =>
     ],
   }).connect(transport));
 
-onLspExit(() => {
+/** Editors re-pick their extension, which connects a new client. Its `initialize` restarts the server. */
+const restartClient = () => {
   client?.disconnect();
   client = undefined;
   extensions.clear();
   notifyChange();
-});
+};
+onLspExit(restartClient);
 
 /**
  * Called when the shown file's language server extension should be picked
@@ -245,8 +249,17 @@ export const onLanguageServerChange = (listener: () => void) => {
 
 let enabled = true;
 
-/** settings.editor.languageServer: off detaches every editor and drops the client. */
-export const setLanguageServerEnabled = (next: boolean) => {
+/**
+ * settings.editor.languageServer: off detaches every editor and drops the client.
+ * settings.editor.autoImports: the server reads it once, when a client starts.
+ */
+export const configureLanguageServer = (
+  settings: Pick<EditorOptions, "languageServer" | "autoImports">,
+) => {
+  const next = settings.languageServer;
+  const restart = settings.autoImports !== autoImports && next && enabled;
+  autoImports = settings.autoImports;
+  if (restart) restartClient();
   if (next === enabled) return;
   enabled = next;
   // Editors re-pick their extension (none while off) before the client goes.

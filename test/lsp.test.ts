@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { EditorState, type ChangeSpec } from "@codemirror/state";
 import { mayChangeFences } from "../src/mainview/fence-changes";
 import { createFrameReader, createLanguageServer, findTsServer, frame } from "../src/bun/lsp";
@@ -46,8 +50,10 @@ const binary = findTsServer(process.execPath, process.cwd());
 const serverWith = (
   onMessage: (message: string) => void,
   onExit: (reason: string) => void = () => {},
+  hiddenMs?: number,
 ) => {
   const server = createLanguageServer({
+    ...(hiddenMs !== undefined && { hiddenMs }),
     binary: () => binary,
     onMessage: (message) => {
       const parsed = JSON.parse(message) as { id?: number; method?: string };
@@ -129,7 +135,7 @@ describe("Markdown fences for the language server", () => {
 });
 
 /** A started server and a way to wait for the reply to a request id. */
-const session = async () => {
+const session = async (options: { initializationOptions?: unknown } = {}) => {
   const inbox: { id?: number; result?: unknown }[] = [];
   const server = serverWith((m) => inbox.push(JSON.parse(m) as { id?: number }));
   let nextId = 1;
@@ -145,7 +151,12 @@ const session = async () => {
   };
   const notify = (method: string, params: unknown) =>
     server.send(JSON.stringify({ jsonrpc: "2.0", method, params }));
-  await request("initialize", { processId: null, rootUri: null, capabilities: {} });
+  await request("initialize", {
+    processId: null,
+    rootUri: null,
+    capabilities: {},
+    ...options,
+  });
   notify("initialized", {});
   const open = (uri: string, languageId: string, text: string) =>
     notify("textDocument/didOpen", { textDocument: { uri, languageId, version: 1, text } });
@@ -285,5 +296,83 @@ describe.skipIf(!binary)("TypeScript language server", () => {
     server.send(init(3));
     await waitFor(() => inbox.some((m) => m.includes('"id":3')));
     server.stop();
+  });
+
+  test("stops while the window is hidden and asks for a new client once it's shown", async () => {
+    const inbox: string[] = [];
+    const exits: string[] = [];
+    const server = serverWith(
+      (m) => inbox.push(m),
+      (reason) => exits.push(reason),
+      200,
+    );
+    const answered = async (id: number) => {
+      server.send(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "initialize",
+          params: { processId: null, rootUri: null, capabilities: {} },
+        }),
+      );
+      for (let i = 0; i < 300; i++) {
+        if (inbox.some((m) => m.includes(`"id":${id}`))) return true;
+        await Bun.sleep(10);
+      }
+      return false;
+    };
+    try {
+      expect(await answered(1)).toBe(true);
+      // A short visit to another app changes nothing.
+      server.setHidden(true);
+      await Bun.sleep(50);
+      server.setHidden(false);
+      await Bun.sleep(250);
+      expect(exits).toEqual([]);
+      expect(await answered(2)).toBe(true);
+      server.setHidden(true);
+      await Bun.sleep(300);
+      expect(exits).toEqual([]);
+      inbox.length = 0;
+      server.send(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "shutdown" }));
+      await Bun.sleep(100);
+      expect(inbox).toEqual([]);
+      server.setHidden(false);
+      expect(exits).toHaveLength(1);
+      expect(await answered(4)).toBe(true);
+      server.setHidden(false);
+      expect(exits).toHaveLength(1);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test("suggests names from other files only with includeCompletionsForModuleExports", async () => {
+    const root = await mkdtemp(join(tmpdir(), "panqe-lsp-"));
+    try {
+      await writeFile(join(root, "tsconfig.json"), "{}");
+      await writeFile(join(root, "other.ts"), "export const exportedElsewhere = 1;\n");
+      const text = "exportedE";
+      await writeFile(join(root, "main.ts"), text);
+      const uri = pathToFileURL(join(root, "main.ts")).href;
+      const suggested = async (includeCompletionsForModuleExports: boolean) => {
+        const { open, request, stop } = await session({
+          initializationOptions: { userPreferences: { includeCompletionsForModuleExports } },
+        });
+        try {
+          open(uri, "typescript", text);
+          const reply = await request("textDocument/completion", {
+            textDocument: { uri },
+            position: { line: 0, character: text.length },
+          });
+          return JSON.stringify(reply).includes('"exportedElsewhere"');
+        } finally {
+          stop();
+        }
+      };
+      expect(await Promise.all([suggested(true), suggested(false)])).toEqual([true, false]);
+    } finally {
+      await rm(root, { recursive: true });
+    }
   });
 });

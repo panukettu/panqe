@@ -82,11 +82,11 @@ HEAD exports use `--head`. For bodies without a Content-Type, `-H 'Content-Type:
 
 ## Responses and chaining
 
-The response shows status, elapsed milliseconds, byte count, formatted JSON or UTF-8 text, headers and checks. Redirects appear as responses. Panqe sends no automatic follow-up. Requests time out after eight seconds and responses over 1 MiB are rejected.
+The response shows status, elapsed milliseconds, byte count, formatted JSON or UTF-8 text, headers and checks. Redirects appear as responses. Panqe sends no automatic follow-up. Requests time out after eight seconds and responses over 1 MiB are rejected. Of a body or headers longer than 200,000 characters, the start is shown. Choose **Show all** for the rest.
 
 JSON integer literals outside JavaScript's safe integer range arrive as strings with all digits intact in the preview, assertions, chained requests and scripts. Each Set-Cookie header appears on a separate line. Scripts receive the values joined by newlines in `headers["set-cookie"]`.
 
-The window keeps the latest 12 responses in memory and preserves the last result for each of the 12 most recently used requests. **Response history** shows entries for the selected request and environment. **Clear history** removes those entries. Closing the window's session discards the history. Responses never become part of the synced file.
+The window keeps the latest 12 responses in memory and preserves the last result for each of the 12 most recently used requests, up to 8 MiB in total. The newest response always stays. **Response history** shows entries for the selected request and environment. **Clear history** removes those entries. Closing the window's session discards the history. Responses never become part of the synced file.
 
 Type a reference such as `{{previous.body.id}}` to use data from an earlier response. **Chain from** then appears. Use it to choose a response in the same workspace and environment. The default is the latest response for the selected request, so a new request needs a choice here. For example, after creating a user, enter `{{base}}/users/{{previous.body.id}}` in a GET request and choose the POST response. You can also use `{{previous.headers.etag}}` or `{{previous.status}}`. Only the reference text is saved. Selecting a history entry for viewing leaves the chain selection unchanged.
 

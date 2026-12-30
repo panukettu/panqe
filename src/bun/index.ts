@@ -438,7 +438,10 @@ process.on("exit", () => runner.stop());
 
 /** PANQE_LSP_LOG=1 prints language server traffic (debugging). */
 const logLsp = process.env["PANQE_LSP_LOG"] === "1";
+/** Long enough that switching between apps doesn't reload the project. The app check waits less. */
+const LANGUAGE_SERVER_HIDDEN_MS = Number(process.env["PANQE_LSP_HIDDEN_MS"] ?? 3 * 60_000);
 const languageServer = createLanguageServer({
+  hiddenMs: LANGUAGE_SERVER_HIDDEN_MS,
   binary: () => findTsServer(process.execPath, process.cwd()),
   onMessage: (text) => {
     if (logLsp) console.log(`lsp <- ${text.slice(0, 300)}`);
@@ -481,11 +484,18 @@ const sendTaskChanges = async (root: string, relPaths: string[]) => {
   }
   rpc.send.workspaceChanged({ kind: "local", root, removed, updated });
 };
-/** settings.editor.languageServer; off, the server is stopped and the webview's traffic dropped. */
+/**
+ * settings.editor.languageServer; off, the server is stopped and the webview's traffic dropped.
+ * A server started with the other settings.editor.autoImports stops too: the webview
+ * gets these settings after this, and makes a new client for the shown file.
+ */
 let languageServerOn = true;
-const applyLanguageServer = (settings: Settings) => {
-  languageServerOn = settings.editor.languageServer;
-  if (!languageServerOn) languageServer.stop();
+let autoImports: boolean | undefined;
+const applyLanguageServer = ({ editor }: Settings) => {
+  languageServerOn = editor.languageServer;
+  if (!languageServerOn || (autoImports ?? editor.autoImports) !== editor.autoImports)
+    languageServer.stop();
+  autoImports = editor.autoImports;
 };
 
 /** The browser sign-in in progress; a second click on the cloud starts over. */
@@ -1746,6 +1756,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       hideWindow: () => {
         hideWindow();
       },
+      windowHidden: ({ hidden }) => languageServer.setHidden(hidden),
       lspSend: ({ message: text }) => {
         if (!languageServerOn) return;
         if (logLsp) console.log(`lsp -> ${text.slice(0, 300)}`);

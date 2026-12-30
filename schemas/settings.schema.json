@@ -278,6 +278,11 @@
           "default": true,
           "description": "TypeScript's language server in JS/TS files and Markdown JS/TS fences: hover types, completions and signature help. false stops it."
         },
+        "autoImports": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also suggest names from the project and its packages that the file hasn't imported yet. Choosing one types the name; add the import yourself. Uses much more memory in large projects."
+        },
         "jumpMode": {
           "type": "string",
           "enum": ["auto", "full", "directional"],

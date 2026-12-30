@@ -89,7 +89,7 @@ import {
   languageServerFor,
   onLanguageServerChange,
   forgetLanguageExtensions,
-  setLanguageServerEnabled,
+  configureLanguageServer,
 } from "./lsp";
 import { createSaver } from "./saver";
 import { ThemePalette } from "./theme-palette";
@@ -103,6 +103,7 @@ import {
   type TaskRow,
 } from "./task-navigation";
 import { isHttp } from "../shared/http";
+import { releaseTilesWhenHidden } from "./release-tiles";
 import { summarizeHttp, type HttpSummary } from "../shared/http-file";
 import { HttpPlayground, type HttpEntry } from "./http";
 import { finishSketchInput, Sketch } from "./sketch";
@@ -906,7 +907,7 @@ function App() {
     }
     settingsRef.current = settings;
     setAppIcon(settings.appIcon);
-    setLanguageServerEnabled(settings.editor.languageServer);
+    configureLanguageServer(settings.editor);
     applyAppearance(settings);
     keybindingsRef.current = nextKb;
     setKeybindings(nextKb);
@@ -1590,6 +1591,7 @@ function App() {
       setHttpRequests((old) =>
         Object.fromEntries(Object.entries(old).filter(([path]) => !removed(path))),
       );
+      setHttpHistory((old) => old.filter(({ path }) => !removed(path)));
       const previous = lastPath.current[change.kind];
       if (previous && removed(previous)) delete lastPath.current[change.kind];
       for (const p of lastSavedRef.current.keys()) if (removed(p)) lastSavedRef.current.delete(p);
@@ -3004,18 +3006,18 @@ function App() {
     if (mode === "symbols") captureSymbols();
     const target = workspaceRef.current;
     const activeProvider = target === "cloud" ? cloudProviderRef.current : undefined;
-    const wsKey = workspaceKey(target, activeProvider);
+    const cacheKey = workspaceCacheKey(target, activeProvider, workspaceRootRef.current);
     paletteModeRef.current = mode;
     setPaletteMode(mode);
     if (mode === "tasks") {
-      setPaletteLoading(taskLoadedKeyRef.current !== wsKey);
+      setPaletteLoading(taskLoadedKeyRef.current !== cacheKey);
       void refreshTasks(target, activeProvider).finally(() => setPaletteLoading(false));
       return;
     }
     if (mode === "files" || mode === "commands") {
       const seq = ++paletteFilesSeqRef.current;
       setPaletteLoading(mode === "files");
-      if (mode === "commands" && taskLoadedKeyRef.current !== wsKey) {
+      if (mode === "commands" && taskLoadedKeyRef.current !== cacheKey) {
         void refreshTasks(target, activeProvider);
       }
       void withCloudOp(target === "cloud", () =>
@@ -3511,7 +3513,7 @@ function App() {
       }
       settingsRef.current = settings;
       setAppIcon(settings.appIcon);
-      setLanguageServerEnabled(settings.editor.languageServer);
+      configureLanguageServer(settings.editor);
       applyAppearance(settings);
       setWordWrapActive(wordWrapOverrideRef.current ?? settings.editor.wordWrap);
       saver.configure(autoSaveFor(settings, kindRef.current, shownPath.current));
@@ -3643,8 +3645,13 @@ function App() {
     window.addEventListener("blur", autoSave);
     window.addEventListener("pagehide", autoSave);
     window.addEventListener("focus", onFocus);
+    const stopReleasingTiles = releaseTilesWhenHidden();
+    const onVisibility = () => rpc.send.windowHidden({ hidden: document.hidden });
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       mounted = false;
+      stopReleasingTiles();
+      document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(toastTimer.current);
       stopClose();
       saver.dispose();

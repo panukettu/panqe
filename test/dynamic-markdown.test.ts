@@ -222,6 +222,34 @@ describe("block results", () => {
     expect(results.get("/recent.md", "a")).toBeUndefined();
   });
 
+  test("large results push out the oldest documents, never the last visited or running ones", () => {
+    const results = createBlockResults();
+    const large = "x".repeat(10_000_000);
+    const run = (path: string, id: number, value: string) => {
+      results.begin(path, id, [block]);
+      results.settle(ready(id, value));
+      results.finish(id);
+    };
+    run("/1.md", 1, large);
+    run("/2.md", 2, large);
+    expect(results.get("/1.md", "a")?.status).toBe("ready");
+    results.visit("/1.md");
+    run("/3.md", 3, large);
+    expect(results.get("/2.md", "a") === undefined).toBe(true);
+    expect(results.get("/1.md", "a")?.status).toBe("ready");
+    // A rerun shows the previous value, which still counts once it's over.
+    results.begin("/1.md", 4, [block]);
+    run("/4.md", 5, large);
+    expect(results.get("/1.md", "a")?.status).toBe("running");
+    expect(results.get("/1.md", "a")?.value === large).toBe(true);
+    results.finish(4);
+    expect(results.get("/1.md", "a") === undefined).toBe(true);
+    expect(results.get("/3.md", "a")?.status).toBe("ready");
+    run("/5.md", 6, large.repeat(3));
+    expect(results.get("/3.md", "a") === undefined).toBe(true);
+    expect(results.get("/5.md", "a")?.status).toBe("ready");
+  });
+
   test("a document retains a bounded number of completed names", () => {
     const results = createBlockResults();
     for (let id = 1; id <= 70; id++) {

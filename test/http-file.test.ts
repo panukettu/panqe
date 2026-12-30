@@ -124,7 +124,12 @@ test("multi-word section titles cannot become part of a POST body", () => {
 });
 
 test("rapid sends preserve sibling responses and bound retained history", () => {
-  const key = { workspace: "local", path: "collection.http", environment: "default" };
+  const key = {
+    workspace: "local",
+    path: "collection.http",
+    environment: "default",
+    response: { bytes: 100 },
+  };
   const put = { ...key, requestId: "items" };
   const get = { ...key, requestId: "user" };
   const post = { ...key, requestId: "register" };
@@ -133,4 +138,13 @@ test("rapid sends preserve sibling responses and bound retained history", () => 
   expect(recent).toEqual([...repeated.slice(0, 12), put, get]);
   const distinct = Array.from({ length: 100 }, (_, i) => ({ ...key, requestId: String(i) }));
   expect(httpHistory(distinct)).toEqual(distinct.slice(0, 12));
+  const MiB = 1024 * 1024;
+  const large = distinct.map((entry) => ({ ...entry, response: { bytes: MiB } }));
+  expect(httpHistory(large)).toEqual(large.slice(0, 8));
+  // The response just received stays, whatever its size.
+  const huge = { ...put, response: { bytes: 9 * MiB } };
+  expect(httpHistory([huge, get])).toEqual([huge]);
+  // One that doesn't fit leaves room for smaller ones.
+  const half = { ...get, response: { bytes: 5 * MiB } };
+  expect(httpHistory([half, { ...half, requestId: "other" }, post])).toEqual([half, post]);
 });

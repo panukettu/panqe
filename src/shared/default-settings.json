@@ -43,6 +43,7 @@
     "closeBrackets": true,
     "autocomplete": true,
     "languageServer": true,
+    "autoImports": false,
     "jumpMode": "auto",
     "scrollbarSize": 8
   },

@@ -4,6 +4,29 @@ Measured on 17 December 2026 on an Apple Silicon Mac running macOS 15.8.3. The b
 
 **The 30–40% target remains open.** The original live reading of 314 MiB implies a target near 188–220 MiB. The installed app later measured 301 MiB without changes. The comparisons below use controlled runs on both builds. A fresh scratchpad and an edited one have different memory costs.
 
+## Memory after hiding and quitting
+
+Measured on 30 December 2026: 0.14.1 (`e008bfe`) against 0.15.0, the same release-mode check app and synthetic files, one app at a time and alternating.
+
+| Workload                                                         |    0.14.1 |  0.15.0 |
+| ---------------------------------------------------------------- | --------: | ------: |
+| Fast scrolling, then hidden: reclaimable memory in WebContent    | 1,386 MiB | 310 MiB |
+| The same: free memory gained by quitting                         | 1,731 MiB | 672 MiB |
+| The same: footprint                                              |   285 MiB | 307 MiB |
+| Panqe's own source, hidden: footprint                            |   392 MiB | 222 MiB |
+| The same: TypeScript server while editing, highest sample        |   233 MiB | 203 MiB |
+| 1.8 MB of script output left open: footprint                     |   234 MiB | 218 MiB |
+| The same: time until the output is shown                         |    410 ms |  135 ms |
+| 60 JSON responses of 0.9 MB, after garbage collection: footprint |   238 MiB | 209 MiB |
+
+The scrolling and output rows average two launches per build, the others are one launch each. The test shortened the wait before the TypeScript server stops to two seconds.
+
+- **Scrolled-past tiles.** WebKit paints a page in tiles. After fast scrolling it holds up to 1.4 GiB of them, and a window hidden soon after keeps them until quit. macOS can reclaim them under pressure, so `footprint` leaves them out, but quitting then frees well over 1 GB. Making the scrollers invisible for 500 ms after hiding drops most of them (`src/mainview/release-tiles.ts`). `display: none` didn't.
+- **TypeScript server.** It stops three minutes after hiding. Restarting took 36 ms for a scratchpad and 120–242 ms for projects.
+- **Auto-imports** are off by default. They made up 24,644 of 25,720 suggestions in one recorded reply from a larger project, and accepting one never added its import.
+- **Long text.** The output panel shows the last 200,000 characters or more and a response its first 200,000, each with a button for the rest.
+- **Not kept: smaller copies of pasted screenshots.** A headless test saved 269 MB for five Retina screenshots. In the app, memory settled at the same level within noise, open or hidden, so the change was left out.
+
 ## Current recommendation
 
 Use `GOGC=35` for the TypeScript server and honor any existing override. In the [small scratchpad comparison](#follow-up-on-small-scratchpads), this saved 7–9 MiB over the initial setting of 50 after sustained editing. Edit and frame timings were similar. The median first sync, hover and completion took 7.5 ms longer. In a short 12-edit session the saving was only 2.2 MiB. Lowering the setting to 25 saved another 1.1 MiB in that session and increased server CPU time by about 30%.
@@ -47,7 +70,7 @@ Both builds used the isolated native check app with a production webview, defaul
 
 macOS `footprint` measured the launcher, Bun, TypeScript, WebContent, GPU and Networking processes attributed to the test launcher. Each stage used three samples 600 ms apart, starting about 10 seconds after launch, 8 seconds after editing, and 7 seconds after hiding. Values are medians per launch, then across three TypeScript and two Markdown launches per build. Timings pool all 40 edits per launch. The theme check previews five themes up and back twice with the keyboard.
 
-In five direct server runs per configuration, median warm request time was 0.84 → 0.85 ms and first hover was 23.29 → 25.01 ms. A one-core, 48 MiB soft limit with `GOGC=25` raised warm p95 to 27 ms. Forced `custom/runGC` saved under 2 MiB in the default and selected configurations. Precompiling the hotkey helper saved about 1.2 MiB in isolation and would add a native packaging step. These experiments were left out. Fonts, WebKit preferences, refresh rate, type acquisition and auto-imports are unchanged.
+In five direct server runs per configuration, median warm request time was 0.84 → 0.85 ms and first hover was 23.29 → 25.01 ms. A one-core, 48 MiB soft limit with `GOGC=25` raised warm p95 to 27 ms. Forced `custom/runGC` saved under 2 MiB in the default and selected configurations. Precompiling the hotkey helper saved about 1.2 MiB in isolation and would add a native packaging step. These experiments were left out. Fonts, WebKit preferences, refresh rate, type acquisition and auto-imports were unchanged in that version.
 
 ## Follow-up on small scratchpads
 

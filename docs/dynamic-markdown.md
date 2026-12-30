@@ -43,7 +43,7 @@ Blocks run only when you ask. Opening or saving a document never runs a named bl
 
 Running one block always ignores its cache. Each block is its own Bun process next to the document, so relative imports and `node_modules` resolve as in a file there. Blocks don't share variables. Logs and errors appear in the output panel.
 
-Run All checks for duplicate names before skipping cached blocks. Results stay in the window's memory across file switches, including runs that finish in the background. Panqe keeps up to 64 completed block names per file across 12 recent files and protects running blocks from eviction. Renaming a file in Panqe moves its results to the new path. Deleting the file or closing the window clears its results. After an edit to a block its result is dimmed until it runs again.
+Run All checks for duplicate names before skipping cached blocks. Results stay in the window's memory across file switches, including runs that finish in the background. Panqe keeps up to 64 completed block names per file across 12 recent files, and drops the results of the oldest files once all results exceed about 24 MB as JSON. It protects running blocks from eviction. Renaming a file in Panqe moves its results to the new path. Deleting the file or closing the window clears its results. After an edit to a block its result is dimmed until it runs again.
 
 ## Showing results
 

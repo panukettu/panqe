@@ -368,6 +368,7 @@ const EDITOR_SHAPE: Shape = {
   closeBrackets: "boolean",
   autocomplete: "boolean",
   languageServer: "boolean",
+  autoImports: "boolean",
   jumpMode: "string",
   scrollbarSize: "number",
 };

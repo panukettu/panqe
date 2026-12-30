@@ -282,3 +282,7 @@
   vertical-align: middle;
   background: var(--accent);
 }
+.http-playground .http-more {
+  flex: none;
+  align-self: flex-start;
+}

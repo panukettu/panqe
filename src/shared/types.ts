@@ -71,6 +71,8 @@ export type EditorOptions = {
   autocomplete: boolean;
   /** TypeScript's language server for JS/TS files and Markdown fences: hover types, completions, signature help. */
   languageServer: boolean;
+  /** Also suggest names from the project and its packages that the file hasn't imported. Doesn't add the import. */
+  autoImports: boolean;
   /** How jump motion searches: "full" (whole file), "directional" (forward/back in viewport), or "auto" (viewport first, full-file fallback). */
   jumpMode: JumpMode;
   /** Pixels; 0 hides the scrollbars. */
@@ -689,6 +691,8 @@ export type AppRPC = {
       stopRun: {};
       /** Hide the window (same as global toggle hotkey) when `file.close` is pressed on scratch. */
       hideWindow: {};
+      /** The page was hidden or shown, however that happened (hide, minimize, fully covered). */
+      windowHidden: { hidden: boolean };
       /** A JSON-RPC message for the TypeScript language server (src/bun/lsp.ts). */
       lspSend: { message: string };
     };

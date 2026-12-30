@@ -3,6 +3,7 @@ import { fileName } from "../shared/cloud";
 import { parseTestOutput, type ParsedTestRun, type TestCaseResult } from "../shared/test-output";
 import type { CheckResult, RunnableBlockInput, RunOutput, RunView } from "../shared/types";
 import { copyText } from "./clipboard";
+import { SHOWN_CHARS, trimStart } from "./shown-text";
 import { errorMessage, onRunExit, onRunOutput, rpc } from "./rpc";
 
 type Chunk = Pick<RunOutput, "stream" | "text">;
@@ -299,6 +300,10 @@ export function Output({
   const follow = useRef(true);
   const [copied, setCopied] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
+  /** Earlier output is left out of the panel until "show all" (per run). Copy always takes everything. */
+  const [trimmed, setTrimmed] = useState(false);
+  const [fullRun, setFullRun] = useState<number>();
+  const showAll = fullRun === run.id;
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const running = !run.exit && !run.failed;
   const failed = !!run.failed || (!!run.exit && run.exit.code !== 0);
@@ -335,6 +340,14 @@ export function Output({
     if (!scroller || !target || current.id !== run.id) return;
     target.textContent = "";
     follow.current = true;
+    setTrimmed(false);
+    let shown = 0;
+    const trim = (limit: number) => {
+      // Text being read must not move, so wait until it follows the end again.
+      if (showAll || !follow.current || shown <= limit) return;
+      shown -= trimStart(target, shown - SHOWN_CHARS);
+      setTrimmed(true);
+    };
     /** One scroll per frame, however many chunks arrived in it. */
     let frame = 0;
     const scroll = () => {
@@ -343,16 +356,22 @@ export function Output({
     };
     const append = (chunk: Chunk) => {
       appendChunk(target, chunk);
+      shown += chunk.text.length;
+      trim(SHOWN_CHARS * 2);
       frame ||= requestAnimationFrame(scroll);
     };
-    current.chunks.forEach((chunk) => appendChunk(target, chunk));
+    for (const chunk of current.chunks) {
+      appendChunk(target, chunk);
+      shown += chunk.text.length;
+    }
+    trim(SHOWN_CHARS);
     scroll();
     current.listener = append;
     return () => {
       cancelAnimationFrame(frame);
       if (current.listener === append) current.listener = undefined;
     };
-  }, [run.id, log, showingTestUi]);
+  }, [run.id, log, showingTestUi, showAll]);
 
   const copyOutput = async () => {
     const combined = log.current.chunks.map((chunk) => chunk.text).join("");
@@ -426,6 +445,16 @@ export function Output({
             onClick={() => setShowRaw((raw) => !raw)}
           >
             {showRaw ? "tests" : "raw"}
+          </button>
+        )}
+        {trimmed && !showingTestUi && (
+          <button
+            type="button"
+            className="output-button"
+            title="only the end of a long output is shown"
+            onClick={() => setFullRun(run.id)}
+          >
+            show all
           </button>
         )}
         {run.hasOutput && (

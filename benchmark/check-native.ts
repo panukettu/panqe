@@ -12,6 +12,7 @@ import { THEME_IDS } from "../src/shared/themes";
 import type { CloseChoice } from "../src/shared/types";
 import { checkConnectors } from "../test/sketch-connector-flow";
 import { checkHttpPlayground } from "../test/http-playground";
+import { checkMemory } from "../test/memory-view";
 import { checkSketchPanels } from "../test/sketch-panels";
 import { checkTemplates } from "../test/task-template-flow";
 
@@ -21,6 +22,7 @@ const scratch = join(output, "scratch.ts");
 const settingsPath = join(Utils.paths.userData, "settings.json");
 // Keep the check's settings in its own data folder, never ~/.config/panqe or a PANQE_HOME.
 process.env["PANQE_HOME"] = Utils.paths.userData;
+process.env["PANQE_LSP_HIDDEN_MS"] = "1500";
 const initial = "const original = 1;\n";
 const edited =
   "process.on('SIGTERM', () => {}); console.log('run active ' + process.pid); setTimeout(() => process.exit(), 30000);\n";
@@ -325,6 +327,25 @@ try {
   );
   await checkReport(output, open, evaluate);
   checks.push("An explicit Markdown run uses the saved HTTP request and renders its result");
+  const appWindow = BrowserWindow.getById(view.windowId);
+  if (!appWindow) throw new Error("No app window");
+  const nsApp = send.id(cls("NSApplication"), sel("sharedApplication"));
+  const shown = () => !send.bool(nsApp, sel("isHidden")) && appWindow.isVisible();
+  /** The shortcut brings a window behind other apps to the front, so hiding can take two. */
+  const show = async () => {
+    if (shown() && send.bool(nsApp, sel("isActive"))) return;
+    app.toggleWindow();
+    await waitUntil(() => shown() && send.bool(nsApp, sel("isActive")));
+  };
+  const hide = async () => {
+    await show();
+    app.toggleWindow();
+    await waitUntil(() => !shown());
+  };
+  await checkMemory(cwd, output, open, evaluate, waitUntil, hide, show);
+  checks.push(
+    "Long output and responses show on demand, and hiding the window keeps content, focus and code help",
+  );
   await open("scratch.ts");
   assert.equal(await evaluate("return editor.path();"), scratch);
   checks.push("panqe -o ./package.json opens and saves outside the workspace without moving it");
@@ -410,10 +431,6 @@ try {
   // The check's toggle shortcut is registered at launch.
   await waitUntil(() => app.toggleShortcutStatus() !== "pending");
   assert.equal(app.toggleShortcutStatus(), "registered");
-  const appWindow = BrowserWindow.getById(view.windowId);
-  if (!appWindow) throw new Error("No app window");
-  const nsApp = send.id(cls("NSApplication"), sel("sharedApplication"));
-  const shown = () => !send.bool(nsApp, sel("isHidden")) && appWindow.isVisible();
   if (shown() && send.bool(nsApp, sel("isActive"))) {
     app.toggleWindow();
     await waitUntil(() => !shown());

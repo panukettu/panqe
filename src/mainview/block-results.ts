@@ -4,6 +4,8 @@ import type { BlockResult, BlockState, RunnableBlockInput } from "../shared/type
 
 const MAX_DOCUMENTS = 12;
 const MAX_BLOCKS = 64;
+/** Of the values as JSON, across documents. The last visited document always keeps its results. */
+const MAX_CHARS = 24_000_000;
 
 /**
  * Results of named Markdown blocks, by document and block name. They live in
@@ -11,6 +13,7 @@ const MAX_BLOCKS = 64;
  */
 export const createBlockResults = () => {
   const documents = new Map<string, Map<string, BlockState>>();
+  const sizes = new WeakMap<BlockState, number>();
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((listener) => listener());
   // Editor buffers can go away on every file switch. Keep a separate recency order.
@@ -31,6 +34,13 @@ export const createBlockResults = () => {
         ![...states.values()].some((s) => s.status === "running")
       )
         documents.delete(path);
+    }
+    let left = MAX_CHARS;
+    // Newest first, so the oldest documents go.
+    for (const [index, [path, states]] of [...documents].reverse().entries()) {
+      const all = [...states.values()];
+      left -= all.reduce((total, state) => total + (sizes.get(state) ?? 0), 0);
+      if (index && left < 0 && !all.some((s) => s.status === "running")) documents.delete(path);
     }
   };
   const isFresh = (path: string, name: string, code: string, cacheMs: number, now = Date.now()) => {
@@ -60,14 +70,17 @@ export const createBlockResults = () => {
       const states = documents.get(path) ?? new Map<string, BlockState>();
       for (const { name, code } of blocks) {
         if (!name) continue;
-        const { value } = states.get(name) ?? {};
-        states.delete(name);
-        states.set(name, {
+        const previous = states.get(name);
+        const { value } = previous ?? {};
+        const running: BlockState = {
           runId: id,
           code,
           status: "running",
           ...(value !== undefined && { value }),
-        });
+        };
+        sizes.set(running, (previous && sizes.get(previous)) ?? 0);
+        states.delete(name);
+        states.set(name, running);
       }
       if (states.size) documents.set(path, states);
       changed();
@@ -78,12 +91,11 @@ export const createBlockResults = () => {
         const state = states.get(name);
         if (state?.runId !== id) continue;
         const base = { runId: id, code: state.code, ms, at: Date.now() };
-        states.set(
-          name,
-          outcome.ok
-            ? { ...base, status: "ready", value: outcome.value }
-            : { ...base, status: "error", error: outcome.error },
-        );
+        const settled: BlockState = outcome.ok
+          ? { ...base, status: "ready", value: outcome.value }
+          : { ...base, status: "error", error: outcome.error };
+        if (outcome.ok) sizes.set(settled, JSON.stringify(outcome.value)?.length ?? 0);
+        states.set(name, settled);
         visit(path);
         trim();
         changed();
@@ -96,7 +108,9 @@ export const createBlockResults = () => {
       for (const states of documents.values()) {
         for (const [name, state] of states) {
           if (state.runId !== id || state.status !== "running") continue;
-          states.set(name, { ...state, status: "stopped" });
+          const stopped: BlockState = { ...state, status: "stopped" };
+          sizes.set(stopped, sizes.get(state) ?? 0);
+          states.set(name, stopped);
           any = true;
         }
       }

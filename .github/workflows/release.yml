@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   release-macos-arm64:
-    runs-on: macos-15
+    runs-on: avrea-macos-26-8-vcpu
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,6 +28,17 @@ jobs:
           curl -fsSL https://hutch.blackboard.sh/hutch/install.sh | sh -s -- --no-modify-path
           echo "$HOME/.hutch/bin" >> "$GITHUB_PATH"
 
+      - name: Cache Hutch downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.hutch/cache
+            ~/.hutch/toolchains
+            ~/.hutch/releases/electrobun
+          key: hutch-macos-arm64-${{ hashFiles('hutch.lock', 'hutch.config.ts') }}
+          restore-keys: |
+            hutch-macos-arm64-
+
       - name: Install dependencies
         run: |
           hutch run install
@@ -35,10 +46,15 @@ jobs:
 
       - name: Verify
         run: |
-          hutch test test/
-          hutch pm exec tsc --noEmit
-          hutch pm exec oxlint .
-          hutch run fmt:check
+          hutch test test/ & p1=$!
+          hutch pm exec tsc --noEmit & p2=$!
+          hutch pm exec oxlint . & p3=$!
+          hutch run fmt:check & p4=$!
+          fail=0
+          for p in $p1 $p2 $p3 $p4; do
+            wait "$p" || fail=1
+          done
+          exit "$fail"
 
       - name: Build release artifacts
         run: hutch run release

@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudShortLabel, isValidFilename } from "../shared/cloud";
 import { isSketch } from "../shared/sketch-format";
+import { SNIPS_FILENAME } from "../shared/snips";
 import type { HttpSummary } from "../shared/http-file";
 import type { CloudProvider, Workspace } from "../shared/types";
 import { filterFiles } from "./palette";
@@ -128,20 +129,6 @@ export function FileExplorer({
               ? `${matches.length} of ${files.length}`
               : files.length}
         </span>
-        {active && !sketches && (
-          <button
-            type="button"
-            className="explorer-action"
-            aria-label={`rename current file ${active}`}
-            title={`rename ${active}`}
-            onClick={() => {
-              setQuery("");
-              onRequestRename(active);
-            }}
-          >
-            rename current
-          </button>
-        )}
       </div>
 
       {activeConfigName && (
@@ -218,6 +205,7 @@ export function FileExplorer({
         )}
         {matches.map((name, index) => {
           const isActive = name === active;
+          const canRename = name.toLowerCase() !== SNIPS_FILENAME;
           const requests = httpRequests?.(name);
           const requestsId = requests?.length ? `${listId}-${index}` : undefined;
           return (
@@ -234,14 +222,14 @@ export function FileExplorer({
                 }
                 aria-describedby={requestsId}
                 onClick={() => openFile(name)}
-                aria-haspopup={sketches ? "menu" : undefined}
+                aria-haspopup={canRename ? "menu" : undefined}
                 onContextMenu={(e) => {
-                  if (!sketches) return;
+                  if (!canRename) return;
                   e.preventDefault();
                   showMenu(name, e.currentTarget, e.clientX, e.clientY);
                 }}
                 onKeyDown={(e) => {
-                  if (sketches && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
+                  if (canRename && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
                     e.preventDefault();
                     const row = e.currentTarget.getBoundingClientRect();
                     showMenu(name, e.currentTarget, row.left + 12, row.bottom);
@@ -276,29 +264,27 @@ export function FileExplorer({
         })}
       </ul>
 
-      {sketches && (
-        <div
-          ref={menuRef}
-          popover="auto"
-          role="menu"
-          aria-label="Sketch"
-          className="sketch-file-menu"
+      <div
+        ref={menuRef}
+        popover="auto"
+        role="menu"
+        aria-label="File"
+        className="explorer-file-menu"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            menuRef.current?.hidePopover();
+            const name = menuFile.current;
+            if (!files.includes(name)) return;
+            setQuery("");
+            onRequestRename(name);
+          }}
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              menuRef.current?.hidePopover();
-              const name = menuFile.current;
-              if (!files.includes(name)) return;
-              setQuery("");
-              onRequestRename(name);
-            }}
-          >
-            Rename
-          </button>
-        </div>
-      )}
+          Rename
+        </button>
+      </div>
 
       {taskListCount > 0 && (
         <button type="button" className="explorer-tasks-link" onClick={onShowTasks}>

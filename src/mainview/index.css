@@ -928,9 +928,6 @@ body {
   gap: 6px;
   padding-left: 4px;
 }
-.explorer-header-row .explorer-action {
-  margin-left: auto;
-}
 .explorer-controls {
   display: flex;
   gap: 4px;
@@ -1036,7 +1033,7 @@ body {
   box-shadow: inset 2px 0 var(--accent);
   color: var(--accent);
 }
-.sketch-file-menu {
+.explorer-file-menu {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -1047,7 +1044,7 @@ body {
   border-radius: 6px;
   box-shadow: 0 4px 16px #0004;
 }
-.sketch-file-menu button {
+.explorer-file-menu button {
   width: 100%;
   padding: 4px 9px;
   border: 0;
@@ -1058,8 +1055,8 @@ body {
   background: transparent;
   cursor: pointer;
 }
-.sketch-file-menu button:hover,
-.sketch-file-menu button:focus-visible {
+.explorer-file-menu button:hover,
+.explorer-file-menu button:focus-visible {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .explorer-file-name {

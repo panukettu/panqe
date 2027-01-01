@@ -89,7 +89,8 @@ test("files tab lists requests under their own .http file", () => {
       tab="files"
       workspace="local"
       lists={[]}
-      files={["users.http", "empty.http", "notes.md"]}
+      activeFileName="notes.md"
+      files={["users.http", "empty.http", "notes.md", "snips.json"]}
       httpRequests={(name) =>
         name === "users.http"
           ? [
@@ -102,7 +103,12 @@ test("files tab lists requests under their own .http file", () => {
       }
     />,
   );
-  const [users, empty, notes] = html.split("<li>").slice(1);
+  const [users, empty, notes, snips] = html.split("<li>").slice(1);
+  expect(html).not.toContain("rename current");
+  expect(html).toContain('role="menuitem">Rename</button>');
+  expect(users).toContain('aria-haspopup="menu"');
+  expect(notes).toContain('aria-haspopup="menu"');
+  expect(snips).not.toContain('aria-haspopup="menu"');
   expect(users).toContain("users.http");
   expect(users).toContain("<strong>GET</strong> /user");
   expect(users).toContain('aria-label="users.http"');

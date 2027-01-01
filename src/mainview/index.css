@@ -921,16 +921,15 @@ body {
 .task-subtask-input::placeholder {
   color: var(--muted);
 }
-.explorer-header-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-left: 4px;
-}
 .explorer-controls {
   display: flex;
   gap: 4px;
+}
+.explorer-header-row {
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+  white-space: nowrap;
 }
 .explorer-controls input {
   flex: 1;

@@ -119,7 +119,7 @@ export function FileExplorer({
   const workspaceLabel = workspace === "cloud" ? cloudShortLabel(cloudProvider ?? "r2") : "local";
   return (
     <div className="task-sidebar-body">
-      <div className="explorer-header-row">
+      <div className="explorer-controls explorer-header-row">
         <span className="explorer-workspace-badge">{workspaceLabel}</span>
         <span className="explorer-count" role="status">
           {filesLoading
@@ -128,27 +128,6 @@ export function FileExplorer({
               ? `${matches.length} of ${files.length}`
               : files.length}
         </span>
-      </div>
-
-      {activeConfigName && (
-        <div className="explorer-context-card" title={`currently editing ${activeConfigName}`}>
-          <span className="explorer-context-kind">config</span>
-          <span className="explorer-context-name">{activeConfigName}</span>
-        </div>
-      )}
-      {activeRelPath && (
-        <button
-          type="button"
-          className="explorer-context-card clickable"
-          title={`editing ${activeRelPath} — switch to tasks tab`}
-          onClick={onShowTasks}
-        >
-          <span className="explorer-context-kind">task</span>
-          <span className="explorer-context-name">{activeRelPath.replace(/^tasks\//, "")}</span>
-        </button>
-      )}
-
-      <div className="explorer-controls">
         <input
           ref={filterRef}
           className="task-quick-input"
@@ -182,10 +161,28 @@ export function FileExplorer({
             title="clear filter (esc)"
             onClick={resetFilter}
           >
-            clear
+            ×
           </button>
         )}
       </div>
+
+      {activeConfigName && (
+        <div className="explorer-context-card" title={`currently editing ${activeConfigName}`}>
+          <span className="explorer-context-kind">config</span>
+          <span className="explorer-context-name">{activeConfigName}</span>
+        </div>
+      )}
+      {activeRelPath && (
+        <button
+          type="button"
+          className="explorer-context-card clickable"
+          title={`editing ${activeRelPath} — switch to tasks tab`}
+          onClick={onShowTasks}
+        >
+          <span className="explorer-context-kind">task</span>
+          <span className="explorer-context-name">{activeRelPath.replace(/^tasks\//, "")}</span>
+        </button>
+      )}
 
       <ul
         className="explorer-file-list"

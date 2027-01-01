@@ -33,6 +33,7 @@ const defaults = {
   onExitTask: noop,
   onOpenFile: noop,
   onCreateFile: noop,
+  onNewTask: noop,
   onRequestRename: noop,
   onResize: noop,
   onClose: noop,
@@ -119,24 +120,22 @@ test("files tab lists requests under their own .http file", () => {
   expect(notes).not.toContain("explorer-requests");
 });
 
-test("sketch tab lists only drawings with a named sketch creator", () => {
+test("Files lists drawings alongside other files and offers one typed creator", () => {
   const html = renderToStaticMarkup(
     <TaskSidebar
       {...defaults}
-      tab="sketch"
+      tab="files"
       workspace="local"
       lists={[]}
       files={["map.sketch.svg", "icon.svg", "notes.md"]}
       activeFileName="map.sketch.svg"
-      sketchShortcut="⌥S"
     />,
   );
-  expect(html).toContain('title="sketch (⌥S)"');
-  expect(html).toContain('aria-label="new sketch name"');
+  expect(html.match(/role="tab"/g)).toHaveLength(2);
+  expect(html).toContain('aria-label="new file name"');
+  expect(html).toContain('aria-label="new item type"');
+  for (const type of ["file", "sketch", "http", "task"]) expect(html).toContain(`value="${type}"`);
   expect(html).toContain("map.sketch.svg");
-  expect(html).not.toContain("rename current");
-  expect(html).toContain('aria-haspopup="menu"');
-  expect(html).toContain('role="menuitem">Rename</button>');
-  expect(html).not.toContain("icon.svg");
-  expect(html).not.toContain("notes.md");
+  expect(html).toContain("icon.svg");
+  expect(html).toContain("notes.md");
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  creationFilename,
   filterCommands,
   filterFiles,
   filterTaskLists,
@@ -21,6 +22,14 @@ describe("palette navigation", () => {
     expect(stepPaletteIndex(0, 1, 0)).toBe(0);
     expect(stepPaletteIndex(7, 8, 12)).toBe(11);
     expect(stepPaletteIndex(7, -8, 12)).toBe(0);
+  });
+
+  test("typed file creation adds the appropriate suffix only once", () => {
+    expect(creationFilename("notes.md", "file")).toBe("notes.md");
+    expect(creationFilename("v1.map", "sketch")).toBe("v1.map.sketch.svg");
+    expect(creationFilename("map.sketch.svg", "sketch")).toBe("map.sketch.svg");
+    expect(creationFilename("users", "http")).toBe("users.http");
+    expect(creationFilename("users.HTTP", "http")).toBe("users.HTTP");
   });
 
   test("long prefixes and late substrings stay ahead of fuzzy matches", () => {

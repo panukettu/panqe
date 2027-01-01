@@ -647,7 +647,7 @@ body {
   font-size: var(--ui-font-2xs);
   animation: cloud-pulse 0.9s ease-in-out infinite alternate;
 }
-.task-sidebar :is(button, input):focus-visible {
+.task-sidebar :is(button, input, select):focus-visible {
   outline: 1px solid var(--focus);
   outline-offset: -1px;
 }
@@ -935,6 +935,20 @@ body {
 .explorer-controls input {
   flex: 1;
   min-width: 0;
+}
+.explorer-type {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--ui-font-sm);
+  cursor: pointer;
+}
+.explorer-controls button[type="submit"] {
+  min-width: 26px;
+  font-size: var(--ui-font-size);
 }
 .explorer-action {
   padding: 3px 6px;

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudLabel, cloudShortLabel, isValidFilename } from "../shared/cloud";
+import { isHttp } from "../shared/http";
 import { isSketch, sketchSuffix } from "../shared/sketch-format";
 import type { DocumentSymbol } from "../shared/symbols";
 import { isValidTaskSegment, type Task, type TaskList } from "../shared/tasks";
@@ -38,7 +39,17 @@ export const filterFiles = (files: readonly string[], query: string): string[] =
     .map((entry) => entry.name);
 };
 
+export const fileTypes = ["file", "sketch", "http"] as const;
+type FileType = (typeof fileTypes)[number];
+
+export function creationFilename(name: string, type: FileType) {
+  if (type === "sketch" && !isSketch(name)) return name + sketchSuffix;
+  if (type === "http" && !isHttp(name)) return name + ".http";
+  return name;
+}
+
 export type PaletteCommand = {
+  create?: FileType;
   id: string;
   label: string;
   /** Optional extra search terms (not displayed, improves discovery). */
@@ -261,6 +272,7 @@ type PaletteProps = {
   commands: readonly PaletteCommand[];
   symbols: readonly DocumentSymbol[];
   taskLists: readonly TaskList[];
+  taskToAdd?: string;
   activeTaskListName?: string;
   activeTaskName?: string;
   onSelectFile: (filename: string) => void;
@@ -303,6 +315,7 @@ export function Palette({
   commands,
   symbols,
   taskLists,
+  taskToAdd,
   activeTaskListName,
   activeTaskName,
   onSelectFile,
@@ -320,11 +333,15 @@ export function Palette({
   const [promptMode, setPromptMode] = useState<PromptMode | null>(
     isPromptMode(initialMode) ? initialMode : null,
   );
+  const [fileType, setFileType] = useState<FileType>("file");
   const [tasksView, setTasksView] = useState(initialMode === "tasks");
   const [query, setQuery] = useState(() =>
     initialQueryFor(initialMode, currentName, activeTaskListName, activeTaskName),
   );
-  const parsed = useMemo(() => parsePaletteQuery(query), [query]);
+  const parsed = useMemo(
+    () => (taskToAdd ? { mode: "tasks" as const, query } : parsePaletteQuery(query)),
+    [query, taskToAdd],
+  );
   const mode: "files" | "commands" | "symbols" | "tasks" | PromptMode =
     promptMode ?? (tasksView && parsed.mode === "files" ? "tasks" : parsed.mode);
   const enterSymbolsRef = useRef(onEnterSymbols);
@@ -399,7 +416,8 @@ export function Palette({
 
   const runCommand = (cmd: PaletteCommand | undefined) => {
     if (!cmd) return;
-    if (cmd.id === "file:create") {
+    if (cmd.create) {
+      setFileType(cmd.create);
       setTasksView(false);
       setPromptMode("create");
       setQuery("");
@@ -446,10 +464,6 @@ export function Palette({
       return;
     }
     if (cmd.id === "tasks:create-task") {
-      if (!activeTaskListName) {
-        cmd.run();
-        return;
-      }
       setTasksView(false);
       setPromptMode("create-task");
       setQuery("");
@@ -493,12 +507,14 @@ export function Palette({
   };
 
   const trimmedPrompt = query.trim();
+  const filename = creationFilename(trimmedPrompt, fileType);
   const filePrompt = promptMode === "create" || promptMode === "rename";
-  const promptValid = filePrompt
-    ? isValidFilename(trimmedPrompt)
-    : isValidTaskSegment(trimmedPrompt);
+  const promptValid =
+    filePrompt && fileType === "file"
+      ? isValidFilename(trimmedPrompt)
+      : isValidTaskSegment(trimmedPrompt);
   const invalidName =
-    filePrompt || mode === "files"
+    (filePrompt && fileType === "file") || mode === "files"
       ? trimmedPrompt === "." || trimmedPrompt === ".."
         ? 'choose a filename other than "." or ".."'
         : "use a filename without slashes"
@@ -508,7 +524,7 @@ export function Palette({
     if (!promptValid || !promptMode) return;
     switch (promptMode) {
       case "create":
-        onSelectFile(trimmedPrompt);
+        onSelectFile(filename);
         break;
       case "rename":
         onRenameFile(trimmedPrompt);
@@ -557,7 +573,7 @@ export function Palette({
         : mode === "tasks"
           ? "task lists"
           : mode === "create"
-            ? "new file"
+            ? `new ${fileType}`
             : mode === "rename"
               ? "rename"
               : mode === "create-task-list"
@@ -580,15 +596,19 @@ export function Palette({
       : mode === "symbols"
         ? "go to symbol or heading…"
         : mode === "tasks"
-          ? `find lists or tasks in ${folderLabel}…`
+          ? taskToAdd
+            ? `choose or create a list for "${taskToAdd}"…`
+            : `find lists or tasks in ${folderLabel}…`
           : mode === "create"
-            ? `new filename in ${folderLabel}…`
+            ? `new ${fileType} name in ${folderLabel}…`
             : mode === "rename"
               ? `rename "${currentName ?? ""}" to…`
               : mode === "create-task-list"
                 ? "new task list name (e.g. sprint-a-tasks)…"
                 : mode === "create-task"
-                  ? `new task in ${activeTaskListName ?? "task"} (e.g. do-task-a)…`
+                  ? activeTaskListName
+                    ? `new task in ${activeTaskListName} (e.g. do-task-a)…`
+                    : "new task name…"
                   : mode === "create-task-file"
                     ? `new file in ${activeTaskName ?? activeTaskListName ?? "task"}/…`
                     : mode === "rename-task-list"
@@ -599,7 +619,7 @@ export function Palette({
 
   const promptActionLabel =
     promptMode === "create"
-      ? `create "${trimmedPrompt}"`
+      ? `create "${filename}"`
       : promptMode === "rename"
         ? `rename to "${trimmedPrompt}"`
         : promptMode === "create-task-list"
@@ -631,7 +651,9 @@ export function Palette({
         : mode === "tasks"
           ? taskItems[nav.activeIndex]?.create
             ? "create list"
-            : "open list"
+            : taskToAdd
+              ? "add task"
+              : "open list"
           : fileItems[nav.activeIndex]?.create
             ? "create"
             : "open";

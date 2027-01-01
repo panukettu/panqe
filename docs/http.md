@@ -1,6 +1,6 @@
 # HTTP playground
 
-Choose **http: open scratch.http** in the command palette (Cmd+Shift+P), or create or open any `.http` file. Each file can hold several requests. Edits use Panqe's normal editor, autosave, Cmd+S and workspace sync. Use **source** to edit the file as text.
+Choose **http: new** in the command palette (Cmd+Shift+P) to name a request file, or **http: open scratch.http** to jump to the scratch file. Each file can hold several requests. Edits use Panqe's normal editor, autosave, Cmd+S and workspace sync. Use **source** to edit the file as text.
 
 **Send**, **http: send request** and **Opt+R** send only the selected request, including unsaved changes. Opt+R follows the `run.code` binding in keybindings.json. Opening, editing, saving, importing cURL and browsing history never send a request.
 

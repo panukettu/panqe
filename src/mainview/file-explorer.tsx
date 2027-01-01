@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { cloudShortLabel, isValidFilename } from "../shared/cloud";
-import { isSketch } from "../shared/sketch-format";
+import { cloudShortLabel, isListedLocalFile } from "../shared/cloud";
 import { SNIPS_FILENAME } from "../shared/snips";
 import type { HttpSummary } from "../shared/http-file";
 import type { CloudProvider, Workspace } from "../shared/types";
-import { filterFiles } from "./palette";
+import { creationFilename, fileTypes, filterFiles } from "./palette";
+
+const itemTypes = [...fileTypes, "task"] as const;
 
 export type WorkspaceFileProps = {
   workspace: Workspace;
@@ -18,13 +19,13 @@ export type WorkspaceFileProps = {
   dirtyFileNames: ReadonlySet<string>;
   onOpenFile: (filename: string) => void;
   onCreateFile: (filename: string) => void;
+  onNewTask: (name: string) => void;
   onRequestRename: (filename: string) => void;
   onFileError?: (message: string) => void;
 };
 
 type FileExplorerProps = WorkspaceFileProps & {
   visible: boolean;
-  sketches?: boolean;
   activeRelPath?: string;
   taskListCount: number;
   onShowTasks: () => void;
@@ -32,10 +33,9 @@ type FileExplorerProps = WorkspaceFileProps & {
 
 export function FileExplorer({
   visible,
-  sketches,
   workspace,
   cloudProvider,
-  files: workspaceFiles,
+  files,
   filesLoading,
   httpRequests,
   activeFileName,
@@ -46,21 +46,19 @@ export function FileExplorer({
   onShowTasks,
   onOpenFile,
   onCreateFile,
+  onNewTask,
   onRequestRename,
   onFileError,
 }: FileExplorerProps) {
   const [query, setQuery] = useState("");
-  const [newFileName, setNewFileName] = useState("");
+  const [newName, setNewName] = useState("");
+  const [itemType, setItemType] = useState<(typeof itemTypes)[number]>("file");
   const filterRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
   const menuFile = useRef("");
   const activeRef = useRef<HTMLButtonElement>(null);
-  const files = useMemo(
-    () => (sketches ? workspaceFiles.filter(isSketch) : workspaceFiles),
-    [sketches, workspaceFiles],
-  );
   const active =
     !activeRelPath && !activeConfigName && activeFileName && files.includes(activeFileName)
       ? activeFileName
@@ -88,17 +86,18 @@ export function FileExplorer({
     onOpenFile(name);
   };
 
-  const submitNewFile = (e: React.FormEvent) => {
+  const submitNewItem = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = newFileName.trim();
+    const trimmed = newName.trim();
     if (!trimmed) return;
-    if (trimmed.startsWith(".") || !isValidFilename(trimmed)) {
-      onFileError?.("filename must be a plain name (no slashes or leading dot).");
+    if (!isListedLocalFile(trimmed)) {
+      onFileError?.("use a name without slashes or a leading dot.");
       return;
     }
-    setNewFileName("");
+    setNewName("");
     setQuery("");
-    onCreateFile(trimmed);
+    if (itemType === "task") onNewTask(trimmed);
+    else onCreateFile(creationFilename(trimmed, itemType));
   };
 
   const focusFile = (index: number) => {
@@ -153,8 +152,8 @@ export function FileExplorer({
         <input
           ref={filterRef}
           className="task-quick-input"
-          aria-label={sketches ? "filter sketches" : "filter files"}
-          placeholder={sketches ? "filter sketches…" : "filter files…"}
+          aria-label="filter files"
+          placeholder="filter files…"
           title="↓ ↑ browse files · enter opens first · esc clears"
           spellCheck={false}
           autoComplete="off"
@@ -293,24 +292,42 @@ export function FileExplorer({
         </button>
       )}
 
-      <form className="explorer-controls" onSubmit={submitNewFile}>
+      <form className="explorer-controls" onSubmit={submitNewItem}>
         <input
           className="task-quick-input"
-          value={newFileName}
-          placeholder={sketches ? "+ new sketch…" : "+ new file…"}
-          aria-label={sketches ? "new sketch name" : "new file name"}
+          value={newName}
+          placeholder="name…"
+          aria-label={`new ${itemType} name`}
           spellCheck={false}
           autoComplete="off"
-          onChange={(e) => setNewFileName(e.target.value)}
+          onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
-              setNewFileName("");
+              setNewName("");
               e.currentTarget.blur();
             }
           }}
         />
-        <button type="submit" className="explorer-action" disabled={!newFileName.trim()}>
-          create
+        <select
+          className="explorer-type"
+          aria-label="new item type"
+          value={itemType}
+          onChange={(e) => setItemType(itemTypes[e.currentTarget.selectedIndex])}
+        >
+          {itemTypes.map((type) => (
+            <option key={type} value={type}>
+              {type}
+            </option>
+          ))}
+        </select>
+        <button
+          type="submit"
+          className="explorer-action"
+          aria-label={`new ${itemType}`}
+          title={`new ${itemType}`}
+          disabled={!newName.trim()}
+        >
+          +
         </button>
       </form>
     </div>

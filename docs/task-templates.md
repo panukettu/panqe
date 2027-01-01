@@ -5,7 +5,7 @@ Save a task folder and reuse it: notes, sub-tasks, scripts, sketches and subfold
 ## Using templates
 
 - **Save:** open a task's **…** menu and choose **save as template**, or run `tasks: save task as template` from the command palette. The task's unsaved edits are saved first. The task itself isn't changed.
-- **Create a task:** click **+** beside a list and choose **from template…**, or run `tasks: create task from template`. Pick a template, then name the task.
+- **Create a task:** click **+** beside a list and choose **from template…**, or run `tasks: new from template`. Pick a template, then name the task.
 - **Delete:** highlight a template in the picker with the search empty and press `Cmd+Backspace`.
 
 To change a template, edit its files on disk, or delete it and save it again.

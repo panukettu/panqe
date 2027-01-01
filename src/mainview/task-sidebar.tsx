@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { fileName } from "../shared/cloud";
 import { isValidTaskSegment, type TaskList, type Subtask, type Task } from "../shared/tasks";
 import { FileExplorer, type WorkspaceFileProps } from "./file-explorer";
-import { isSketch, sketchSuffix } from "../shared/sketch-format";
 import { setExpanded, type TaskExpansion } from "./task-navigation";
 
-const tabs = ["tasks", "files", "sketch"] as const;
+const tabs = ["tasks", "files"] as const;
 export type SidebarTab = (typeof tabs)[number];
-const labels = { tasks: "task lists", files: "workspace files", sketch: "sketches" };
+const labels = { tasks: "task lists", files: "workspace files" };
 
 type TaskSidebarProps = WorkspaceFileProps & {
   tab: SidebarTab;
@@ -29,7 +28,6 @@ type TaskSidebarProps = WorkspaceFileProps & {
   exitShortcut?: string;
   sidebarShortcut?: string;
   explorerShortcut?: string;
-  sketchShortcut?: string;
   openTasksShortcut?: string;
   toggleDoneShortcut?: string;
   // Task handlers
@@ -73,7 +71,6 @@ export function TaskSidebar(props: TaskSidebarProps) {
     exitShortcut,
     sidebarShortcut,
     explorerShortcut,
-    sketchShortcut,
     openTasksShortcut,
     onCreateList,
     onOpenTaskSwitcher,
@@ -108,7 +105,7 @@ export function TaskSidebar(props: TaskSidebarProps) {
     ? `switch or create task list (${openTasksShortcut})`
     : "switch or create task list";
   const exitTitle = exitShortcut ? `back to scratch (${exitShortcut})` : "back to scratch file";
-  const shortcuts = { tasks: sidebarShortcut, files: explorerShortcut, sketch: sketchShortcut };
+  const shortcuts = { tasks: sidebarShortcut, files: explorerShortcut };
   const closeTitle = shortcuts[tab] ? `hide sidebar (${shortcuts[tab]})` : "hide sidebar";
   return (
     <aside className="task-sidebar" aria-label={labels[tab]}>
@@ -302,16 +299,6 @@ export function TaskSidebar(props: TaskSidebarProps) {
         taskListCount={lists.length}
         onShowTasks={() => onSelectTab("tasks")}
       />
-      {tab === "sketch" && (
-        <FileExplorer
-          {...props}
-          visible
-          sketches
-          taskListCount={0}
-          onShowTasks={() => onSelectTab("tasks")}
-          onCreateFile={(name) => props.onCreateFile(isSketch(name) ? name : name + sketchSuffix)}
-        />
-      )}
       <SidebarResize onResize={props.onResize} />
     </aside>
   );

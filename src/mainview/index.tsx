@@ -411,6 +411,7 @@ function App() {
   /** Last Markdown fence index run per document, for runOnSave while output is open. */
   const lastFenceIndexRef = useRef(new Map<string, number>());
   const [paletteFiles, setPaletteFiles] = useState<string[]>([]);
+  const [taskToAdd, setTaskToAdd] = useState<string>();
   const [paletteLoading, setPaletteLoading] = useState(false);
   const [workspaceRoot, setWorkspaceRoot] = useState<string>();
   const workspaceRootRef = useRef<string | undefined>(undefined);
@@ -1084,6 +1085,7 @@ function App() {
   const dismissPalette = () => {
     paletteModeRef.current = null;
     setPaletteMode(null);
+    setTaskToAdd(undefined);
     setSymbolSnapshot(EMPTY_SYMBOL_SNAPSHOT);
   };
 
@@ -1395,14 +1397,10 @@ function App() {
     }
     const target = workspaceRef.current;
     const provider = activeTaskProvider();
-    const allFiles =
+    const files =
       explorerLoadedKeyRef.current === workspaceCacheKey(target, provider, workspaceRootRef.current)
         ? explorerFilesRef.current
         : await refreshExplorerFiles(target, provider);
-    const files =
-      taskSidebarOpenRef.current && sidebarTabRef.current === "sketch"
-        ? allFiles.filter(isSketch)
-        : allFiles;
     const current = workspaceFileName(shownPath.current, workspaceRootRef.current);
     const index = current ? files.indexOf(current) : -1;
     const next = index === -1 ? files[0] : files[index + step];
@@ -1432,10 +1430,9 @@ function App() {
     }
     if (explorerLoadedKeyRef.current !== cacheKey) {
       void refreshExplorerFiles(target, provider);
-    } else if (tab === "files" && httpLoadedKeyRef.current !== cacheKey) {
+    } else if (httpLoadedKeyRef.current !== cacheKey) {
       void loadHttpRequests(explorerFilesRef.current, target, provider);
     }
-    if (tab === "sketch") return;
     // Load local tasks cheaply for the `tasks/ N` footer link; avoid eager cloud task scans when browsing Files.
     if (target === "local" && taskLoadedKeyRef.current !== cacheKey) {
       void refreshTasks(target, provider);
@@ -1446,14 +1443,6 @@ function App() {
     setSidebarTab(tab);
     sidebarTabRef.current = tab;
     ensureSidebarData(tab);
-    if (tab === "sketch" && !isSketch(shownPath.current)) {
-      const key = workspaceCacheKey(
-        workspaceRef.current,
-        activeTaskProvider(),
-        workspaceRootRef.current,
-      );
-      openWorkspaceFile(fileName(lastSketch.current.get(key) ?? "scratch.sketch.svg"));
-    }
   };
 
   /**
@@ -1640,10 +1629,6 @@ function App() {
       defaultScratchFilename(target);
     if (scratch && scratch === workspaceFileName(shownPath.current, workspaceRootRef.current))
       return void hideCurrentView();
-    if (sidebarTabRef.current === "sketch") {
-      sidebarUserToggledRef.current = false;
-      setTaskSidebarOpen(false);
-    }
     void openLastScratch(target, provider);
   };
 
@@ -1652,9 +1637,13 @@ function App() {
     closePalette();
     closeThemes(true);
     if (isSketch(shownPath.current)) return exitSketch();
-    sidebarUserToggledRef.current = true;
-    setTaskSidebarOpen(window.innerWidth >= 520);
-    selectSidebarTab("sketch");
+    if (taskSidebarOpenRef.current) selectSidebarTab("files");
+    const key = workspaceCacheKey(
+      workspaceRef.current,
+      activeTaskProvider(),
+      workspaceRootRef.current,
+    );
+    openWorkspaceFile(fileName(lastSketch.current.get(key) ?? "scratch.sketch.svg"));
   };
 
   const toggleExplorerSidebar = () => {
@@ -1667,10 +1656,8 @@ function App() {
       return;
     }
     sidebarUserToggledRef.current = true;
-    setSidebarTab("files");
-    sidebarTabRef.current = "files";
     setTaskSidebarOpen(true);
-    ensureSidebarData("files");
+    selectSidebarTab("files");
     // Files and tasks are separate views: leave a task file for the scratch file.
     if (
       !isConfigKind(kindRef.current) &&
@@ -1928,6 +1915,7 @@ function App() {
         await switchTo(target, undefined, provider, relativePath);
       }
       flash(`created task list "${name}"`);
+      return created;
     } catch (err) {
       setError(errorMessage(err));
       editor.current?.focus();
@@ -2993,7 +2981,7 @@ function App() {
     );
   };
 
-  const openPalette = (mode: PaletteInitialMode = "files") => {
+  const openPalette = (mode: PaletteInitialMode = "files", taskName?: string) => {
     if (closingRef.current) return;
     closeThemes(true);
     if (paletteModeRef.current === mode) {
@@ -3009,6 +2997,7 @@ function App() {
     const cacheKey = workspaceCacheKey(target, activeProvider, workspaceRootRef.current);
     paletteModeRef.current = mode;
     setPaletteMode(mode);
+    setTaskToAdd(taskName);
     if (mode === "tasks") {
       setPaletteLoading(taskLoadedKeyRef.current !== cacheKey);
       void refreshTasks(target, activeProvider).finally(() => setPaletteLoading(false));
@@ -3301,11 +3290,7 @@ function App() {
       if (matchesKeybinding(kb["tasks.createList"], e)) {
         return hit(() => openPalette("create-task-list"));
       }
-      if (matchesKeybinding(kb["tasks.newTask"], e)) {
-        const hasTargetList =
-          !!activeTaskListRef.current || (taskSidebarOpenRef.current && !!sidebarListRef.current);
-        return hit(() => openPalette(hasTargetList ? "create-task" : "tasks"));
-      }
+      if (matchesKeybinding(kb["tasks.newTask"], e)) return hit(() => openPalette("create-task"));
       if (matchesKeybinding(kb["tasks.createFile"], e)) {
         const hasTargetList =
           !!activeTaskListRef.current || (taskSidebarOpenRef.current && !!sidebarListRef.current);
@@ -3914,9 +3899,24 @@ function App() {
             : []),
           {
             id: "file:create",
-            label: "file: create",
-            keywords: "new scratch file",
+            label: "file: new",
+            create: "file",
+            keywords: "create scratch file",
             shortcut: kbBadge("file.create"),
+            run: () => {},
+          },
+          {
+            id: "sketch:new",
+            label: "sketch: new",
+            create: "sketch",
+            keywords: "create drawing canvas svg",
+            run: () => {},
+          },
+          {
+            id: "http:new",
+            label: "http: new",
+            create: "http",
+            keywords: "create playground request rest",
             run: () => {},
           },
           {
@@ -3987,7 +3987,7 @@ function App() {
           {
             id: "view:toggle-sketch",
             label: "view: toggle sketch",
-            keywords: "draw brainstorm whiteboard canvas svg sidebar",
+            keywords: "draw brainstorm whiteboard canvas svg",
             shortcut: kbBadge("view.toggleSketch"),
             current: !!sketch,
             currentLabel: "open",
@@ -4031,26 +4031,22 @@ function App() {
           },
           {
             id: "tasks:create-list",
-            label: "tasks: create list",
-            keywords: "new task sprint folder",
+            label: "tasks: new list",
+            keywords: "create task list sprint folder",
             shortcut: kbBadge("tasks.createList"),
             run: () => {},
           },
           {
             id: "tasks:create-task",
-            label: "tasks: create task",
-            keywords: "new task item subtask",
+            label: "tasks: new",
+            keywords: "create task item subtask",
             shortcut: kbBadge("tasks.newTask"),
-            run: () => {
-              closePalette();
-              setError("open a task list first to create a task.");
-              editor.current?.focus();
-            },
+            run: () => {},
           },
           {
             id: "tasks:create-from-template",
-            label: "tasks: create task from template",
-            keywords: "new task reuse copy",
+            label: "tasks: new from template",
+            keywords: "create task from template reuse copy",
             run: () => {
               const list = activeTaskList ?? (taskSidebarOpen ? sidebarList : undefined);
               if (list) return openTemplates({ list });
@@ -4061,8 +4057,8 @@ function App() {
           },
           {
             id: "tasks:create-file",
-            label: "tasks: create file",
-            keywords: "add sibling json ts notes in task",
+            label: "tasks: new file",
+            keywords: "create file add sibling json ts notes in task",
             shortcut: kbBadge("tasks.createFile"),
             run: () => {
               closePalette();
@@ -4552,7 +4548,6 @@ function App() {
 
   const appStyle = {
     ...(runs.run && outputHeight ? { "--output-h": `${outputHeight}px` } : {}),
-    ...(sidebarTab === "sketch" ? { "--sidebar-size": "210px" } : {}),
     ...(sidebarWidth ? { "--sidebar-size": `${sidebarWidth}px` } : {}),
     ...(previewVisible && !previewFull
       ? { "--preview-w": `calc((100vw - var(--sidebar-w, 0px)) * ${previewWidthPct / 100})` }
@@ -4682,7 +4677,6 @@ function App() {
           exitShortcut={kbBadge("file.close")}
           sidebarShortcut={kbBadge("view.toggleTasks")}
           explorerShortcut={kbBadge("view.toggleExplorer")}
-          sketchShortcut={kbBadge("view.toggleSketch")}
           openTasksShortcut={kbBadge("tasks.open")}
           toggleDoneShortcut={kbBadge("tasks.toggleDone")}
           onSelectList={(name) => {
@@ -4719,6 +4713,7 @@ function App() {
           onExitTask={exitTaskView}
           onOpenFile={openWorkspaceFile}
           onCreateFile={openWorkspaceFile}
+          onNewTask={(name) => openPalette("tasks", name)}
           onRequestRename={async (name) => {
             const root = workspaceRootRef.current;
             const isTarget = () => workspaceFileName(shownPath.current, root) === name;
@@ -5020,7 +5015,7 @@ function App() {
       )}
       {paletteMode !== null && paletteMode !== "template" && (
         <Palette
-          key={paletteMode}
+          key={taskToAdd ? "task-destination" : paletteMode}
           initialMode={paletteMode}
           workspace={workspace}
           cloudProvider={cloudProvider}
@@ -5040,6 +5035,7 @@ function App() {
           }
           symbols={symbols}
           taskLists={taskLists}
+          taskToAdd={taskToAdd}
           activeTaskListName={
             pendingFileListRef.current?.name ??
             activeTaskList?.name ??
@@ -5064,15 +5060,19 @@ function App() {
           }}
           onOpenTaskList={(list) => {
             closePalette();
-            openTaskRelPath(list.mainFile);
+            if (taskToAdd) void handleCreateTask(taskToAdd, list);
+            else openTaskRelPath(list.mainFile);
           }}
-          onCreateTaskList={(name) => {
+          onCreateTaskList={async (name) => {
             closePalette();
-            void handleCreateTaskList(name);
+            const list = await handleCreateTaskList(name, !taskToAdd);
+            if (taskToAdd && list && workspaceRoot === workspaceRootRef.current)
+              await handleCreateTask(taskToAdd, list);
           }}
           onCreateTask={(name) => {
             closePalette();
-            void handleCreateTask(name);
+            if (activeTaskList || (taskSidebarOpen && sidebarList)) void handleCreateTask(name);
+            else openPalette("tasks", name);
           }}
           onCreateTaskFile={(filename) => {
             dismissPalette();

@@ -1006,9 +1006,12 @@ body {
   flex: 1;
   min-height: 3em;
   overflow-y: auto;
-  margin: 0;
+  margin: 0 -6px;
   padding: 0;
   list-style: none;
+}
+.explorer-file-list .task-checklist-empty {
+  padding-inline: 10px;
 }
 .explorer-file-btn {
   width: 100%;
@@ -1016,9 +1019,9 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
+  padding: 4px 12px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 0;
   background: transparent;
   color: var(--fg);
   font: inherit;
@@ -1685,10 +1688,10 @@ body {
 .palette-list {
   max-height: min(320px, calc(100vh - 76px - 5em));
   margin: 0;
-  padding: 4px;
+  padding: 4px 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scroll-padding: 4px;
+  scroll-padding-block: 4px;
   list-style: none;
 }
 .palette-list:empty {
@@ -1699,8 +1702,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 5px 7px;
-  border-radius: 4px;
+  padding: 5px 11px;
   color: var(--fg);
   font-size: var(--ui-font-size);
   cursor: pointer;
@@ -1768,7 +1770,9 @@ body {
 }
 .palette-prompt-action {
   width: 100%;
+  padding-inline: 7px;
   border: 0;
+  border-radius: 4px;
   font: inherit;
   text-align: left;
 }

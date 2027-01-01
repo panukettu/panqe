@@ -3459,8 +3459,9 @@ function App() {
           if (!e.repeat || !isHttp(shownPath.current)) runShown();
         });
     };
-    const autoSave = () => {
-      if (finishTableInput()) void saver.autoSaveNow();
+    const autoSave = (event: Event) => {
+      // Hiding the window blurs it. Leave the open cell editable until the user returns.
+      if (event.type === "blur" || finishTableInput()) void saver.autoSaveNow();
     };
     const onFocus = () => {
       if (shownPath.current && isCloudPath(shownPath.current)) rpc.send.checkCloud({});

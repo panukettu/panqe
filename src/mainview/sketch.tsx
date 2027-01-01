@@ -176,7 +176,7 @@ function inkSample(pos: Point, event: globalThis.PointerEvent): Sample {
 function appendSample(drag: Drag & InkDrag, sample: globalThis.PointerEvent, pos: Point) {
   const previous = drag.samples[drag.samples.length - 1];
   if (previous.x === pos.x && previous.y === pos.y) return;
-  if (drag.tool !== "brush" && !drag.smoothing) {
+  if (drag.tool === "pen" && !drag.smoothing) {
     drag.line ??= `M${previous.x} ${previous.y}`;
     drag.line += ` L${pos.x} ${pos.y}`;
   }

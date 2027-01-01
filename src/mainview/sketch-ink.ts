@@ -173,20 +173,48 @@ function circlePath(samples: Sample[]) {
   return ellipsePath({ x: cx - r, y: cy - r }, { x: cx + r, y: cy + r });
 }
 
+// Sweep a vertical rectangular nib along each segment. Keep every polygon clockwise
+// in one SVG fill so turns and backtracking never leave holes or darken the ink.
+function highlight(points: Point[], width: number) {
+  const box = ({ x, y }: Point) => ({
+    left: round(x - width / 6),
+    right: round(x + width / 6),
+    top: round(y - width / 2),
+    bottom: round(y + width / 2),
+  });
+  let previous = box(points[0]);
+  let d = "";
+  // A tap stamps the nib in place.
+  for (let i = points.length === 1 ? 0 : 1; i < points.length; i++) {
+    const next = box(points[i]);
+    const [a, b] = previous.left <= next.left ? [previous, next] : [next, previous];
+    previous = next;
+    if (a.left === b.left || a.top === b.top) {
+      d += `M${a.left} ${Math.min(a.top, b.top)} H${b.right} V${Math.max(a.bottom, b.bottom)} H${a.left} Z`;
+    } else if (a.top < b.top) {
+      d += `M${a.left} ${a.top} H${a.right} L${b.right} ${b.top} V${b.bottom} H${b.left} L${a.left} ${a.bottom} Z`;
+    } else {
+      d += `M${a.left} ${a.top} L${b.left} ${b.top} H${b.right} V${b.bottom} L${a.right} ${a.bottom} H${a.left} Z`;
+    }
+  }
+  return d;
+}
+
 export function inkStroke(ink: Ink, phase: "preview" | "finish" = "finish"): Stroke {
   const { tool, width, smoothing, samples } = ink;
-  // SVG paints the path once, so crossing the same stroke keeps its 40% opacity.
   const color = tool === "highlighter" ? ink.color + "66" : ink.color;
   if (ink.snap && phase === "finish") {
     const edges = snapEdges(samples);
+    if (tool === "highlighter" && edges?.length === 2) return { color, d: highlight(edges, width) };
     const d = edges
       ? centerline(edges, false) + (edges.length > 2 ? " Z" : "")
       : circlePath(samples);
     if (d) return { color, width, d };
   }
-  if (ink.line) return { color, width, d: ink.line };
+  if (tool === "pen" && ink.line) return { color, width, d: ink.line };
   const points = smoothing && samples.length > 2 ? smooth(ink) : samples;
-  if (tool !== "brush" || points.length === 1)
+  if (tool === "highlighter") return { color, d: highlight(points, width) };
+  if (tool === "pen" || points.length === 1)
     return { color, width, d: centerline(points, smoothing > 0) };
   const vertices = getStroke(points.map(brushPressure), {
     size: width,

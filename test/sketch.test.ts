@@ -120,7 +120,7 @@ test("fills follow their layers when reordered, removed or drawn over with an el
   expect(readSketch(writeSketch(transparent))).toEqual(transparent);
 });
 
-test("highlights stay translucent through preview, smoothing, snapping and SVG reload", () => {
+test("a rectangular highlighter nib stays translucent through preview, snapping and SVG reload", () => {
   const ink = {
     tool: "highlighter" as const,
     color: "#ffea00",
@@ -134,11 +134,17 @@ test("highlights stay translucent through preview, smoothing, snapping and SVG r
   };
   const marks = [
     inkStroke(ink, "preview"),
-    inkStroke({ ...ink, smoothing: 0, line: "M10 20 L60 22 L110 20" }),
+    inkStroke({ ...ink, smoothing: 0 }),
     inkStroke({ ...ink, snap: true }),
   ];
-  for (const mark of marks) expect(mark).toMatchObject({ color: "#ffea0066", width: 24 });
-  expect(marks[2].d).toBe("M10 20 L110 20");
+  for (const mark of marks) {
+    expect(mark.color).toBe("#ffea0066");
+    expect(mark.width).toBeUndefined();
+  }
+  expect(marks[2].d).toBe("M6 8 H114 V32 H6 Z");
+  const start = ink.samples[0];
+  expect(inkStroke({ ...ink, samples: [start] }).d).toBe("M6 8 H14 V32 H6 Z");
+  expect(inkStroke({ ...ink, samples: [start, { x: 10, y: 80 }] }).d).toBe("M6 8 H14 V92 H6 Z");
   const doc = { ...drawing, layers: [{ ...layers[1], marks }] };
   expect(readSketch(writeSketch(doc))).toEqual(doc);
 });

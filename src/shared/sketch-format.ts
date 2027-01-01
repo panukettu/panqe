@@ -104,7 +104,7 @@ export const initialContent = (path: string) => (isSketch(path) ? writeSketch(bl
 
 function readMark(line: string): Mark | undefined {
   const path =
-    /^<path fill="(?:(#[\da-f]{6})|none" stroke="(#[\da-f]{6}(?:[\da-f]{2})?)" stroke-width="(\d+(?:\.\d)?))" d="([MLHVZAQ\d .-]+)"(?: transform="translate\((-?\d+) (-?\d+)\)")?(?: data-id="(\d+)")?(?: data-from="(\d+)")?(?: data-to="(\d+)")?\/>$/.exec(
+    /^<path fill="(?:(#[\da-f]{6}(?:[\da-f]{2})?)|none" stroke="(#[\da-f]{6}(?:[\da-f]{2})?)" stroke-width="(\d+(?:\.\d)?))" d="([MLHVZAQ\d .-]+)"(?: transform="translate\((-?\d+) (-?\d+)\)")?(?: data-id="(\d+)")?(?: data-from="(\d+)")?(?: data-to="(\d+)")?\/>$/.exec(
       line,
     );
   if (path) {

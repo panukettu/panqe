@@ -25,7 +25,14 @@ import {
 import { ellipsePath, inkStroke, type Ink, type Sample } from "./sketch-ink";
 import { Layers } from "./sketch-layers";
 import { Drawing, Shape } from "./sketch-marks";
-import { colors, History, Toolbar, type Brush, type Controls } from "./sketch-tools";
+import {
+  colors,
+  highlighterColors,
+  History,
+  Toolbar,
+  type Brush,
+  type Controls,
+} from "./sketch-tools";
 
 type Props = Controls & {
   doc: SketchDocument;
@@ -38,7 +45,7 @@ type ShapeDrag = {
   width: number;
   tool: Exclude<Brush["tool"], Ink["tool"] | "move" | "eraser" | "text">;
 };
-type InkDrag = Ink & { frame?: number; line?: string };
+type InkDrag = Ink & { frame?: number };
 type Drag = { id: number; start: Point; reach: Point } & (InkDrag | ShapeDrag);
 type Move = {
   id: number;
@@ -112,8 +119,9 @@ type CanvasProps = {
   update: (marks: Mark[], action: string, reach?: Point) => void;
 };
 
-function validDrag({ start, tool }: Drag, end: Point) {
-  if (tool === "pen" || tool === "brush") return true;
+function validDrag(drag: Drag, end: Point) {
+  if ("samples" in drag) return true;
+  const { start, tool } = drag;
   const dx = Math.abs(start.x - end.x);
   const dy = Math.abs(start.y - end.y);
   return tool === "arrow" || tool === "line" ? Math.hypot(dx, dy) >= 3 : Math.min(dx, dy) >= 3;
@@ -168,7 +176,7 @@ function inkSample(pos: Point, event: globalThis.PointerEvent): Sample {
 function appendSample(drag: Drag & InkDrag, sample: globalThis.PointerEvent, pos: Point) {
   const previous = drag.samples[drag.samples.length - 1];
   if (previous.x === pos.x && previous.y === pos.y) return;
-  if (drag.tool === "pen" && !drag.smoothing) {
+  if (drag.tool !== "brush" && !drag.smoothing) {
     drag.line ??= `M${previous.x} ${previous.y}`;
     drag.line += ` L${pos.x} ${pos.y}`;
   }
@@ -295,7 +303,7 @@ function pointerDown(
     }
     e.currentTarget.setPointerCapture(e.pointerId);
     const stroke = { id: e.pointerId, start, reach: start, color, width };
-    if (tool === "pen" || tool === "brush") {
+    if (tool === "pen" || tool === "brush" || tool === "highlighter") {
       const samples = [inkSample(start, e.nativeEvent)];
       const smoothing = brush.smoothing ? brush.smoothingLevel / 100 : 0;
       drag.current = { ...stroke, tool, samples, smoothing, snap: brush.snap };
@@ -303,12 +311,6 @@ function pointerDown(
       drag.current = { ...stroke, tool };
     }
   };
-}
-
-function freehand(drag: InkDrag, phase: "preview" | "finish") {
-  if (drag.line && (!drag.snap || phase === "preview"))
-    return { color: drag.color, width: drag.width, d: drag.line };
-  return inkStroke(drag, phase);
 }
 
 function drawStroke(
@@ -326,11 +328,11 @@ function drawStroke(
     if (!finish) {
       current.frame ??= requestAnimationFrame(() => {
         current.frame = undefined;
-        preview(freehand(current, "preview"));
+        preview(inkStroke(current, "preview"));
       });
       return;
     }
-    stroke = freehand(current, "finish");
+    stroke = inkStroke(current, "finish");
   } else {
     current.reach = { x: Math.max(current.start.x, end.x), y: Math.max(current.start.y, end.y) };
     stroke = { color: current.color, width: current.width, d: path(current, end) };
@@ -549,7 +551,14 @@ function useSketchColors(doc: SketchDocument) {
     return () => observer.disconnect();
   }, []);
   const layers = themedLayers(doc.layers, theme.background);
-  const [brush, select] = useState<Brush>();
+  const [brush, setBrush] = useState<Brush>();
+  // Switching to or from the highlighter swaps only color and width.
+  const [otherInk, setOtherInk] = useState({ color: highlighterColors.yellow, width: 24 });
+  const select = (next: Brush) => {
+    if ((brush?.tool === "highlighter") === (next.tool === "highlighter")) return setBrush(next);
+    setOtherInk({ color: next.color, width: next.width });
+    setBrush({ ...next, ...otherInk });
+  };
   const fill = layers.findLast((layer) => !layer.hidden && layer.background)?.background;
   const rgb = parseInt((fill ?? "#ffffff").slice(1, 7), 16);
   const light = (rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114 > 128000;

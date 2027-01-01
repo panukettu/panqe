@@ -2799,9 +2799,9 @@ body {
     height: 9px;
   }
 }
-@container (width < 525px) {
+@container (width < 550px) {
   .sketch-tools {
-    max-width: min(100%, 276px);
+    max-width: min(100%, 300px);
   }
   .sketch-tools > div:nth-child(3) {
     padding-inline-start: 0;

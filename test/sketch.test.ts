@@ -120,6 +120,29 @@ test("fills follow their layers when reordered, removed or drawn over with an el
   expect(readSketch(writeSketch(transparent))).toEqual(transparent);
 });
 
+test("highlights stay translucent through preview, smoothing, snapping and SVG reload", () => {
+  const ink = {
+    tool: "highlighter" as const,
+    color: "#ffea00",
+    width: 24,
+    smoothing: 0.5,
+    samples: [
+      { x: 10, y: 20 },
+      { x: 60, y: 22 },
+      { x: 110, y: 20 },
+    ],
+  };
+  const marks = [
+    inkStroke(ink, "preview"),
+    inkStroke({ ...ink, smoothing: 0, line: "M10 20 L60 22 L110 20" }),
+    inkStroke({ ...ink, snap: true }),
+  ];
+  for (const mark of marks) expect(mark).toMatchObject({ color: "#ffea0066", width: 24 });
+  expect(marks[2].d).toBe("M10 20 L110 20");
+  const doc = { ...drawing, layers: [{ ...layers[1], marks }] };
+  expect(readSketch(writeSketch(doc))).toEqual(doc);
+});
+
 test("smooth ink and moved brush outlines reopen without adding a frame to labels", () => {
   const ink = {
     samples: Array.from({ length: 50 }, (_, i) => ({ x: 5 + i * 4, y: 30 + (i % 2) * 2 })),

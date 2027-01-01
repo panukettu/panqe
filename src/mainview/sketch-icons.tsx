@@ -5,6 +5,7 @@ const paths = {
   pen: "M4 16 16 4q2-2 4 0t0 4L8 20l-5 1z M14 6l4 4",
   brush: "M9 14C11 9 18 2 21 3s-4 10-10 13 M11 16C11 22 5 21 2 20c4-1 1-6 7-6Z",
   smoothing: "M3 17C8 17 10 7 15 7h6 M3 14v6 M21 4v6",
+  highlighter: "M3 19h6l2-2-4-4-4 4z M7 13l1-3 8-8 6 6-8 8-3 1 M8 10l6 6 M2 22h12",
   box: "M4 4h16v16H4z",
   ellipse: "M3 12a9 8 0 1 0 18 0 9 8 0 1 0-18 0",
   triangle: "M12 3 22 20H2z",

@@ -2,9 +2,11 @@ import { getStroke, type Vec2 } from "perfect-freehand";
 import type { Point, Stroke } from "../shared/sketch-format";
 import { snapEdges } from "./sketch-snap";
 
+export const pens = ["pen", "brush", "highlighter"] as const;
 export type Sample = Point & { pressure?: number };
 export type Ink = {
-  tool: "pen" | "brush";
+  tool: (typeof pens)[number];
+  line?: string;
   samples: Sample[];
   width: number;
   color: string;
@@ -172,7 +174,9 @@ function circlePath(samples: Sample[]) {
 }
 
 export function inkStroke(ink: Ink, phase: "preview" | "finish" = "finish"): Stroke {
-  const { tool, width, color, smoothing, samples } = ink;
+  const { tool, width, smoothing, samples } = ink;
+  // SVG paints the path once, so crossing the same stroke keeps its 40% opacity.
+  const color = tool === "highlighter" ? ink.color + "66" : ink.color;
   if (ink.snap && phase === "finish") {
     const edges = snapEdges(samples);
     const d = edges
@@ -180,8 +184,9 @@ export function inkStroke(ink: Ink, phase: "preview" | "finish" = "finish"): Str
       : circlePath(samples);
     if (d) return { color, width, d };
   }
+  if (ink.line) return { color, width, d: ink.line };
   const points = smoothing && samples.length > 2 ? smooth(ink) : samples;
-  if (tool === "pen" || points.length === 1)
+  if (tool !== "brush" || points.length === 1)
     return { color, width, d: centerline(points, smoothing > 0) };
   const vertices = getStroke(points.map(brushPressure), {
     size: width,

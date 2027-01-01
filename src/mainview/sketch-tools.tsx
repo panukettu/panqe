@@ -3,10 +3,11 @@ import type { Keybindings } from "../shared/keybindings";
 import { matchesShortcut, parseStroke } from "../shared/shortcut";
 import type { SketchHistory } from "./editor";
 import { IconButton } from "./sketch-icons";
+import { pens } from "./sketch-ink";
 import { SketchPanel } from "./sketch-panel";
 
 const shapes = ["box", "ellipse", "triangle", "diamond", "line"] as const;
-const tools = ["pen", "brush", ...shapes, "arrow", "text", "move", "eraser"] as const;
+const tools = [...pens, ...shapes, "arrow", "text", "move", "eraser"] as const;
 type Tool = (typeof tools)[number];
 export type Brush = {
   tool: Tool;
@@ -38,7 +39,17 @@ export const colors = {
   purple: "#8644bf",
 };
 
+export const highlighterColors = {
+  yellow: "#ffea00",
+  orange: "#ff8c00",
+  pink: "#ff4ca3",
+  green: "#56ee55",
+  blue: "#32caff",
+  purple: "#b779ff",
+};
+
 function Ink({ brush, select }: BrushProps) {
+  const palette = brush.tool === "highlighter" ? highlighterColors : colors;
   return (
     <div className="sketch-ink">
       <input
@@ -48,7 +59,7 @@ function Ink({ brush, select }: BrushProps) {
         value={brush.color}
         onChange={(e) => select({ ...brush, color: e.currentTarget.value })}
       />
-      {Object.entries(colors).map(([name, value]) => (
+      {Object.entries(palette).map(([name, value]) => (
         <button
           key={name}
           aria-label={name}
@@ -148,7 +159,7 @@ function Tools(props: ToolbarProps) {
   const { brush, select, keybindings } = props;
   return (
     <div>
-      {(["pen", "brush", "shapes", "arrow", "text", "move", "eraser"] as const).map((tool) =>
+      {([...pens, "shapes", "arrow", "text", "move", "eraser"] as const).map((tool) =>
         tool === "shapes" ? (
           <ShapePicker key={tool} {...props} />
         ) : (

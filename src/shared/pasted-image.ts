@@ -1,7 +1,7 @@
 /** Store the original raster inside a text SVG so sync and task copies remain lossless. */
 export const maxImageBytes = 8 * 1024 * 1024;
 export const pastedName = /^panqe-image-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.svg$/;
-const validImage = (url: string) =>
+export const validImage = (url: string) =>
   url.length <= Math.ceil(maxImageBytes / 3) * 4 + 32 &&
   /^data:image\/(?:png|jpeg|gif|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(url);
 

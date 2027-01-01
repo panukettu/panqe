@@ -4787,6 +4787,7 @@ function App() {
         <Sketch
           key={shownFilePath}
           doc={sketch}
+          onError={(error) => setError(errorMessage(error))}
           keybindings={keybindings}
           grid={sketchGrid}
           toggleGrid={() => setSketchGrid((value) => !value)}

@@ -39,6 +39,16 @@ test("SVG preserves layer order, visibility, locks and literal labels across for
   expect(readSketch(svg.replaceAll("\n", "\r\n").replaceAll("/>", " />"))).toEqual(drawing);
 });
 
+test("pasted screenshots retain their position and size and only embed raster data", () => {
+  const href = "data:image/png;base64,iVBORw0KGgo=";
+  const image = { href, x: 40, y: 80, width: 640, height: 360 };
+  const doc = { ...drawing, layers: [{ ...layers[1], marks: [image, ...layers[1].marks] }] };
+  const svg = writeSketch(doc);
+  expect(readSketch(svg)).toEqual(doc);
+  expect(readSketch(svg.replace(href, "photo.png"))).toBeUndefined();
+  expect(readSketch(svg.replace("image/png", "image/svg+xml"))).toBeUndefined();
+});
+
 test("an existing flat sketch opens as a single layer", () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800" stroke-linecap="round" stroke-linejoin="round" font-family="sans-serif" font-size="32">
 <rect width="100%" height="100%" fill="white"/>

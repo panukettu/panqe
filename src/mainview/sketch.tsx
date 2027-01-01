@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import {
   labelFont,
   labelSize,
@@ -12,6 +12,7 @@ import {
   type Size,
   type SketchDocument,
 } from "../shared/sketch-format";
+import { clipboardImage, readClipboardImage } from "./clipboard";
 import {
   addArrow,
   arrowPath,
@@ -28,6 +29,7 @@ import { colors, History, Toolbar, type Brush, type Controls } from "./sketch-to
 
 type Props = Controls & {
   doc: SketchDocument;
+  onError: (error: unknown) => void;
   onChange: (doc: SketchDocument, action: string) => void;
 };
 
@@ -204,7 +206,7 @@ function startMove(
     min.y -= pad;
     reach.x += pad;
     reach.y += pad;
-  } else {
+  } else if ("text" in mark) {
     min.x = Math.min(min.x, mark.x);
     min.y = Math.min(min.y, mark.y - labelSize);
     reach.x = Math.max(reach.x, mark.x + 70);
@@ -242,7 +244,7 @@ function usePointer({ active, brush }: CanvasProps) {
     if (active.locked || active.hidden || brush.tool !== "move") return;
     const index = markIndex(e.target);
     const mark = active.marks[index];
-    if (mark && !("d" in mark)) edit({ label: mark, index });
+    if (mark && "text" in mark) edit({ label: mark, index });
   };
   return {
     editing,
@@ -278,7 +280,7 @@ function pointerDown(
     }
     if (tool === "text") {
       e.preventDefault();
-      if (mark && !("d" in mark)) return edit({ label: mark, index });
+      if (mark && "text" in mark) return edit({ label: mark, index });
       const label = {
         x: Math.min(start.x, size.width - 70),
         y: Math.max(labelSize, start.y),
@@ -576,6 +578,55 @@ function useActiveLayer(layers: Layer[]) {
   return { active, disabled, setSelected };
 }
 
+function useSketchPaste(
+  { active, size, update }: Pick<CanvasProps, "active" | "size" | "update">,
+  onError: Props["onError"],
+) {
+  // Decode asynchronously, then append to the latest marks on the same layer.
+  const insert = useEffectEvent((image: Awaited<ReturnType<typeof readClipboardImage>>) => {
+    const scale = Math.min(1, (size.width * 0.8) / image.width, (size.height * 0.8) / image.height);
+    const width = Math.max(1, Math.round(image.width * scale));
+    const height = Math.max(1, Math.round(image.height * scale));
+    const x = Math.floor((size.width - width) / 2);
+    const y = Math.floor((size.height - height) / 2);
+    const mark = { x, y, width, height, href: image.url };
+    update([...active.marks, mark], "paste image", { x: x + width, y: y + height });
+  });
+  const fail = useEffectEvent(onError);
+  useLayoutEffect(() => {
+    if (active.hidden || active.locked) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const onCanvas = ({ target, defaultPrevented }: Event) =>
+      !defaultPrevented &&
+      target instanceof Element &&
+      (target === document.body || target.closest(".sketch")) &&
+      !target.closest("input, textarea, select, [contenteditable=true]");
+    // WKWebView disables the native Paste command on non-editable elements otherwise.
+    window.addEventListener(
+      "beforepaste",
+      (event) => {
+        if (onCanvas(event)) event.preventDefault();
+      },
+      { signal },
+    );
+    const paste = async (event: ClipboardEvent) => {
+      if (!onCanvas(event)) return;
+      const file = clipboardImage(event.clipboardData);
+      if (!file) return;
+      event.preventDefault();
+      try {
+        const image = await readClipboardImage(file);
+        if (!signal.aborted) insert(image);
+      } catch (error) {
+        if (!signal.aborted) fail(error);
+      }
+    };
+    window.addEventListener("paste", paste, { signal });
+    return () => controller.abort();
+  }, [active.id, active.hidden, active.locked]);
+}
+
 export function Sketch(props: Props) {
   const { doc, onChange } = props;
   const { ref, size } = useCanvasSize(doc);
@@ -596,6 +647,7 @@ export function Sketch(props: Props) {
       action,
     );
   };
+  useSketchPaste({ active, size, update }, props.onError);
   return (
     <section ref={ref} tabIndex={-1} className="sketch" aria-label="sketch">
       <div className="sketch-overlays">

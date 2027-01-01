@@ -1,3 +1,5 @@
+import { validImage } from "./pasted-image";
+
 export const sketchSuffix = ".sketch.svg";
 export const isSketch = (path?: string) => !!path?.endsWith(sketchSuffix);
 
@@ -14,7 +16,8 @@ export type Stroke = {
   to?: number;
 };
 export type Label = Point & { color: string; text: string };
-export type Mark = Stroke | Label;
+export type SketchImage = Point & Size & { href: string };
+export type Mark = Stroke | Label | SketchImage;
 export type Layer = {
   id: number;
   name: string;
@@ -77,6 +80,8 @@ function writeMark(mark: Mark) {
     if (mark.width === undefined) return `<path fill="${mark.color}" d="${mark.d}"${offset}/>`;
     return `<path fill="none" stroke="${mark.color}" stroke-width="${mark.width}" d="${mark.d}"${offset}/>`;
   }
+  if ("href" in mark)
+    return `<image x="${mark.x}" y="${mark.y}" width="${mark.width}" height="${mark.height}" href="${mark.href}"/>`;
   return `<text fill="${mark.color}" x="${mark.x}" y="${mark.y}">${escapeText(mark.text)}</text>`;
 }
 
@@ -111,6 +116,18 @@ function readMark(line: string): Mark | undefined {
     if (path[9]) stroke.to = Number(path[9]);
     return stroke;
   }
+  const image =
+    /^<image x="(\d+)" y="(\d+)" width="([1-9]\d*)" height="([1-9]\d*)" href="([^"]+)"\/>$/.exec(
+      line,
+    );
+  if (image && validImage(image[5]))
+    return {
+      x: Number(image[1]),
+      y: Number(image[2]),
+      width: Number(image[3]),
+      height: Number(image[4]),
+      href: image[5],
+    };
   const label = /^<text fill="(#[\da-f]{6})" x="(\d+)" y="(\d+)">([^<>]*)<\/text>$/.exec(line);
   if (!label) return;
   return {

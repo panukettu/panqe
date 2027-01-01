@@ -14,6 +14,7 @@ export function Shape({ mark }: { mark: Mark }) {
     if (mark.width === undefined) return <path fill={mark.color} d={mark.d} />;
     return <path fill="none" stroke={mark.color} strokeWidth={mark.width} d={mark.d} />;
   }
+  if ("href" in mark) return <image {...mark} />;
   return (
     <text fill={mark.color} x={mark.x} y={mark.y}>
       {mark.text}

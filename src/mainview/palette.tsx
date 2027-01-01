@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudLabel, cloudShortLabel, isValidFilename } from "../shared/cloud";
+import { isSketch, sketchSuffix } from "../shared/sketch-format";
 import type { DocumentSymbol } from "../shared/symbols";
 import { isValidTaskSegment, type Task, type TaskList } from "../shared/tasks";
 import type { CloudProvider, Workspace } from "../shared/types";
@@ -384,7 +385,9 @@ export function Palette({
     if (!input) return;
     input.focus();
     if (promptMode === "rename") {
-      const dot = input.value.lastIndexOf(".");
+      const dot = isSketch(input.value)
+        ? input.value.length - sketchSuffix.length
+        : input.value.lastIndexOf(".");
       input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
     } else if (promptMode === "rename-task-list" || promptMode === "rename-task") {
       input.setSelectionRange(0, input.value.length);

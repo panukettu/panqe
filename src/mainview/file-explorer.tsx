@@ -17,7 +17,7 @@ export type WorkspaceFileProps = {
   dirtyFileNames: ReadonlySet<string>;
   onOpenFile: (filename: string) => void;
   onCreateFile: (filename: string) => void;
-  onRenameCurrentFile: () => void;
+  onRequestRename: (filename: string) => void;
   onFileError?: (message: string) => void;
 };
 
@@ -45,7 +45,7 @@ export function FileExplorer({
   onShowTasks,
   onOpenFile,
   onCreateFile,
-  onRenameCurrentFile,
+  onRequestRename,
   onFileError,
 }: FileExplorerProps) {
   const [query, setQuery] = useState("");
@@ -53,6 +53,8 @@ export function FileExplorer({
   const filterRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuFile = useRef("");
   const activeRef = useRef<HTMLButtonElement>(null);
   const files = useMemo(
     () => (sketches ? workspaceFiles.filter(isSketch) : workspaceFiles),
@@ -103,6 +105,17 @@ export function FileExplorer({
     else listRef.current?.children[index]?.querySelector("button")?.focus();
   };
 
+  const showMenu = (name: string, row: HTMLButtonElement, x: number, y: number) => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    menuFile.current = name;
+    row.focus({ preventScroll: true });
+    menu.showPopover();
+    menu.style.left = `${Math.max(0, Math.min(x, innerWidth - menu.offsetWidth))}px`;
+    menu.style.top = `${Math.max(0, Math.min(y, innerHeight - menu.offsetHeight))}px`;
+    menu.querySelector("button")?.focus({ preventScroll: true });
+  };
+
   const workspaceLabel = workspace === "cloud" ? cloudShortLabel(cloudProvider ?? "r2") : "local";
   return (
     <div className="task-sidebar-body">
@@ -115,7 +128,7 @@ export function FileExplorer({
               ? `${matches.length} of ${files.length}`
               : files.length}
         </span>
-        {active && (
+        {active && !sketches && (
           <button
             type="button"
             className="explorer-action"
@@ -123,7 +136,7 @@ export function FileExplorer({
             title={`rename ${active}`}
             onClick={() => {
               setQuery("");
-              onRenameCurrentFile();
+              onRequestRename(active);
             }}
           >
             rename current
@@ -221,8 +234,18 @@ export function FileExplorer({
                 }
                 aria-describedby={requestsId}
                 onClick={() => openFile(name)}
+                aria-haspopup={sketches ? "menu" : undefined}
+                onContextMenu={(e) => {
+                  if (!sketches) return;
+                  e.preventDefault();
+                  showMenu(name, e.currentTarget, e.clientX, e.clientY);
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") {
+                  if (sketches && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
+                    e.preventDefault();
+                    const row = e.currentTarget.getBoundingClientRect();
+                    showMenu(name, e.currentTarget, row.left + 12, row.bottom);
+                  } else if (e.key === "Escape") {
                     e.preventDefault();
                     resetFilter();
                   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -252,6 +275,30 @@ export function FileExplorer({
           );
         })}
       </ul>
+
+      {sketches && (
+        <div
+          ref={menuRef}
+          popover="auto"
+          role="menu"
+          aria-label="Sketch"
+          className="sketch-file-menu"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              menuRef.current?.hidePopover();
+              const name = menuFile.current;
+              if (!files.includes(name)) return;
+              setQuery("");
+              onRequestRename(name);
+            }}
+          >
+            Rename
+          </button>
+        </div>
+      )}
 
       {taskListCount > 0 && (
         <button type="button" className="explorer-tasks-link" onClick={onShowTasks}>

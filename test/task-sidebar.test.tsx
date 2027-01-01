@@ -33,7 +33,7 @@ const defaults = {
   onExitTask: noop,
   onOpenFile: noop,
   onCreateFile: noop,
-  onRenameCurrentFile: noop,
+  onRequestRename: noop,
   onResize: noop,
   onClose: noop,
 };
@@ -121,12 +121,16 @@ test("sketch tab lists only drawings with a named sketch creator", () => {
       workspace="local"
       lists={[]}
       files={["map.sketch.svg", "icon.svg", "notes.md"]}
+      activeFileName="map.sketch.svg"
       sketchShortcut="⌥S"
     />,
   );
   expect(html).toContain('title="sketch (⌥S)"');
   expect(html).toContain('aria-label="new sketch name"');
   expect(html).toContain("map.sketch.svg");
+  expect(html).not.toContain("rename current");
+  expect(html).toContain('aria-haspopup="menu"');
+  expect(html).toContain('role="menuitem">Rename</button>');
   expect(html).not.toContain("icon.svg");
   expect(html).not.toContain("notes.md");
 });

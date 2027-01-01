@@ -1036,6 +1036,32 @@ body {
   box-shadow: inset 2px 0 var(--accent);
   color: var(--accent);
 }
+.sketch-file-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 3px;
+  min-width: 112px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px #0004;
+}
+.sketch-file-menu button {
+  width: 100%;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  color: var(--fg);
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+.sketch-file-menu button:hover,
+.sketch-file-menu button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
 .explorer-file-name {
   flex: 1;
   min-width: 0;

@@ -4719,8 +4719,12 @@ function App() {
           onExitTask={exitTaskView}
           onOpenFile={openWorkspaceFile}
           onCreateFile={openWorkspaceFile}
-          onRenameCurrentFile={() => {
-            if (!isConfigKind(kindRef.current)) openPalette("rename");
+          onRequestRename={async (name) => {
+            const root = workspaceRootRef.current;
+            const isTarget = () => workspaceFileName(shownPath.current, root) === name;
+            if (!isTarget()) await switchTo(workspace, name, activeTaskProvider());
+            if (isTarget() && !switching.current && !isConfigKind(kindRef.current))
+              openPalette("rename");
           }}
           onFileError={(msg) => setError(msg)}
           onClose={() => {
